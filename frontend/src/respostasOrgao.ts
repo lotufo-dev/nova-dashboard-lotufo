@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { api } from "./api";
 import type { EnvioReservadoLido } from "./AvisoEnvioRetido";
 import { esquecer } from "./memoria";
+import { depoisDaTela, semContar } from "./velocidade";
 
 // Issue #644: a resposta do orgao chega pela conversa do e-mail que a dashboard enviou. Desde a #957 o servidor le
 // sozinho, a cada 10 minutos, as conversas de todos (cada uma com a conta de quem enviou); a tela ainda dispara a
@@ -84,15 +85,15 @@ const INTERVALO_MS = 5 * 60_000;
 export function useLeituraDasRespostas(ativo: boolean) {
   useEffect(() => {
     if (!ativo) return;
-    const ler = () => api<{ novas?: RespostaOrgao[] }>("/api/correio/respostas/ler", { method: "POST" })
+    const ler = () => semContar(() => api<{ novas?: RespostaOrgao[] }>("/api/correio/respostas/ler", { method: "POST" }))
       .then(r => {
         if (r?.novas?.length) { esquecer(); window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS)); }
         window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
       })
       .catch(() => {});
-    ler();
+    const desistir = depoisDaTela(ler);
     const id = window.setInterval(ler, INTERVALO_MS);
-    return () => window.clearInterval(id);
+    return () => { desistir(); window.clearInterval(id); };
   }, [ativo]);
 }
 

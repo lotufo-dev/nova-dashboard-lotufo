@@ -102,7 +102,7 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | andar de ano ou de mês | `Periodo` (o valor no meio e os dois passos; o passo sem `aoIr` fica desligado) |
 | lista sem item | `Vazio` (`filtro` traz "Limpar filtros") |
 | a leitura de um bloco falhou | `Falha` do kit, com `aoTentar` ("Tentar novamente") |
-| bloco que ainda não chegou | `Carregando` (espera de 300 ms) ou `Esqueleto` solto |
+| bloco que ainda não chegou | `Carregando` ou `Esqueleto` solto; a espera de 300 ms antes de aparecer mora na própria barra (`kit.css`) |
 | lista que abriu com a resposta de antes e ainda confere | nada na tela: `useRelendo` (`memoria.ts`) põe o cinza aos 0,3 s, e a moldura escreve "Conferindo…" depois de 1 s |
 | aviso de estado (não falha) | `Aviso` |
 | confirmar um ato, com Desfazer quando houver volta | `useMensagem()` (`mensagemFlutuante.tsx`): 6 s; com `desfazer`, 15 s contando no botão (para com o foco dentro, não com o mouse). Empilham até 3, a mais nova embaixo, e um Desfazer pendente não some por outra mensagem. Nada conta com a aba escondida. `tom`: `sucesso` (padrão), `info` (`.k-toast--info`, ícone azul-céu), `alerta` (`.k-toast--alerta`, âmbar, `role="alert"`), com `permanente` quando a pessoa precisa voltar para ler. `acao` põe um botão nela ("Tentar novamente"); a mensagem nova com a mesma `chave` toma o lugar da antiga. Com uma `Janela` aberta, a pilha vai para dentro dela e sobe para a camada de cima; ao abrir, a confirmação sem botão que já estava na tela sai. Na de tela cheia, a pilha fica acima do rodapé; nas outras, a que cairia por cima dele sobe. O provedor está na `Moldura`. Erro de formulário nunca vai nela |
@@ -120,6 +120,10 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
   a Início no alto e os grupos Operação, Gestão e Sistema; o item aceso é o da área (`itemAceso`).
 - **Topo**: a busca (Ctrl K, ⌘ K ou "/"; abaixo de 1280, a lupa abre a linha da busca), o sino e o menu da conta. A
   diretoria não tem sino. O ponto vermelho no avatar avisa a conta Microsoft desconectada.
+- **A moldura por último**: o sino, a conta de e-mail, a leitura das respostas e a faixa da instalação pedem os dados juntos,
+  quando os da primeira tela chegaram, ou em 6 s (`depoisDaTela`, em `velocidade.ts`), e ficam fora do tempo de abertura que o
+  app manda para o log (`semContar`). A janela do dia pede antes deles, com a moldura, porque abre por cima da página; se a
+  pessoa já clicou, digitou ou rolou nela, a janela espera a próxima tela (`usoDaTela.ts`).
 - **Sino**: lê `GET /api/sino` ao abrir e a cada 5 minutos. A falha leva ao passo onde se resolve; só a resposta do
   órgão tem o X, que a marca como vista.
 - **Aviso da página**: endereço fora do perfil leva à Início com o aviso azul no alto do `main` ("Acesso restrito à
@@ -128,6 +132,9 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
 - **Sessão expirada**: o 401 de qualquer pedido abre a janela presa do kit por cima da página, sem desmontá-la
   (`SessaoExpirada.tsx`, `docs/adr/0022`). A tela Entrar, fora da moldura, é a `.k-entrar` do kit (`Login.tsx`), com o
   mesmo formulário da janela (`entrarComum.tsx`); o que o kit não desenha fica em `entrar.css`, prefixo `entrar-`.
+- **Abertura**: enquanto a sessão é conferida, 1 s em branco e depois o girador do kit. Quem o desenha é o `index.html`, já na
+  primeira pintura; a folha de estilo baixa sem segurar essa pintura (`folhaSemSegurar`, em `vite.config.ts`) e nenhuma tela
+  aparece antes de ela valer (`abertura.ts`).
 - **Página antiga na moldura**: o `Caminho` de hoje no alto (o título das telas de lista) e, nas áreas com mais de uma
   vista (Medições, Documentos, Financeiro, Licitações), as abas provisórias de `abasDe`, com os nomes de hoje. A tela
   refeita no kit traz o próprio cabeçalho e as abas dela, e o caminho e a fileira provisória saem dela.
