@@ -229,7 +229,7 @@ export function diasDoAviso(a: Aviso): string {
 
 /** Os dias com sinal, por extenso, como o selo os escreve: "há 3 dias" no que passou, "hoje", "em 5 dias". */
 export function diasPorExtenso(d: number, uteis = false): string {
-  const n = Math.abs(d), txt = `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia" : "dias"}${uteis ? n === 1 ? " útil" : " úteis" : ""}`;
+  const n = Math.abs(d), txt = `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia" : "dias"}${uteis ? n === 1 ? " útil" : " úteis" : ""}`;
   return d < 0 ? `há ${txt}` : d === 0 ? "hoje" : `em ${txt}`;
 }
 
