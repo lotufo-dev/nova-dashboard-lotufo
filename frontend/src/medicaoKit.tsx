@@ -89,7 +89,7 @@ export function BotaoLink({ icone, ocupado, gerundio, className, children, onCli
         setLargura(getComputedStyle(ev.currentTarget).width);
         onClick?.(ev);
       }}>
-      {ocupado ? <><Girador className="k-icone--16" />{soGira ? <span className="k-so-leitor">{gerundio ?? children}</span> : gerundio ?? children}</>
+      {ocupado ? <><Girador className={icone ? undefined : "k-icone--16"} />{soGira ? <span className="k-so-leitor">{gerundio ?? children}</span> : gerundio ?? children}</>
         : <>{icone && <IconeKit nome={icone} />}{children}</>}
     </button>
   );
