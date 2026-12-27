@@ -975,3 +975,33 @@ def test_duas_conversas_que_caem_sempre_nao_seguram_as_seguintes(api, tmp_path, 
     assert [_rodada(), _rodada()] == [0, 2]
     caem.clear()
     assert _rodada() == 2
+
+
+@pytest.mark.parametrize("texto", ["Pode aguardar, está com o fiscal.\n\n> De: fiscal\n> O processo é " + LINK_SIGA,
+                                   "Segue de novo o link: " + LINK_SIGA], ids=["cita o e-mail antigo", "repete o link"])
+@pytest.mark.parametrize("correcao", ["desfaz o vinculo", "corrige a categoria", "acompanha antes do e-mail"])
+def test_link_do_orgao_nao_refaz_a_ligacao_que_a_pessoa_corrigiu(api, tmp_path, com_siga, correcao, texto):
+    """O processo que alguem tirou da medicao, ou disse que e' um aditivo, fica como a pessoa deixou: o link antigo vai
+    citado em quase toda resposta do orgao. Um link que ninguem corrigiu ainda entra na medicao."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    aditivo = {"categoria": "aditivos", "contrato_id": cid, "complemento": "de prazo"}
+    if correcao == "acompanha antes do e-mail":
+        assert cl.post("/api/siga/processos-avulsos", json={"link": LINK_SIGA, **aditivo}).status_code == 200
+    else:
+        _resposta_simulada(tmp_path, conversa, texto="Recebido. O processo é " + LINK_SIGA)
+        assert _rodada() == 1
+        pid = _linha("SELECT id FROM siga_processos WHERE medicao_id=?", mid)["id"]
+        r = cl.post(f"/api/siga/processos/{pid}/vinculo/desfazer", json={}) if correcao == "desfaz o vinculo" else \
+            cl.post(f"/api/siga/processos/{pid}/classificacao", json={**aditivo, "medicao_id": None})
+        assert r.status_code in (200, 204), r.text
+    corrigido = _linha("SELECT categoria, complemento, medicao_id FROM siga_processos")
+    assert corrigido["medicao_id"] is None
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-12T14:00:00Z", texto=texto)
+    assert _rodada() == 1
+    assert _linha("SELECT categoria, complemento, medicao_id FROM siga_processos") == corrigido
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-13T14:00:00Z",
+                       texto=f"O processo da medição é {certo}\n> {LINK_SIGA}")
+    assert _rodada() == 1
+    assert _linha("SELECT codigo FROM siga_processos WHERE medicao_id=?", mid)["codigo"] == "ZyXw987654"

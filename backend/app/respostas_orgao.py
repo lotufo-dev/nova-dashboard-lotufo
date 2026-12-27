@@ -337,8 +337,9 @@ def _link_da_leitura(conn, medicao_id: int, mensagens: list[dict]) -> tuple[str 
     """(id da mensagem, link do SIGA) que vale entre as respostas novas da conversa: o da mais nova que traz um link ainda
     nao escrito antes ("desconsiderar o anterior, o certo e' este"). `mensagens`: a conversa inteira, na ordem em que foi
     escrita: a que so' cita um link de antes nao o traz de volta, nem quando a de antes ja' foi gravada por outra leitura.
-    O link ligado a outra medicao nao conta. Quando ele se solta e o orgao o repete, a medicao ainda sem processo fica com
-    ele: vale a nova mais recente e, dos links dela, o que o orgao escreveu por ultimo. (None, None): nenhuma nova traz."""
+    O link ligado a outra medicao, ou que a pessoa corrigiu, nao conta (`siga.link_livre`). Quando o da outra se solta e o
+    orgao o repete, a medicao ainda sem processo fica com ele: vale a nova mais recente e, dos links dela, o que o orgao
+    escreveu por ultimo. (None, None): nenhuma nova traz."""
     vale, repetido, escritos = (None, None), (None, None), {}
     for msg in mensagens:
         links = {siga.extrair_codigo(x): x for x in siga.links_no_texto(msg["texto"])}

@@ -680,9 +680,16 @@ def link_no_texto(texto: str | None) -> str | None:
 
 
 def link_livre(conn, medicao_id: int, link: str) -> bool:
-    """O codigo do link nao esta' ligado a outra medicao nem a um protocolo (a recusa de `_ligar`)."""
-    r = conn.execute("SELECT protocolo_id, medicao_id FROM siga_processos WHERE codigo=?", (extrair_codigo(link),)).fetchone()
-    return r is None or (r["protocolo_id"] is None and r["medicao_id"] in (None, medicao_id))
+    """O codigo do link nao esta' ligado a outra medicao nem a um protocolo (a recusa de `_ligar`), e ninguem corrigiu
+    esse processo: o que a pessoa tirou desta medicao, ou classificou como aditivo ou indenizatorio, nao volta pelo
+    link que o orgao repete ou cita. Colar o link na tela continua valendo."""
+    r = conn.execute("SELECT id, protocolo_id, medicao_id, categoria FROM siga_processos WHERE codigo=?",
+                     (extrair_codigo(link),)).fetchone()
+    if r is None or r["protocolo_id"] is not None or r["medicao_id"] is not None:
+        return r is None or (r["protocolo_id"] is None and r["medicao_id"] == medicao_id)
+    if r["categoria"] in ("aditivos", "indenizatorios") and r["id"] in _classificados_por_pessoa(conn):
+        return False
+    return (r["id"], medicao_id) not in _vinculos_desfeitos(conn)
 
 
 def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrato_id: int,
