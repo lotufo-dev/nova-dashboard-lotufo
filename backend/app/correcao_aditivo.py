@@ -287,12 +287,51 @@ def _valor_de_outro_termo(linhas: list[dict], outro: int, relancado: int, campo:
     return campo == VALOR and _retifica(_relancados(linhas, acima), acima, outro, relancado)
 
 
+def correcoes_por_parte(linhas: list[dict], x: dict) -> str | None:
+    """O que registrar no lugar da correcao `x`, ainda nao gravada, quando ela traz campos que hoje valem em lancamentos
+    diferentes do mesmo termo e nenhum `corrige` so' os alcanca: uma correcao para cada parte. None quando uma so'
+    resolve. `linhas`: as outras."""
+    alvo = next((i for i, a in enumerate(linhas) if a["chave_cadastro"] and a["chave_cadastro"] == x["corrige_chave"]), None)
+    if alvo is None:
+        return None
+    sai, _ = resolver(linhas)
+    juntos = _relancados(linhas, _acima(linhas))[alvo]
+    onde: dict[str, list[str]] = {}         # quem vale hoje -> o que ele diz e a correcao repete
+    for campo in CAMPOS:
+        vale = next((linhas[k]["chave_cadastro"] for k in juntos
+                     if traz(linhas[k], campo) and campo not in sai[k] and not linhas[k]["cancelado_em"]), None)
+        if vale and traz(x, campo):
+            onde.setdefault(vale, []).append(CAMPOS[campo])
+
+    def alcanca(chave: str) -> bool:
+        _, conflitos = resolver([*linhas, {**x, "corrige_chave": chave}])
+        return not any(len(linhas) in (c["novo"], c["outro"]) for c in conflitos)
+    if len(onde) < 2 or any(alcanca(chave) for chave in onde):
+        return None
+    return ("uma correção para cada parte, todas com o mesmo número e a data certa: "
+            + "; ".join(f"{' e '.join(campos)} (corrige: {chave})" for chave, campos in onde.items()))
+
+
+def data_por_parte(linhas: list[dict], chave: str) -> str | None:
+    """`correcoes_por_parte` para quem quer mudar a data de assinatura do termo `chave`, o que pede repetir tudo o que ele
+    traz."""
+    termo = next(a for a in linhas if a["chave_cadastro"] == chave)
+    return correcoes_por_parte(linhas, {**termo, "chave_cadastro": None, "corrige_chave": chave, "tipo": "misto",
+                                        VALOR: 1, "nova_execucao_fim": "repetida", "nova_vigencia_fim": "repetida"})
+
+
+def _sem(linhas: list[dict], i: int) -> list[dict]:
+    return [a for k, a in enumerate(linhas) if k != i]
+
+
 def recusa(linhas: list[dict], c: dict) -> str:
     """O conflito dito a quem esta' gravando a correcao `novo`."""
     outro, origem = linhas[c["outro"]]["chave_cadastro"], linhas[c["origem"]]["chave_cadastro"]
     if _valor_de_outro_termo(linhas, c["outro"], c["novo"], c["campo"]):
         return (f"{outro} é outro termo e já mudou o valor de {linhas[c['novo']]['corrige_chave']}; tire o valor desta "
                 f"correção. Se o erro está no valor de {outro}, registre a correção dele, com o número de {outro}")
+    if partes := correcoes_por_parte(_sem(linhas, c["novo"]), linhas[c["novo"]]):
+        return f"o termo já foi acertado em partes; no lugar desta, registre {partes}"
     if c["acima"]:
         return f"{CAMPOS[c['campo']]} que vale é o de {outro}; corrija esse termo (corrige: {outro})"
     return f"{outro} já corrige {CAMPOS[c['campo']]} de {origem}; corrija a correção (corrige: {outro})"
@@ -301,14 +340,16 @@ def recusa(linhas: list[dict], c: dict) -> str:
 def aviso(linhas: list[dict], c: dict) -> str:
     """O conflito dito no `validar`, que nao sabe o que ja' foi aplicado."""
     novo, outro = linhas[c["novo"]]["chave_cadastro"], linhas[c["outro"]]["chave_cadastro"]
+    partes = correcoes_por_parte(_sem(linhas, c["novo"]), linhas[c["novo"]])
+    no_lugar = f"registre, no lugar dele, {partes}" if partes else None
     if c["acima"]:
         return (f"{novo} corrige {linhas[c['novo']]['corrige_chave']}, e {CAMPOS[c['campo']]} que vale é o de {outro}: "
-                f"os dois contam. Se {novo} ainda não foi aplicado, use corrige: {outro}")
+                f"os dois contam. Se {novo} ainda não foi aplicado, {no_lugar or f'use corrige: {outro}'}")
     for este, dele in ((c["novo"], c["outro"]), (c["outro"], c["novo"])):
         if _valor_de_outro_termo(linhas, dele, este, c["campo"]):
             este, dele = linhas[este]["chave_cadastro"], linhas[dele]["chave_cadastro"]
             return (f"{dele} é outro termo e muda o valor que {este} também traz; vale o gravado por último. Se {este} "
                     f"ainda não foi aplicado, tire o valor dele")
     return (f"{outro} e {novo} corrigem {CAMPOS[c['campo']]} de {linhas[c['origem']]['chave_cadastro']}; vale a gravada "
-            f"por último. Se {novo} ainda não foi aplicado, a correção da correção corrige a correção "
-            f"(corrige: {outro})")
+            f"por último. Se {novo} ainda não foi aplicado, "
+            + (no_lugar or f"a correção da correção corrige a correção (corrige: {outro})"))

@@ -3409,3 +3409,40 @@ def test_aplicar_nao_repete_o_aviso_de_data_que_o_validar_ja_deu(conn, tmp_path)
     do_validar = [a for a in cad["avisos"] if "ta-03" in a]
     assert len(do_validar) == 2
     assert [a for a in cadastro_aplicar.aplicar(conn, 1, cad)["avisos"] if "ta-03" in a] == do_validar
+
+
+@pytest.mark.parametrize("natureza, separados", [("execucao", ("valor", "prazo")), ("reajuste", ("prazo",))])
+def test_termo_acertado_em_partes_a_recusa_ensina_uma_correcao_para_cada_parte(conn, natureza, separados):
+    """O termo teve o valor e o prazo acertados em lancamentos separados, e a data de assinatura tambem estava errada:
+    nenhum `corrige` so' alcanca os dois. A recusa diz isso por qualquer caminho, em vez de mandar uma correcao para a
+    outra e de volta, e o que ela ensina entra."""
+    termo = {**MISTO_1, "natureza": natureza}
+    partes = {"valor": {**VALOR_1, "natureza": natureza, "data": termo["data"]}, "prazo": {**PRAZO_1, "data": termo["data"]}}
+    feito = [termo, *(partes[k] for k in separados)]
+    cadastro_aplicar.aplicar(conn, 1, _inst(feito))
+    no_valor = "ta-1-valor" if "valor" in separados else "ta-1"
+    ensina = (rf"uma correção para cada parte, .*data certa: o valor \(corrige: {no_valor}\); o fim da execução e o fim da "
+              r"vigência \(corrige: ta-1-prazo\)")
+    with pytest.raises(ValueError, match=ensina):                   # a data trocada no proprio termo
+        cadastro_aplicar.aplicar(conn, 1, _inst([{**termo, "data": "2026-07-08"}, *feito[1:]]))
+    inteiro = {**termo, **{k: PRAZO_1[k] for k in ("nova_execucao_fim", "nova_vigencia_fim")}, "chave": "ta-1-certo",
+               "data": "2026-07-08", "delta_valor_centavos": 5_01}
+    for alvo in ("ta-1", *(f"ta-1-{k}" for k in separados)):        # o termo inteiro de novo, com qualquer `corrige`
+        with pytest.raises(ValueError, match=ensina):
+            cadastro_aplicar.aplicar(conn, 1, _inst([*feito, {**inteiro, "corrige": alvo}]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([
+        *feito, {**partes["valor"], "chave": "ta-1-valor2", "corrige": no_valor, "data": "2026-07-08"},
+        {**partes["prazo"], "chave": "ta-1-prazo2", "corrige": "ta-1-prazo", "data": "2026-07-08"}]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 5_01
+    assert len(_carta(conn)) == 1 and "assinado em 08/07/2026" in _carta(conn)[0] and "30/04/2027" in _carta(conn)[0]
+
+
+def test_termo_com_um_acerto_so_a_recusa_aponta_a_correcao_que_alcanca_tudo(conn):
+    """So' o prazo foi acertado: a correcao do termo inteiro que aponta esse acerto entra, e a recusa diz qual e'."""
+    prazo = {**PRAZO_1, "data": MISTO_1["data"]}
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, prazo]))
+    inteiro = {**MISTO_1, "chave": "ta-1-certo", "data": "2026-07-08", "delta_valor_centavos": 5_01}
+    with pytest.raises(ValueError, match=r"corrija a correção \(corrige: ta-1-prazo\)"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, prazo, {**inteiro, "corrige": "ta-1"}]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, prazo, {**inteiro, "corrige": "ta-1-prazo"}]))
+    assert "assinado em 08/07/2026" in _carta(conn)[0]

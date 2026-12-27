@@ -1365,11 +1365,14 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel, avisos) -> None:
         # A carga legada gravou o agregado como tipo 'valor' sem datas: comparar so' o que o
         # cadastro declara de diferente do que esta' gravado.
         if ja[campo] != novo[campo]:
-            repete = ("o mesmo número, a data certa e tudo o que o termo traz" if campo == "data_assinatura"
-                      else "o mesmo número e a data de assinatura do termo")
+            como = "um instrumento novo com `corrige`, o mesmo número e a data de assinatura do termo"
+            if campo == "data_assinatura":
+                # com o valor e o prazo ja' acertados em separado, um lancamento so' com tudo seria recusado
+                como = correcao_aditivo.data_por_parte([dict(r) for r in conn.execute(
+                    "SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' ORDER BY id", (contrato_id,))],
+                    inst["chave"]) or "um instrumento novo com `corrige`, o mesmo número, a data certa e tudo o que o termo traz"
             raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
-                             f"({campo}: {ja[campo]!r} → {novo[campo]!r}); registre um instrumento novo "
-                             f"com `corrige`, {repete}")
+                             f"({campo}: {ja[campo]!r} → {novo[campo]!r}); registre {como}")
     # #262: a natureza se classifica UMA vez. O aditivo sem classificacao (NULL: aplicado antes da 046, ou sem o
     # campo no YAML) aceita a primeira, auditada; depois trava como os imutaveis -- inclusive apagar o campo.
     if ja["natureza"] is not None and ja["natureza"] != novo["natureza"]:
