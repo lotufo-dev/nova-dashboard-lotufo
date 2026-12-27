@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { api, apiForm, ApiErro } from "./api";
+import { api, apiForm, ApiErro, RecusaDaTela, semResposta } from "./api";
 import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { FINAIS, tituloMedicao } from "./medicao";
@@ -175,7 +175,10 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   function depoisDaFalha(x: unknown, feitos: string[], nomes: (c: string) => string) {
     const ja = feitos.length > 0 ? ` Já registrados: ${feitos.map(nomes).join(", ")}.` : "";
     if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
-    setErro(`O servidor recusou o registro: ${mensagem(x).replace(/\.?$/, ".")}${ja} Os dados informados foram mantidos.`);
+    // so' a resposta do servidor e' recusa dele: a rede que cai nao diz se gravou, e o .eml que mudou no computador nem saiu
+    const oQue = semResposta(x) ? "Não foi possível confirmar se o envio foi registrado"
+      : x instanceof RecusaDaTela ? "O registro não foi enviado" : "O servidor recusou o registro";
+    setErro(`${oQue}: ${mensagem(x).replace(/\.?$/, ".")}${ja} Os dados informados foram mantidos.`);
   }
 
   async function registrarNota() {

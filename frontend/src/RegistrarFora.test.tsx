@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, RecusaDaTela } from "./api";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import type { Envio } from "./NotasAEnviar";
@@ -110,6 +110,18 @@ describe("Registrar envio externo da nota", () => {
     escrever(COMO, "Pelo Outlook, ao protocolo");
     registrar();
     expect(await screen.findByText("O servidor recusou o registro: A data do envio (15/01/2025) é anterior à emissão da nota (10/11/2026): confira a data. Os dados informados foram mantidos.")).toBeTruthy();
+  });
+
+  it.each([
+    [new ApiErro(0, "Sem conexão com o servidor."), "Não foi possível confirmar se o envio foi registrado: Sem conexão com o servidor. Os dados informados foram mantidos."],
+    [new RecusaDaTela("O arquivo mudou no computador depois de escolhido. Escolha-o de novo."),
+      "O registro não foi enviado: O arquivo mudou no computador depois de escolhido. Escolha-o de novo. Os dados informados foram mantidos."],
+  ])("a falha que não veio do servidor não diz que ele recusou", async (falha, frase) => {
+    apiForm.mockRejectedValue(falha);
+    montar();
+    escrever(COMO, "Pelo Outlook, ao protocolo");
+    registrar();
+    expect(await screen.findByText(frase)).toBeTruthy();
   });
 
   it("dois envios: só o da medição da página começa marcado; com os dois, ofício e processo fecham e não vão", async () => {
