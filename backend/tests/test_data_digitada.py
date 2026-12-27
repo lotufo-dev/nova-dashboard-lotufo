@@ -172,6 +172,19 @@ def test_carta_da_medicao_tem_o_limite_da_carta_da_nota_na_previa_e_na_montagem(
     assert _montar(cl, mid).status_code == 200                                      # com a data certa, continua saindo
 
 
+def test_carta_do_mes_que_nao_comecou_diz_que_o_adiantado_e_o_periodo(api_cartas):  # noqa: F811
+    """A janela abre com a data de hoje e nenhuma serve ate' o periodo comecar: "confira a data" mandava mexer no campo errado."""
+    from app import db
+    cl, aplicar = api_cartas
+    mid, c = _medicao(cl, aplicar(carta_medicao=_carta())), db.get_conn()
+    c.execute("UPDATE medicoes SET competencia='2099-01', periodo_inicio='2099-01-01', periodo_fim='2099-01-31' WHERE id=?", (mid,))
+    c.commit(); c.close()
+    carta = next(x for x in _estado(cl, mid)["cartas"] if x["papel"] == "medicao")
+    for r in (_montar(cl, mid), cl.post(f"/api/medicoes/{mid}/cartas/medicao/previa", json=_texto(carta))):
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == "O período da medição começa em 01/01/2099, depois de hoje: confira o período"
+
+
 def test_boletim_aprovado_e_medicao_final_recusam_o_ano_curto(api_cartas):  # noqa: F811
     cl, aplicar = api_cartas
     mid = _medicao(cl, aplicar(carta_medicao=_carta()))
