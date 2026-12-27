@@ -409,6 +409,21 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(valor().value).toBe("9.000,00");
   });
 
+  it("a revisão da planilha do reajuste usa o total do reajuste, e não o da medição que a planilha também traz", async () => {
+    servidor(() => ({ ...detalhe(), tipo: "reajuste", pedido_da_principal_centavos: 888_888_87 }));
+    const lido = { arquivo: "reajuste-v2.xlsx", confirmou: "Controle!F8", motivo: null, avisos: [] };
+    apiForm.mockImplementation(async () => ({ medicao: { ...lido, valor_centavos: 888_888_87, origem: "Resumo!E10" },
+      reajuste: { ...lido, valor_centavos: 41_000_03, origem: "Reajuste!H12" } }));
+    passo({ m: { ...M, tipo: "reajuste" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+    fireEvent.change([...form.querySelectorAll("input[type=file]")].at(-1)!, { target: { files: [new File(["PK"], "reajuste-v2.xlsx")] } });
+    expect(await within(form).findByText(/Lido de Reajuste!H12, conferido com Controle!F8/)).toBeTruthy();
+    expect((within(form).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("41.000,03");
+    // o arquivo so' de reajuste se confere contra o pedido da medicao
+    expect((apiForm.mock.calls[0][1] as FormData).get("medicao_valor")).toBe("888.888,87");
+  });
+
   it("Registrar revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa tudo preenchido", async () => {
     servidor(() => detalhe());
     const envio = envioNaMao();

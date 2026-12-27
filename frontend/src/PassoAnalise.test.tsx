@@ -163,6 +163,20 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     apiForm.mockClear();
   });
 
+  it("a revisão da planilha do reajuste recebe o total do reajuste, e não o da medição", async () => {
+    const lido = { arquivo: "reajuste-v2.xlsx", confirmou: "Controle!F8", motivo: null, avisos: [] };
+    apiForm.mockImplementationOnce(async () => ({ medicao: { ...lido, valor_centavos: 888_888_87, origem: "Resumo!E10" },
+      reajuste: { ...lido, valor_centavos: 41_000_03, origem: "Reajuste!H12" } }));
+    ver({ ...ENVIADA, tipo: "reajuste" }, { ...PLANILHA, contrato_id: 1, pedido_da_principal_centavos: 888_888_87 });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(revisao.querySelectorAll("input[type=file]")[1], { target: { files: [new File(["PK"], "reajuste-v2.xlsx")] } });
+    expect(await within(revisao).findByText(/Lido de Reajuste!H12/)).toBeTruthy();
+    expect((within(revisao).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("41.000,03");
+    expect((apiForm.mock.calls[0][1] as FormData).get("medicao_valor")).toBe("888.888,87");
+    apiForm.mockClear();
+  });
+
   it("a revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa os arquivos na caixa", async () => {
     let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: Error) => void;
     apiForm.mockImplementationOnce((_url, _fd, aoProgresso) => new Promise((_, erro) => { andar = aoProgresso!; recusar = erro; }));

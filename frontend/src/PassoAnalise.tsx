@@ -366,8 +366,8 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
  *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado.
  *  `cartaMontada` (#954, parte D): a obra tem o texto da carta cadastrado; a carta da revisao e' montada na Planilha e
  *  carta, e a caixa nao pede a assinada. */
-function CaixaRevisao({ medicaoId, contratoId, numero, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
-  medicaoId: number; contratoId: number; numero: number; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
+function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
+  medicaoId: number; contratoId: number; numero: number; tipo: string; principal?: number | null; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
 }) {
   const p = useId();
   const { agir, erro, ocupado } = useAgirLocal();
@@ -377,7 +377,7 @@ function CaixaRevisao({ medicaoId, contratoId, numero, vigente, cartaMontada, ao
   const [fim, setFim] = useState(vigente.periodo_fim);
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
-  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId, numero, vigente: vigente.valor_pedido_centavos, planilha });
+  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId, numero, tipo, principal, vigente: vigente.valor_pedido_centavos, planilha });
   const [tentou, setTentou] = useState(false);
   const erros = {
     motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,
@@ -565,7 +565,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
       <Pares itens={fatos} />
       {processo}
       {caixa === "revisao" && vigente ? (
-        <CaixaRevisao medicaoId={m.id} contratoId={planilha!.contrato_id} numero={m.numero} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
+        <CaixaRevisao medicaoId={m.id} contratoId={planilha!.contrato_id} numero={m.numero} tipo={m.tipo} principal={planilha!.pedido_da_principal_centavos} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
           aoVoltar={() => setCaixa("boletim")}
           aoRegistrada={() => { setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
       ) : edita ? (

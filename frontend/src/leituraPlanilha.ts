@@ -68,21 +68,25 @@ export const LENDO_AINDA = "A planilha ainda está sendo lida: espere o valor ou
 
 /** O "Valor solicitado" da revisao (a versao seguinte): abre com o da versao vigente e acompanha a planilha nova, ate' a
  *  pessoa digitar por cima. Enquanto a planilha e' lida o campo fica vazio, para o valor antigo nao ir calado com ela; a
- *  que nao se le (ou o PDF) deixa o da versao vigente, com o motivo embaixo. */
-export function useValorDaRevisao({ contratoId, numero, vigente, planilha }: {
-  contratoId: number; numero: number; vigente: number; planilha: File | null;
+ *  que nao se le (ou o PDF) deixa o da versao vigente, com o motivo embaixo. No reajuste com planilha propria vale o total do
+ *  reajuste, nunca o da medicao que a planilha tambem traz; `principal` e' o pedido da medicao dele, que confere o arquivo so'
+ *  de reajuste (a mesma escolha de `respostas_orgao._ler_planilhas`). */
+export function useValorDaRevisao({ contratoId, numero, tipo, principal, vigente, planilha }: {
+  contratoId: number; numero: number; tipo: string; principal?: number | null; vigente: number; planilha: File | null;
 }): { valor: string; setValor: (v: string) => void; lendo: boolean; nota: { tipo: "ajuda" | "aviso"; texto: string } | null } {
   const antes = digitosParaBrl(String(vigente));
   const [valor, setValor] = useState(antes);
-  const { leitura } = useLeitura(contratoId, planilha ? [planilha] : [], String(numero), "");
+  const { leitura } = useLeitura(contratoId, planilha ? [planilha] : [], String(numero),
+    tipo === "reajuste" && principal ? digitosParaBrl(String(principal)) : "");
+  const daMedicao = tipo === "reajuste" ? leitura?.reajuste : leitura?.medicao;
   const lendo = !!planilha && EXT_LIDA.test(planilha.name) && planilha.size <= TETO_PLANILHA_XLSX && !leitura;
   const posto = useRef(antes);
-  const lido = leitura?.medicao.valor_centavos ?? null;
+  const lido = daMedicao?.valor_centavos ?? null;
   const doArquivo = lendo ? "" : lido !== null && lido > 0 ? digitosParaBrl(String(lido)) : antes;
   useEffect(() => {
     if (!acompanhaOArquivo(valor, posto.current)) return;
     posto.current = doArquivo;
     setValor(doArquivo);
   }, [doArquivo]);    // eslint-disable-line react-hooks/exhaustive-deps
-  return { valor, setValor, lendo, nota: lendo ? { tipo: "ajuda", texto: "Lendo a planilha…" } : notaDoLido(leitura?.medicao, centavosDoTexto(valor)) };
+  return { valor, setValor, lendo, nota: lendo ? { tipo: "ajuda", texto: "Lendo a planilha…" } : notaDoLido(daMedicao, centavosDoTexto(valor)) };
 }

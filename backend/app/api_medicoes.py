@@ -262,6 +262,9 @@ def detalhe(medicao_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         # issue #753: o modelo do boletim da obra e a pendencia "boletim não anexado" (como na lista da obra)
         d["boletim_modelo"] = medicoes.modelo_do_boletim(conn, d["contrato_id"])
         d["boletim_pendente"] = medicoes.boletim_pendente(conn, d, medicoes.passos_das_medicoes(conn)(d))
+        # a revisao da planilha do reajuste se confere contra o pedido da medicao dele (`leitor_planilha.ler_reajuste`)
+        principal = medicoes.outra_metade(conn, d) if d["tipo"] == "reajuste" else None
+        d["pedido_da_principal_centavos"] = principal["valor_protocolado_centavos"] if principal else None
         d["leitura_planilha"] = medicao_grupos.situacao(conn, medicao_id)   # issue #490: "planilha não lida"
         d.update(_envio_ao_orgao(conn, d))                         # issue #508: passo 2 da pagina da obra
         d["pacote_planilha"] = _pacote_planilha(conn, d)          # issue #508: medidor do pacote no passo 1

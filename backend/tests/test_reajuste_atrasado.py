@@ -266,6 +266,16 @@ def test_a_planilha_do_reajuste_atrasado_se_revisa_como_a_da_medicao(api):
         "SELECT acumulado_anterior_centavos FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao", rid)] == [0, 0]
 
 
+def test_o_detalhe_do_reajuste_traz_o_pedido_da_medicao_dele(api):
+    """A revisao da planilha so' de reajuste se confere contra esse valor; na propria medicao ele nao vem."""
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar)
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    d = cl.get(f"/api/medicoes/{mid}").json()
+    assert d["valor_protocolado_centavos"] and d["pedido_da_principal_centavos"] is None
+    assert cl.get(f"/api/medicoes/{rid}").json()["pedido_da_principal_centavos"] == d["valor_protocolado_centavos"]
+
+
 def test_a_resposta_do_orgao_na_conversa_do_reajuste_le_o_total_do_reajuste(client_admin, monkeypatch):
     """A planilha de reajuste traz o valor da medicao (a base do calculo): a versao recebida do reajuste nao pode
     pegar esse total."""
