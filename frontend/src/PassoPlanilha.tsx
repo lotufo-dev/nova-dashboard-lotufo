@@ -604,7 +604,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   const [fim, setFim] = useState(vigente.periodo_fim);
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
-  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId: d.contrato_id, numero: d.numero, tipo: d.tipo,
+  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId: d.contrato_id, medicaoId: d.id, numero: d.numero, tipo: d.tipo,
     principal: d.pedido_da_principal_centavos, vigente: vigente.valor_pedido_centavos, planilha });
   const [tentou, setTentou] = useState(false);
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });

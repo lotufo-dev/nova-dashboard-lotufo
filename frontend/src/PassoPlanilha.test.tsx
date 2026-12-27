@@ -557,7 +557,7 @@ describe("Passo Planilha e carta: a vez", () => {
     const anexar = (nome: string) => fireEvent.change([...form.querySelectorAll("input[type=file]")].at(-1)!, { target: { files: [new File(["PK"], nome)] } });
     anexar("v2.xlsx");
     await waitFor(() => expect(valor().value).toBe("11.000,01"));
-    expect((apiForm.mock.calls[0][1] as FormData).get("numero")).toBe("4");
+    expect(["numero", "medicao_id"].map(k => (apiForm.mock.calls[0][1] as FormData).get(k))).toEqual(["4", "5"]);
     fireEvent.click(within(form).getByRole("button", { name: "Tirar v2.xlsx" }));
     await waitFor(() => expect(valor().value).toBe("12.345,67"));
     medicao = { ...lido, valor_centavos: null, motivo: "falta outra aba para conferir" };

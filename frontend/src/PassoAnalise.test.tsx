@@ -157,6 +157,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(within(revisao).getByText("A planilha ainda está sendo lida: espere o valor ou digite.")).toBeTruthy();
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
     expect(apiForm.mock.calls[0][0]).toBe("/api/contratos/1/planilhas/leitura");
+    expect((apiForm.mock.calls[0][1] as FormData).get("medicao_id")).toBe(String(ENVIADA.id));       // o servidor sabe o nº dela no orgao
     const vazio = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem aba", avisos: [] };
     await act(async () => { chegar({ medicao: { ...vazio, valor_centavos: 1100001, arquivo: "planilha-rev01.xlsx", origem: "Resumo!E10", confirmou: "Medição!H6", motivo: null }, reajuste: vazio }); });
     expect(valor()).toBe("11.000,01");

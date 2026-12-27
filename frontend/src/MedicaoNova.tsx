@@ -535,6 +535,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const confDoNumero = conf && conf.chave === chave ? conf : null;
   const nOk = /^\d{1,3}$/.test(s.numero) && Number(s.numero) >= 1;
   const doSugerido = sug && String(sug.numero) === s.numero && sug.tipo === s.tipo;
+  // o nº no orgao sugerido vale mesmo com o campo escondido, enquanto o nº da medicao for o sugerido
+  const noOrgao = s.comNumeroOrgao || doSugerido ? s.numeroOrgao.trim() : "";
   const anterior = confDoNumero ? confDoNumero.anterior : doSugerido ? sug!.anterior : undefined;
   // #995: o acumulado da execucao depende da competencia (o projeto entra pela competencia): o da sugestao so' na dela
   const daSugestao = doSugerido && sug!.competencia === s.competencia;
@@ -572,7 +574,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 
   // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
   const paraLer = [s.planilha, linhaReajuste ? s.reajusteXlsx : null].filter((f): f is File => !!f);
-  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, s.numero, s.valor);
+  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, { numero: s.numero, numeroOrgao: noOrgao }, s.valor);
   const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
   // enquanto le a planilha nova, sem planilha lida (o arquivo saiu, virou PDF) ou com a leitura que nao preencheu, o valor
   // que o leitor pos sai do campo: o campo nao fica com o valor de um arquivo que ja' nao vale
@@ -744,8 +746,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     fd.append("periodo_inicio", s.inicio);
     fd.append("periodo_fim", s.fim);
     fd.append("valor", s.valor);
-    // o nº no orgao sugerido vai mesmo com o campo escondido, enquanto o nº da medicao for o sugerido
-    if (s.numeroOrgao.trim() && (s.comNumeroOrgao || doSugerido)) fd.append("numero_orgao", s.numeroOrgao.trim());
+    if (noOrgao) fd.append("numero_orgao", noOrgao);
     if (reajuste !== null && s.reajuste.valor) {
       fd.append("reajuste_valor", s.reajuste.valor);
       if (s.reajuste.dataBase) fd.append("reajuste_data_base", s.reajuste.dataBase);

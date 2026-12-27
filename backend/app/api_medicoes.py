@@ -587,6 +587,8 @@ def _bytes_ate(arquivo: UploadFile, teto: int) -> bytes | None:
 
 @router.post("/api/contratos/{contrato_id}/planilhas/leitura")
 def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
+                 numero_orgao: int | None = Form(None, ge=1, le=9999),
+                 medicao_id: int | None = Form(None, ge=1, le=MAX_INT64),
                  medicao_valor: str | None = Form(None, max_length=40),
                  planilha: list[UploadFile] = File(...),
                  usuario: dict = Depends(exigir("editar_cadastros")),
@@ -594,8 +596,14 @@ def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
     """Issue #952: o valor da medicao N e o do reajuste lidos da(s) planilha(s) anexada(s) a abertura, com a celula
     de origem e a que confirmou, ou o motivo de ficarem vazios (`leitor_planilha`). So' le: nada se grava, e a tela
     so' preenche o campo que a pessoa nao digitou. `medicao_valor` (o valor ja' digitado ou lancado) so' confere o
-    reajuste de um arquivo so' de reajuste."""
+    reajuste de um arquivo so' de reajuste. O nº no orgao, que o nome do arquivo e as abas podem trazer no lugar do nosso,
+    vem digitado (a Nova medicao, `numero_orgao`) ou da medicao que ja' existe (a revisao, `medicao_id`)."""
     _contrato_existe(conn, contrato_id)
+    if medicao_id is not None:
+        m = conn.execute("SELECT * FROM medicoes WHERE id=? AND contrato_id=?", (medicao_id, contrato_id)).fetchone()
+        if m is None:
+            raise HTTPException(404, "Medição não encontrada")
+        numero_orgao = medicoes.no_orgao(conn, m)["numero"]
     if len(planilha) > MAX_ARQUIVOS_LEITURA:
         raise HTTPException(422, f"Envie no máximo {MAX_ARQUIVOS_LEITURA} planilhas")
     medicao_centavos = None
@@ -612,7 +620,7 @@ def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
             grandes.append(nome)
         else:
             lidos.append((nome, dados))
-    r = leitor_planilha.ler_com_limite(lidos, numero, medicao_centavos)
+    r = leitor_planilha.ler_com_limite(lidos, numero, medicao_centavos, no_orgao=numero_orgao)
     for k in ("medicao", "reajuste"):
         for nome in grandes:
             aviso = (f"{nome} tem mais de {TETO_PLANILHA_XLSX // (1024 * 1024)} MB e não foi lido; digite o valor "

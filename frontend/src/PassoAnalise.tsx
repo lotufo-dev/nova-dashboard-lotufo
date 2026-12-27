@@ -378,7 +378,7 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
   const [fim, setFim] = useState(vigente.periodo_fim);
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
-  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId, numero, tipo, principal, vigente: vigente.valor_pedido_centavos, planilha });
+  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId, medicaoId, numero, tipo, principal, vigente: vigente.valor_pedido_centavos, planilha });
   const [tentou, setTentou] = useState(false);
   const erros = {
     motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,

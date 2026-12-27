@@ -13,16 +13,21 @@ export type Leitura = { chave: string; medicao: Lido; reajuste: Lido };
 export const EXT_LIDA = /\.(xlsx|xlsm)$/i;
 export const TETO_PLANILHA_XLSX = 40 * 1024 * 1024;   // `api_medicoes.TETO_PLANILHA_XLSX` (#1019): a .xlsx da obra grande, lida pelo leitor
 
+/** De qual medicao e' a planilha: o nosso nº e o que diz o dela no orgao, que o nome do arquivo e as abas podem trazer. Na
+ *  revisao, a medicao que ja' existe (`medicaoId`); na Nova medicao, o que se digitou (`numeroOrgao`). */
+type DeQual = { numero: string; medicaoId?: number; numeroOrgao?: string };
+
 /** A leitura das planilhas anexadas (a da medicao e, #953 Q9, a de reajuste em arquivo separado), em segundo plano (o
- *  registro nunca espera por ela). A chave sao os arquivos e o nº: trocar um deles le de novo. `medicaoValor` (o
+ *  registro nunca espera por ela). A chave sao os arquivos e os numeros: trocar um deles le de novo. `medicaoValor` (o
  *  digitado) so' confere o reajuste de um arquivo so' de reajuste. */
-export function useLeitura(contratoId: number, arquivos: File[], numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
+export function useLeitura(contratoId: number, arquivos: File[], { numero, medicaoId, numeroOrgao }: DeQual, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
   const [leitura, setLeitura] = useState<Leitura | null>(null);
   const [lendo, setLendo] = useState(false);
+  const noOrgao = numeroOrgao !== numero ? numeroOrgao : "";
   // #1019: a .xlsx acima do teto ja' e' recusada no campo; ler daria um segundo aviso, contraditorio
   const lidas = arquivos.filter(f => EXT_LIDA.test(f.name) && f.size <= TETO_PLANILHA_XLSX);
   const chave = lidas.length && /^\d{1,3}$/.test(numero) && Number(numero) >= 1
-    ? `${lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`).join("/")}|${numero}` : "";
+    ? [...lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`), numero, medicaoId, noOrgao].join("/") : "";
   const valor = useRef(medicaoValor);
   useEffect(() => { valor.current = medicaoValor; });
   // uma leitura por vez: a de antes nao para no servidor, e corrigir o nº cinco vezes deixava a certa atras de cinco
@@ -37,6 +42,8 @@ export function useLeitura(contratoId: number, arquivos: File[], numero: string,
       if (!vivo) return;
       const fd = new FormData();
       fd.append("numero", numero);
+      if (medicaoId) fd.append("medicao_id", String(medicaoId));
+      if (noOrgao) fd.append("numero_orgao", noOrgao);
       if (valor.current) fd.append("medicao_valor", valor.current);
       for (const f of lidas) fd.append("planilha", f);
       emCurso.current = apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
@@ -75,12 +82,12 @@ export const LENDO_AINDA = "A planilha ainda está sendo lida: espere o valor ou
  *  que nao se le (ou o PDF) deixa o da versao vigente, com o motivo embaixo. No reajuste com planilha propria vale o total do
  *  reajuste, nunca o da medicao que a planilha tambem traz; `principal` e' o pedido da medicao dele, que confere o arquivo so'
  *  de reajuste (a mesma escolha de `respostas_orgao._ler_planilhas`). */
-export function useValorDaRevisao({ contratoId, numero, tipo, principal, vigente, planilha }: {
-  contratoId: number; numero: number; tipo: string; principal?: number | null; vigente: number; planilha: File | null;
+export function useValorDaRevisao({ contratoId, medicaoId, numero, tipo, principal, vigente, planilha }: {
+  contratoId: number; medicaoId: number; numero: number; tipo: string; principal?: number | null; vigente: number; planilha: File | null;
 }): { valor: string; setValor: (v: string) => void; lendo: boolean; nota: { tipo: "ajuda" | "aviso"; texto: string } | null } {
   const antes = digitosParaBrl(String(vigente));
   const [valor, setValor] = useState(antes);
-  const { leitura } = useLeitura(contratoId, planilha ? [planilha] : [], String(numero),
+  const { leitura } = useLeitura(contratoId, planilha ? [planilha] : [], { numero: String(numero), medicaoId },
     tipo === "reajuste" && principal ? digitosParaBrl(String(principal)) : "");
   const daMedicao = tipo === "reajuste" ? leitura?.reajuste : leitura?.medicao;
   const lendo = !!planilha && EXT_LIDA.test(planilha.name) && planilha.size <= TETO_PLANILHA_XLSX && !leitura;
