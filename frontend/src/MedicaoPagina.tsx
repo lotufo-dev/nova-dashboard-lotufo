@@ -53,7 +53,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho do topo
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
-type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
+type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem; acao?: string | null;
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
   | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | "reenvio" | null;
@@ -387,7 +387,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const obra = cab?.obra ?? "Obra";
   // o nome inteiro da obra ("082/2025 · Rodovia MT-388", app/nome_obra.py): o numero ja' vem nele
   const obraTexto = obra;
-  const linha = andamento.find(x => x.id === medicaoId);
+  // no par, o pedido do orgao numa das metades (o reajuste que saiu num e-mail so' dele) deixa a pagina com a Lotufo
+  const comPedido = (x: LinhaAndamento | undefined) => x?.acao === "atender_pedido";
+  const desta = andamento.find(x => x.id === medicaoId);
+  const linha = comPedido(desta) ? desta : andamento.find(x => comPedido(x) && grupo.some(g => g.id === x.id)) ?? desta;
   // issue #188: a metade pronta que espera a outra (orgao que junta); o passo da vez e' a espera
   const pronta = metadeQueEspera(par);
   const esperaAqui = pronta?.medicao_id === medicaoId ? pronta.espera : null;
@@ -529,7 +532,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passoDasRespostas = passos.includes(2) && abrivel(2) ? 2 : daVez;
   const naAnalise = passoDasRespostas === 2 && !passoBoletim;       // a Analise as traz no proprio corpo
   const respostas = !naAnalise && (aberta === passoDasRespostas || (!passos.includes(2) && aberta >= 5)) && (
-    <RespostasPorEmail medicoes={[m]} siga={processosSiga && { processos: processosSiga }} podeEditar={podeEditar} aoMudar={recarregar} />
+    <RespostasPorEmail medicoes={grupo} siga={processosSiga && { processos: processosSiga }} podeEditar={podeEditar} aoMudar={recarregar} />
   );
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
@@ -619,7 +622,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         return <>{planilhaMtpar}<PassoBoletim ms={grupo} podeEditar={podeEditar}
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} aoRecusar={aoRecusar} /></>;
       }
-      return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
+      return <>{falhaConferencia}<PassoAnalise m={m} par={grupo} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
         aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar} aoRecusar={aoRecusar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }

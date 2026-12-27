@@ -120,6 +120,7 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     recebida_em: `2026-12-${10 + id}T14:00:00Z`, assunto: "RES: Nota", trecho, anexos: [], envio_tipo: "protocolo", ...extra });
   const FALTA = "A nota veio sem a certidão municipal.";
   const PEDIDO = resposta(1, FALTA, { classificacao: "pediu_documento", pedido_aberto: true, responde_pelo_sistema: true });
+  const recados = async (nome: string) => within(within(await painel(nome)).getByRole("list", { name: "Respostas por e-mail" })).getAllByRole("listitem").map(x => x.textContent ?? "");
 
   it.each([
     ["obra sem o passo da Análise (SES, prefeitura): no Pagamento", { passos: [3, 4, 5, 6] }, "Pagamento"],
@@ -160,6 +161,24 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     pagina();
     expect(await within(await painel("Planilha e carta")).findByText("Inclua a ART.")).toBeTruthy();
     expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("no par, mostra a resposta das duas metades, e o pedido no reajuste deixa a página com a Lotufo", async () => {
+    const passos = [1, 2, 3, 4, 5, 6], doReajuste = resposta(2, "Falta a memória do índice.", { medicao_id: 6, classificacao: "pediu_documento", pedido_aberto: true });
+    const dosDois = resposta(1, "Recebido.");
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos }, { ...MEDICAO, id: 6, tipo: "reajuste", passos }],
+      "/api/medicoes/5/respostas-orgao": [dosDois], "/api/medicoes/6/respostas-orgao": [doReajuste, dosDois],
+      "/api/medicoes/andamento?contrato_id=1": [{ id: 5, com_quem: "orgao", parada: { dias_uteis: 12, desde: "2026-12-01" } },
+        { id: 6, com_quem: "lotufo", acao: "atender_pedido", parada: { dias_uteis: 2, desde: "2026-12-12" } }] });
+    irPara("respostas");
+    pagina();
+    await within(await painel("Análise do órgão")).findByText("Falta a memória do índice.");
+    const vistos = await recados("Análise do órgão");
+    expect(vistos.map(t => [t.includes("Falta a memória do índice."), t.includes("reajuste")])).toEqual([[true, true], [false, false]]);
+    expect(selo()!.textContent).toContain("Aguardando a Lotufo há 2 dias úteis");
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/6/respostas-orgao/2/respondi-por-fora")).toBe(true));
   });
 });
 

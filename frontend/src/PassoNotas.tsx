@@ -145,7 +145,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
     <div className="k-pilha k-pilha--6" id="notas">
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
       {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
-      {metades.length > 0 && <RespostasDoFaturamento medicaoIds={ids.slice(0, 1)} aoChegar={aoMudarNotas} />}
+      {metades.length > 0 && <RespostasDoFaturamento medicaoIds={ids} aoChegar={aoMudarNotas} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (
