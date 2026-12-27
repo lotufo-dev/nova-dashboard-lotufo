@@ -2162,16 +2162,20 @@ def _chave_nome(nome: str | None) -> str:
 
 # --- bloco 7: medicao final (spec §2, §7.4) ---------------------------------------------------------
 
-def marcar_final(conn, usuario_id: int, medicao_id: int, data: str) -> None:
-    """A medicao final poe o contrato em encerramento (se ainda nao estava), com auditoria nos dois."""
+def marcar_final(conn, usuario_id: int, medicao_id: int, data: str | None = None) -> None:
+    """A medicao final poe o contrato em encerramento (se ainda nao estava), com auditoria nos dois. Sem `data` (a janela
+    nao tem o campo) vale hoje, sem conferir o periodo: a final pode ser marcada antes de o mes dela comecar."""
     with db.mutacao(conn):
         m = detalhe(conn, medicao_id)
         if m is None:
             raise ValueError("Medição não encontrada")
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição {m['estado']} não pode ser a final")
-        tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data da medição final",
-                                     desde=inicio_do_periodo(m))
+        if data is None:
+            data = tempo.hoje_local().isoformat()
+        else:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data da medição final",
+                                         desde=inicio_do_periodo(m))
         conn.execute("UPDATE medicoes SET final=1, final_em=? WHERE id=?", (data, medicao_id))
         conn.execute("UPDATE contratos SET encerramento_iniciado_em=COALESCE(encerramento_iniciado_em, ?) WHERE id=?",
                      (data, m["contrato_id"]))

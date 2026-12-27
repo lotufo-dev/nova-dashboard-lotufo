@@ -396,8 +396,7 @@ def marcar_final(medicao_id: ID, dados: FinalIn, usuario: dict = Depends(exigir(
                  conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
-        medicoes.marcar_final(conn, usuario["id"], medicao_id,
-                              (dados.data or tempo.hoje_local()).isoformat())
+        medicoes.marcar_final(conn, usuario["id"], medicao_id, dados.data.isoformat() if dados.data else None)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return medicoes.detalhe(conn, medicao_id)

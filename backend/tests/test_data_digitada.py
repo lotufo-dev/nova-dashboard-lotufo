@@ -207,6 +207,24 @@ def test_recebimento_a_mao_nao_vem_antes_da_nota_mais_antiga(client_admin):
     c.close()
 
 
+# --- a medicao final sem data digitada -------------------------------------------------------------------------------------
+
+def test_medicao_final_sem_data_digitada_vale_no_mes_que_ainda_nao_comecou(client_admin):
+    """A janela nao tem campo de data: sem ela vale hoje, e nao ha' o que conferir contra o periodo."""
+    from tests.test_api_medicoes import _protocolada
+    from app import db
+    mid, c = _protocolada(client_admin), db.get_conn()
+    c.execute("UPDATE medicoes SET competencia='2099-01', periodo_inicio='2099-01-01', periodo_fim='2099-01-31' WHERE id=?", (mid,)); c.commit()
+    hoje = tempo.hoje_local().isoformat()
+    r = client_admin.post(f"/api/medicoes/{mid}/final", json={"data": hoje})      # a digitada continua conferida
+    assert r.status_code == 422 and "anterior ao início do período" in r.json()["detail"], r.text
+    r = client_admin.post(f"/api/medicoes/{mid}/final", json={})
+    assert r.status_code == 200, r.text
+    assert tuple(c.execute("SELECT m.final, m.final_em, c.encerramento_iniciado_em FROM medicoes m JOIN contratos c "
+                           "ON c.id=m.contrato_id WHERE m.id=?", (mid,)).fetchone()) == (1, hoje, hoje)
+    c.close()
+
+
 # --- a carga e a correcao do historico ---------------------------------------------------------------------------------------
 
 def test_carga_recusa_boletim_e_protocolo_no_futuro_ou_no_ano_curto(tmp_path, monkeypatch):
