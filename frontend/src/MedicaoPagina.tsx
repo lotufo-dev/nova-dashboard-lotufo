@@ -877,6 +877,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       acoes: <>{botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas")}
         {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
+  // a planilha/carta mandada a mais de um endereco: algum pode ter recebido, e a medicao nao volta sozinha
+  grupo.filter(x => x.planilha_devolvida).forEach(x => {
+    const { envio_id, para, parcial } = x.planilha_devolvida!;
+    avisos.push({ chave: `planilha-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da planilha não entregue",
+      texto: `O e-mail da planilha ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.${podeEditar ? " Encaminhe-o pelo Outlook ao endereço certo." : ""}`,
+      acoes: botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas") });
+  });
   // o orgao mandou outro link do SIGA depois do que ja' estava ligado: o sistema nao troca sozinho (o e-mail pode citar um antigo)
   grupo.filter(x => x.siga_outro_link).forEach(x => {
     const { link, em } = x.siga_outro_link!;

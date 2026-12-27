@@ -948,6 +948,52 @@ def _devolucoes_da_nota(avisos: list[tuple], saidas: list[float], envio, externo
     return da_nota
 
 
+def _devolvida(conn, e, por_fora: list[float]) -> dict | None:
+    """O e-mail ao orgao `e` (nota ou planilha/carta) voltou como nao entregue, e nada diz que ele chegou ou saiu de novo?
+    {envio_id, para, parcial}, como em `notas_devolvidas`. `por_fora`: os envios registrados por fora (dias julianos)."""
+    empresa = _dominio(e["remetente"])
+    destinos = _destinos(e["para"], e["copia"], e["cco"])
+    externos = [x for x in destinos if _dominio(x) != empresa]
+    # o orgao e' quem esta' no Para: a consorciada vai em copia, e ela receber nao entrega a nota ao orgao
+    orgao = {_dominio(x) for x in _destinos(e["para"]) if x in externos} or {_dominio(x) for x in externos}
+    respostas = conn.execute(
+        "SELECT r.remetente, r.assunto, r.trecho, julianday(datetime(r.recebida_em)) AS em, "
+        "julianday(r.criado_em) AS lida FROM medicao_respostas_orgao r "
+        "JOIN envios x ON x.id=r.envio_id WHERE x.conversa_id=? ORDER BY em, r.id",
+        (e["conversa_id"],)).fetchall()
+    na_conversa = conn.execute(
+        "SELECT julianday(p.enviada_em) AS em, p.remetente FROM medicao_mensagens_proprias p WHERE p.conversa_id=? "
+        f"AND {_DE_FORA_DO_SISTEMA} AND julianday(p.enviada_em) IS NOT NULL", (e["conversa_id"],)).fetchall()
+    # a devolucao que esta' na caixa de quem enviou a nota so' pode ser de mensagem dela: a de um colega nao e' o reenvio
+    saidas = sorted([*(r["em"] for r in na_conversa if r["remetente"] == (e["remetente"] or "").lower()), *por_fora])
+    avisos, de_outro = [], set()
+    for r in respostas:
+        if correio.tipo_do_aviso(r["remetente"], r["assunto"]) != "nao_entregue":
+            continue
+        voltou = _quem_voltou(r["trecho"], destinos)
+        # sem destinatario do e-mail, os outros enderecos: so' gente da empresa e' alguem de uma lista em copia
+        quem = voltou or [x for x in _citados(r["trecho"])
+                          if x != (e["remetente"] or "").lower() and not correio.aviso_automatico(x)]
+        if not quem or any(_dominio(x) != empresa for x in quem):
+            avisos.append((r["em"] or 0.0, r["assunto"], voltou))
+            if quem and not voltou:     # alguem de uma lista do orgao, ou redirecionamento: os outros podem ter recebido
+                de_outro.add(r["em"] or 0.0)
+    # saiu de novo: so' contam os avisos de depois. O registro do novo envio feito entre o reenvio pela conversa e a
+    # leitura da devolucao dele e' o desse reenvio: a devolucao, que ninguem tinha visto, ainda conta
+    da_nota = _devolucoes_da_nota(avisos, saidas, e, externos)
+    ultima, registro = max((r["em"] for r in na_conversa), default=0.0), max(por_fora, default=0.0)
+    nao_vistas = {r["em"] for r in respostas if (r["lida"] or 0.0) > registro} if da_nota and da_nota[0][0] < ultima else set()
+    voltas = [v for em, v in da_nota if em >= ultima and (em >= registro or em in nao_vistas)]
+    if not voltas or any(_dominio(r["remetente"]) in orgao and not correio.aviso_automatico(r["remetente"])
+                         and not _AUSENCIA.match(r["assunto"] or "") for r in respostas):
+        return None
+    voltaram = [x for x in externos if any(x in v for v in voltas)] if all(voltas) else []
+    return {
+        "envio_id": e["id"], "para": " e ".join(filter(None, [", ".join(voltaram[:-1]), *voltaram[-1:]])) or None,
+        "parcial": any(_dominio(x) in orgao and x not in voltaram for x in externos) if voltaram
+        else len(externos) > 1 or all(em in de_outro for em, _ in da_nota)}
+
+
 def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
     """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id, para,
     parcial}}. `para`: os enderecos de fora da empresa que voltaram, somados todos os avisos (None: algum aviso nao diz
@@ -967,50 +1013,35 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
             "WHERE m.contrato_id=? AND m.estado='protocolada' AND COALESCE(e.conversa_id,'')<>'' "
             "AND NOT EXISTS (SELECT 1 FROM protocolos p WHERE p.envio_id=e.id AND (p.numero_orgao IS NOT NULL "
             "OR EXISTS (SELECT 1 FROM siga_processos s WHERE s.protocolo_id=p.id)))", (contrato_id,)).fetchall():
-        empresa = _dominio(e["remetente"])
-        destinos = _destinos(e["para"], e["copia"], e["cco"])
-        externos = [x for x in destinos if _dominio(x) != empresa]
-        # o orgao e' quem esta' no Para: a consorciada vai em copia, e ela receber nao entrega a nota ao orgao
-        orgao = {_dominio(x) for x in _destinos(e["para"]) if x in externos} or {_dominio(x) for x in externos}
-        respostas = conn.execute(
-            "SELECT r.remetente, r.assunto, r.trecho, julianday(datetime(r.recebida_em)) AS em, "
-            "julianday(r.criado_em) AS lida FROM medicao_respostas_orgao r "
-            "JOIN envios x ON x.id=r.envio_id WHERE x.conversa_id=? ORDER BY em, r.id",
-            (e["conversa_id"],)).fetchall()
-        na_conversa = conn.execute(
-            "SELECT julianday(p.enviada_em) AS em, p.remetente FROM medicao_mensagens_proprias p WHERE p.conversa_id=? "
-            f"AND {_DE_FORA_DO_SISTEMA} AND julianday(p.enviada_em) IS NOT NULL", (e["conversa_id"],)).fetchall()
         por_fora = [r[0] for r in conn.execute(
             "SELECT julianday(criado_em) FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' AND protocolo_id IS NULL "
             "AND desfeita_em IS NULL AND julianday(criado_em) IS NOT NULL", (e["medicao_id"],))]
-        # a devolucao que esta' na caixa de quem enviou a nota so' pode ser de mensagem dela: a de um colega nao e' o reenvio
-        saidas = sorted([*(r["em"] for r in na_conversa if r["remetente"] == (e["remetente"] or "").lower()), *por_fora])
-        avisos, de_outro = [], set()
-        for r in respostas:
-            if correio.tipo_do_aviso(r["remetente"], r["assunto"]) != "nao_entregue":
-                continue
-            voltou = _quem_voltou(r["trecho"], destinos)
-            # sem destinatario do e-mail, os outros enderecos: so' gente da empresa e' alguem de uma lista em copia
-            quem = voltou or [x for x in _citados(r["trecho"])
-                              if x != (e["remetente"] or "").lower() and not correio.aviso_automatico(x)]
-            if not quem or any(_dominio(x) != empresa for x in quem):
-                avisos.append((r["em"] or 0.0, r["assunto"], voltou))
-                if quem and not voltou:     # alguem de uma lista do orgao, ou redirecionamento: os outros podem ter recebido
-                    de_outro.add(r["em"] or 0.0)
-        # saiu de novo: so' contam os avisos de depois. O registro do novo envio feito entre o reenvio pela conversa e a
-        # leitura da devolucao dele e' o desse reenvio: a devolucao, que ninguem tinha visto, ainda conta
-        da_nota = _devolucoes_da_nota(avisos, saidas, e, externos)
-        ultima, registro = max((r["em"] for r in na_conversa), default=0.0), max(por_fora, default=0.0)
-        nao_vistas = {r["em"] for r in respostas if (r["lida"] or 0.0) > registro} if da_nota and da_nota[0][0] < ultima else set()
-        voltas = [v for em, v in da_nota if em >= ultima and (em >= registro or em in nao_vistas)]
-        if not voltas or any(_dominio(r["remetente"]) in orgao and not correio.aviso_automatico(r["remetente"])
-                             and not _AUSENCIA.match(r["assunto"] or "") for r in respostas):
-            continue
-        voltaram = [x for x in externos if any(x in v for v in voltas)] if all(voltas) else []
-        saida[e["medicao_id"]] = {
-            "envio_id": e["id"], "para": " e ".join(filter(None, [", ".join(voltaram[:-1]), *voltaram[-1:]])) or None,
-            "parcial": any(_dominio(x) in orgao and x not in voltaram for x in externos) if voltaram
-            else len(externos) > 1 or all(em in de_outro for em, _ in da_nota)}
+        if volta := _devolvida(conn, e, por_fora):
+            saida[e["medicao_id"]] = volta
+    return saida
+
+
+def planilhas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
+    """O mesmo de `notas_devolvidas` para o ultimo e-mail da planilha/carta, na medicao que esta' com o orgao. So' o e-mail a um
+    destinatario, sem copia, volta sozinho a "planilha gerada" (`planilha_envio.registrar_devolucao`); com mais gente nele,
+    alguem pode ter recebido, a medicao fica onde esta' e este aviso diz quem nao recebeu. O processo do SIGA ligado a' medicao
+    mostra que o orgao recebeu."""
+    from app import planilha_envio
+    saida = {}
+    for e in conn.execute(
+            "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco, e.assunto, "
+            "julianday(e.enviado_em) AS enviado FROM medicoes m "
+            "JOIN envios e ON e.id=(SELECT MAX(pe.envio_id) FROM medicao_planilha_envios pe WHERE pe.medicao_id=m.id) "
+            "WHERE m.contrato_id=? AND m.estado='planilha_enviada' AND COALESCE(e.conversa_id,'')<>'' "
+            "AND NOT EXISTS (SELECT 1 FROM siga_processos s WHERE s.medicao_id=m.id AND s.protocolo_id IS NULL)",
+            (contrato_id,)).fetchall():
+        por_fora = [r[0] for x in planilha_envio.envios(conn, e["medicao_id"]) if x["origem"] == "externo"
+                    for r in conn.execute("SELECT julianday(?)", (x["registrado_em"],)) if r[0] is not None]
+        por_fora += [r[0] for r in conn.execute(      # o complemento que saiu depois, na mesma conversa
+            "SELECT julianday(v.enviado_em) FROM medicao_complemento_envios c JOIN envios v ON v.id=c.envio_id "
+            "WHERE c.medicao_id=? AND v.enviado_em>(SELECT enviado_em FROM envios WHERE id=?)", (e["medicao_id"], e["id"]))]
+        if volta := _devolvida(conn, e, por_fora):
+            saida[e["medicao_id"]] = volta
     return saida
 
 

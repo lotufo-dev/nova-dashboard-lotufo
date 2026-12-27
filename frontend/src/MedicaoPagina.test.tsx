@@ -1052,6 +1052,18 @@ describe("Página da medição: os avisos", () => {
     expect(screen.queryByRole("button", { name: "Registrar novo envio" })).toBeNull();
   });
 
+  it("a planilha devolvida por um dos endereços fica no alto da página, com a mensagem e o que fazer", async () => {
+    const com = (planilha_devolvida: object) => responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_enviada", passos: [1, 2, 3, 4, 5, 6], planilha_devolvida }] });
+    com({ envio_id: 9, para: "antigo@exemplo.com.br", parcial: true });
+    const { unmount } = pagina();
+    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#respostas");
+    expect(textosDosAvisos()).toEqual(["O e-mail da planilha para antigo@exemplo.com.br voltou sem entrega. Encaminhe-o pelo Outlook ao endereço certo."]);
+    unmount();
+    com({ envio_id: 9, para: null, parcial: true });
+    pagina("diretoria");
+    expect(await screen.findByText("O e-mail da planilha voltou sem entrega para ao menos um destinatário.")).toBeTruthy();
+  });
+
   // onde a medicao e o reajuste vao em dois e-mails (MT-PAR)
   const parEmDois = (principal: object, reajuste: object) => [
     { ...MEDICAO, estado: "protocolada", boletim_modelo: "mtpar", passos: [2, 3, 4, 5, 6], ...principal },

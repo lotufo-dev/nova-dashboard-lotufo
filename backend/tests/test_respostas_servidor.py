@@ -562,6 +562,27 @@ def test_nota_devolvida_por_um_de_varios_destinatarios_e_parcial(api, tmp_path):
     assert {m: x["parcial"] for m, x in _devolvidas(cl, cid).items()} == {m1: True, m2: False}
 
 
+def test_planilha_devolvida_por_um_de_varios_enderecos_fica_na_pagina_ate_sair_de_novo(api, tmp_path):
+    """Com mais de um endereco a medicao nao volta sozinha a' planilha gerada: o alto da pagina diz quem nao recebeu."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    da_medicao = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=?, copia='[]', enviado_em='2026-11-10 13:00:00' WHERE id=?",
+              ('["antigo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]', eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, conversa, de="postmaster@orgao-a.exemplo.com.br", assunto="Não entregue: planilha",
+                       recebida_em="2026-11-10T14:00:00Z", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    _rodada()
+    m = da_medicao()
+    assert (m["estado"], m["planilha_devolvida"]) == (
+        "planilha_enviada", {"envio_id": eid, "para": "antigo@orgao-a.exemplo.com.br", "parcial": True})
+    assert m["nota_devolvida"] is None
+    # encaminhada pelo Outlook, na mesma conversa
+    _resposta_simulada(tmp_path, conversa, nome="002", de="admin@lotufo.com", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    assert da_medicao()["planilha_devolvida"] is None
+
+
 def test_copia_da_empresa_devolvida_nao_diz_que_a_nota_voltou(api, tmp_path):
     """Quem voltou foi o endereco de um colega em copia: o orgao recebeu."""
     cl, cid, _ = api

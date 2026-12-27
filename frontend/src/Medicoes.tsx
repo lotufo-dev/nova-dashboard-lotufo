@@ -98,6 +98,8 @@ export type Medicao = {
   siga_outro_link?: { link: string; em: string; resposta_id: number } | null;
   /** o orgao respondeu por e-mail e ninguem classificou: o instante da resposta mais nova */
   orgao_respondeu_em?: string | null;
+  /** o mesmo para a planilha/carta mandada a mais de um endereço, que não volta sozinha a "planilha gerada" */
+  planilha_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;
   nota_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;
   // #359: o aprovado mudou depois do espelho vigente (na nota emitida, o espelho nao se gera mais), ou o espelho
   // antigo nao se confere
