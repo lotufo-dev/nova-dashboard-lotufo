@@ -192,7 +192,8 @@ describe("Cartas da medição (#953)", () => {
   it("Montar PDF: o texto para conferir, o nº obrigatório, o aviso do nº já usado sem travar, e a montagem com o que foi editado", async () => {
     api.mockImplementation(async (url: string) => {
       if (url.includes("/cartas/numero")) return { numero_oficio: "CT-405-LT-2026", na_carta: "CT/405/LT/2026", usos: ["carta da 12ª medição (045/2025)"] };
-      if (url.endsWith("/cartas/reajuste/montar")) return { ...ESTADO, numero_oficio: "CT-405-LT-2026" };
+      if (url.endsWith("/cartas/reajuste/montar")) return { ...ESTADO, numero_oficio: "CT-405-LT-2026", usos: ["carta da 12ª medição (045/2025)"],
+        cartas: [ESTADO.cartas[0], { ...ESTADO.cartas[1], montada: { ...MONTADA, id: 60, numero_oficio: "CT-405-LT-2026", na_carta: "CT/405/LT/2026" } }] };
       throw new Error(`sem resposta: ${url}`);
     });
     const aoMudar = montar({ ...ESTADO, cartas: [ESTADO.cartas[0], { ...ESTADO.cartas[1], ac_sugerido: ["Sr. Fiscal do Cadastro"] }] });
@@ -220,7 +221,26 @@ describe("Cartas da medição (#953)", () => {
       ac_sugerido: ["Sr. Fiscal do Cadastro"] });         // o do cadastro quando a janela abriu, nao o editado
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText("Carta CT/405/LT/2026.")).toBeTruthy();
+    // depois de montar, o aviso do nº repetido fica na mensagem: nenhuma outra etapa volta a dizer
+    expect(await screen.findByText("Carta CT/405/LT/2026, com o nº já usado: carta da 12ª medição (045/2025).")).toBeTruthy();
+  });
+
+  it("trocar o nº e montar logo em seguida: o aviso do nº de antes sai na hora, e a mensagem diz o que foi gravado", async () => {
+    api.mockImplementation((url: string) => {
+      if (url.includes("numero=10&")) return Promise.resolve({ numero_oficio: "CT-010-EX-2026", na_carta: "CT/010/EX/2026", usos: ["carta da 1ª medição"] });
+      if (url.includes("/cartas/numero")) return new Promise(() => {});          // a consulta do nº novo ainda não voltou
+      return Promise.resolve({ ...ESTADO, numero_oficio: "CT-001-EX-2026", usos: [],
+        cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, id: 61, numero_oficio: "CT-001-EX-2026", na_carta: "CT/001/EX/2026" } }, ESTADO.cartas[1]] });
+    });
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.change(janela.getByLabelText(/Nº da carta/), { target: { value: "10" } });
+    expect(await janela.findByText("Nº CT/010/EX/2026 já usado")).toBeTruthy();
+    fireEvent.change(janela.getByLabelText(/Nº da carta/), { target: { value: "1" } });
+    expect(janela.queryByText("Nº CT/010/EX/2026 já usado")).toBeNull();
+    await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Montar PDF" })); });
+    expect(await screen.findByText("Carta CT/001/EX/2026.")).toBeTruthy();
   });
 
   it("Montar de novo a carta assinada: a data de hoje, o aviso de que a assinatura deixa de valer; Baixar prévia baixa só a carta", async () => {
