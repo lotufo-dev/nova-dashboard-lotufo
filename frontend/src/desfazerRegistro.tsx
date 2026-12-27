@@ -6,9 +6,10 @@ import { useNaVista } from "./naVista";
 import { TentarNovamente } from "./pecasKit";
 
 // O Desfazer que falhou (docs/adr/0025): a mensagem flutuante ja' foi embora, entao a falha aparece no passo; se a pessoa ja'
-// saiu dele, numa mensagem no canto que diz de que registro se trata e fica ate' ser lida (o silencio seria entendido como
-// feito). A recusa do servidor (passou o prazo, algo aconteceu depois) e' definitiva; a falta de resposta nao: a rede
-// piscou, e ele pode ate' ter desfeito. A tela so' nega depois de conferir; sem conseguir, diz que nao sabe.
+// saiu dele, ou abriu uma janela por cima, numa mensagem no canto que diz de que registro se trata e fica ate' ser lida (o
+// silencio seria entendido como feito). A recusa do servidor (passou o prazo, algo aconteceu depois) e' definitiva; a falta
+// de resposta nao: a rede piscou, e ele pode ate' ter desfeito. A tela so' nega depois de conferir; sem conseguir, diz que
+// nao sabe.
 
 /** Tentar de novo o Desfazer sem resposta: vale para a `frase` que o trouxe, `ate` o prazo do servidor (ms). */
 export type TentarDesfazer = { frase: string; ate: number; agora: () => Promise<void> };
@@ -80,7 +81,9 @@ async function tentar(o: Desfazer, semResposta: boolean): Promise<void> {
     const naoSei = `Não dá para saber se ${o.oQue} foi ${o.oQue.startsWith("a ") ? "desfeita" : "desfeito"}`;
     const dita = frase ?? `O servidor não respondeu. ${naoSei}.`;
     const outra = outraChance ? { frase: dita, ate: frase === null ? Infinity : o.ate, agora: () => tentar(o, true) } : undefined;
-    if (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita)) { o.mostrar({ titulo: "", chave, sai: true }); return; }
+    // com uma janela aberta o passo esta' atras do veu dela, e fecha-la apaga a recusa da pagina: a falha fica no canto
+    const coberto = !!document.querySelector("dialog[open]");
+    if (!coberto && (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita))) { o.mostrar({ titulo: "", chave, sai: true }); return; }
     o.mostrar({ titulo: frase === null ? naoSei : `Não foi possível desfazer ${o.oQue}`,
       texto: `${o.onde}. ${frase === null ? "O servidor não respondeu." : motivo}`, tom: "alerta", permanente: true, chave,
       acao: outra && { rotulo: "Tentar novamente", aoClicar: () => {

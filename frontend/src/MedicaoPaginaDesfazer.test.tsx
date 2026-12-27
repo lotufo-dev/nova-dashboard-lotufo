@@ -2,10 +2,12 @@
 // falsos): quem voltou à aba do passo para conferir vê o passo voltar com o registro desfeito. O dado é inventado.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
+let semRede = false;
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
 vi.mock("./Frc", () => ({ FrcConsorcio: () => <div /> }));
@@ -30,9 +32,11 @@ const pedidos: string[] = [];
 
 beforeEach(() => {
   pedidos.length = 0;
+  semRede = false;
   window.history.replaceState(null, "", "/obras/1/medicoes/5");
   api.mockImplementation(async (url: string, opcoes?: RequestInit) => {
     if (opcoes?.method === "POST") pedidos.push(url);
+    if (semRede) throw new ApiErro(0, "Sem conexão com o servidor.");
     if (url.endsWith("/cabecalho")) return { obra: "Obra de Exemplo", orgao: "SES", instrumento: "CT", percentual_lotufo_bp: 10000 };
     if (url === "/api/contratos/1/medicoes") return [{ ...MED, estado }];
     if (url === "/api/contratos/1/espelho") {
@@ -76,6 +80,28 @@ describe("Desfazer com a página da medição aberta", () => {
     expect(await screen.findByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Enviar ao faturamento" })).toBeTruthy();
     expect(screen.queryByText(/^Entregue ao faturamento/)).toBeNull();
+  });
+
+  it("com outra janela aberta, a falha não vira erro dela nem some ao fechá-la: fica no canto, com a segunda chance", async () => {
+    estado = "espelho_gerado"; planilhasEnviadas = [1, 2]; espelhoRegistrado = false;
+    abrir();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Registrar envio externo do espelho" })).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(daVez()).toContain("Notas"));
+    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Cancelar a medição/ }));
+    const janela = screen.getByRole("dialog", { name: /^Cancelar a 4ª/ });
+    semRede = true;
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    const falha = await screen.findByText(/^Não dá para saber se o registro do envio foi desfeito/);
+    expect(falha.closest(".k-toast")).not.toBeNull();
+    expect(janela.querySelector(".k-aviso")).toBeNull();          // a recusa da janela é só a do ato dela
+    semRede = false;
+    fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+    await waitFor(() => expect(daVez()).toContain("Espelhos"));
   });
 
   it("na revisão da planilha: quem volta à aba e desfaz vê a revisão por enviar outra vez", async () => {

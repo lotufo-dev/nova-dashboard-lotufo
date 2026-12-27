@@ -65,7 +65,8 @@ apaga da auditoria.
 
 A falha do desfazer aparece no passo, e não na mensagem flutuante, enquanto o passo (ou a página dele) está na tela. Se a
 pessoa já foi para outra página, ela aparece numa mensagem no canto, que diz de qual obra e medição (ou de qual anexo e
-ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026).
+ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026). O mesmo com uma janela aberta
+por cima do passo: no alto da página a falha ficaria atrás dela e sumiria quando a janela fechasse.
 
 O clique já diz "Desfazendo…" no canto, até a resposta chegar.
 
