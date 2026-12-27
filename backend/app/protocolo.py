@@ -334,18 +334,22 @@ class CartaPronta(ValueError):
         return {"codigo": "CARTA_PRONTA", "mensagem": str(self)}
 
 
+POR_FORA = "Envio registrado como feito por fora"       # o motivo do descarte da carta que o orgao recebeu por fora
+
+
 def eventos_descarte(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
-    """Linha do tempo: a carta montada ou assinada que se descartou, com quem e o PDF que ficou guardado."""
+    """Linha do tempo: a carta montada ou assinada que se descartou, com quem e o PDF que ficou guardado. A que se entregou por
+    fora (`POR_FORA`) nao foi jogada fora: a linha do envio ja' a conta."""
     for i in range(0, len(medicao_ids), 500):
         lote = medicao_ids[i:i + 500]
         for r in conn.execute(
-                "SELECT pm.medicao_id, p.id, p.numero_oficio, p.assinado_arquivo, a.criado_em, a.antes, u.nome "
+                "SELECT pm.medicao_id, p.id, p.numero_oficio, p.assinado_arquivo, a.criado_em, a.antes, a.depois, u.nome "
                 "FROM protocolo_medicoes pm JOIN protocolos p ON p.id=pm.protocolo_id AND p.situacao='descartado' "
                 "JOIN audit_log a ON a.entidade='protocolo' AND a.entidade_id=CAST(p.id AS TEXT) AND a.acao='protocolo.descartar' "
                 "LEFT JOIN usuarios u ON u.id=a.usuario_id "
                 f"WHERE pm.medicao_id IN ({','.join('?' * len(lote))}) ORDER BY a.id", lote):
             situacao = json.loads(r["antes"] or "{}").get("situacao")
-            if situacao not in ("montado", "assinado"):
+            if situacao not in ("montado", "assinado") or json.loads(r["depois"] or "{}").get("motivo") == POR_FORA:
                 continue
             assinada = situacao == "assinado"
             texto = f"Carta {'assinada' if assinada else 'montada'} do ofício {r['numero_oficio']} descartada"

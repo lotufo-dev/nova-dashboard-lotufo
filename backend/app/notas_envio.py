@@ -914,7 +914,7 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                     for p in _ativos(conn, etapa, m["id"]):
                         if presa := envio_reserva.encerrar_por_fora(conn, "protocolos", p["id"]):
                             encerradas.append(presa)
-                        protocolo.descartar(conn, usuario_id, p["id"], "Envio registrado como feito por fora")
+                        protocolo.descartar(conn, usuario_id, p["id"], protocolo.POR_FORA)
             if codigo_siga:     # o link do SIGA: o processo liga a' primeira medicao do envio (como o protocolo por fora)
                 siga.registrar_link_medicao(conn, usuario_id, ordem[0]["id"], codigo_siga, None)
             auditoria.registrar(conn, usuario_id, "notas.envio_externo", "medicao", ids[0], None,

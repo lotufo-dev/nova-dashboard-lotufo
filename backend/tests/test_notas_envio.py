@@ -1147,6 +1147,24 @@ def test_envio_feito_por_fora_e_numero_do_siga(api):
     assert r.status_code == 422                                         # ja' protocolada
 
 
+@pytest.mark.parametrize("assinada", [False, True])
+def test_a_carta_montada_aqui_e_entregue_por_fora_nao_vira_carta_descartada(api, assinada):
+    """O orgao recebeu essa carta: a linha do tempo diz que a nota foi protocolada, e nao que a carta foi jogada fora."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid], "numero_oficio": "360"}).json()["protocolo_id"]
+    rel, sha = arquivos.gravar_bytes("protocolos", _pdf("CARTA"), "pdf")
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET situacao='montado', montado_arquivo=?, montado_sha256=? WHERE id=?", (rel, sha, pid))
+        if assinada:
+            c.execute("UPDATE protocolos SET situacao='assinado', assinado_arquivo=?, assinado_sha256=? WHERE id=?", (rel, sha, pid))
+    r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(mid)], "enviado_em": "2026-09-15",
+                                                 "numero_oficio": "360", "observacao": "Entregue no balcão"})
+    assert r.status_code == 200, r.text
+    assert protocolo.detalhe(c, pid)["situacao"] == "descartado"
+    assert [e["texto"] for e in medicoes.edicoes_valor(c, [mid])[mid] if "arta" in e["texto"]] == []
+
+
 def _oficio_fora(c, mid):
     return [r[0] for r in c.execute("SELECT numero_oficio FROM medicao_protocolos WHERE medicao_id=?", (mid,))]
 
