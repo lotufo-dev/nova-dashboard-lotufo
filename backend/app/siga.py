@@ -356,6 +356,7 @@ def _encerramento(estado_da_medicao: str | None, situacao: str | None, movimenta
 # um pelo indice (processo_id, lido_em). A consulta que parte de `siga_leituras` percorre a tabela inteira: medido em
 # 26/12/2026, com um ano a mais de leituras a fila de avisos custava quatro vezes mais. O MAX de todas tambem percorre
 # o indice inteiro, embora o plano do SQLite o chame de busca: por isso `_ultima_leitura` sai das ultimas de cada um.
+# Quem quer as de uma rodada (`_entrega`) vai da ultima gravada para tras e para no comeco dela.
 
 def _so_dos_processos(ids) -> tuple[str, list]:
     """O recorte das leituras por processo (`WHERE` sobre `sp` e os parametros); `ids` None, todos."""
@@ -1994,8 +1995,14 @@ def _entrega(conn, rodada) -> tuple[int, list[dict]]:
     com numero fica fora dos perdidos: o robo nao abre pelo numero (docs/runbook.md)."""
     if rodada is None:
         return 0, []
-    chegaram = {r[0] for r in conn.execute("SELECT DISTINCT processo_id FROM siga_leituras WHERE criado_em>=?",
-                                           (rodada["iniciada_em"],))}
+    # da ultima gravada para tras, ate' passar do comeco da rodada: por `criado_em` a consulta percorria todas as leituras
+    # (ver o comentario de `_so_dos_processos`). A folga cobre o acerto do relogio do servidor
+    chegaram, inicio, basta = set(), rodada["iniciada_em"], _carimbo(_instante(rodada["iniciada_em"]) - EM_ANDAMENTO)
+    for r in conn.execute("SELECT processo_id, criado_em FROM siga_leituras ORDER BY id DESC"):
+        if r["criado_em"] < basta:
+            break
+        if r["criado_em"] >= inicio:
+            chegaram.add(r["processo_id"])
     apontados = {n["processo_id"] for n in json.loads(rodada["nao_lidos"] or "[]")}
     com_codigo = {r[0] for r in conn.execute("SELECT id FROM siga_processos WHERE codigo IS NOT NULL")}
     da_rodada = json.loads(rodada["processos"])

@@ -1714,10 +1714,10 @@ def test_vinculo_do_par_independe_da_ordem_da_primeira_leitura(conn, momento, pa
 
 # --- as ultimas leituras pelo indice: `siga_leituras` cresce a cada hora util e a tela nao pode crescer junto --------
 
-def _leitura_gravada(conn, processo_id, lido_em, situacao=None, vazia=0):
+def _leitura_gravada(conn, processo_id, lido_em, situacao=None, vazia=0, linha=None):
     """Uma linha de `siga_leituras`, com o `criado_em` um minuto depois do `lido_em` (UTC do banco)."""
-    conn.execute("INSERT INTO siga_leituras (processo_id, lido_em, situacao, sem_movimentacoes, criado_em) "
-                 "VALUES (?,?,?,?,datetime(?, '+1 minute'))", (processo_id, lido_em, situacao, vazia, lido_em))
+    conn.execute("INSERT INTO siga_leituras (id, processo_id, lido_em, situacao, sem_movimentacoes, criado_em) "
+                 "VALUES (?,?,?,?,?,datetime(?, '+1 minute'))", (linha, processo_id, lido_em, situacao, vazia, lido_em))
 
 
 def test_ultimas_leituras_de_quem_nunca_foi_lido_foi_lido_uma_vez_e_teve_leitura_vazia(conn):
@@ -1768,14 +1768,21 @@ def test_leitura_do_siga_nao_custa_mais_com_o_acumulo_de_leituras(conn, ler):
     # dois processos na mesma medicao (o do protocolo e este) e um solto
     conn.execute("UPDATE siga_processos SET contrato_id=7, medicao_id=31, categoria='medicoes' WHERE codigo='GAM777'")
     ids = [r[0] for r in conn.execute("SELECT id FROM siga_processos ORDER BY id")]
+    conn.commit()
+    # como na producao, a rodada terminou: a conferencia do que chegou dela tambem nao percorre o acumulo, que e' de antes
+    rodada = siga.iniciar_rodada(conn, _cuiaba(2026, 10, 28, 9, 58))["rodada_id"]
+    siga.terminar_rodada(conn, rodada, [], _cuiaba(2026, 10, 28, 9, 59))
+    conn.execute("UPDATE siga_leituras SET id=id+100000, criado_em=datetime(lido_em, '+1 minute')")
+    chegaram = siga.situacao_robo(conn, AGORA)["ultima"]
+    assert (chegaram["lidos"], chegaram["nao_lidos"]) == (len(ids), [])
     antes = passos_do_sqlite(conn, lambda: ler(conn, ids[0]))
     inicio = datetime.datetime(2025, 1, 1)
-    for pid in ids:
-        for h in range(1500):
-            _leitura_gravada(conn, pid, str(inicio + datetime.timedelta(hours=h)), "1º Volume - Aguardando [PROTOC, [Y]]")
+    for n, (pid, h) in enumerate(((pid, h) for pid in ids for h in range(1500)), start=1):
+        _leitura_gravada(conn, pid, str(inicio + datetime.timedelta(hours=h)), "1º Volume - Aguardando [PROTOC, [Y]]", linha=n)
     conn.commit()
     depois = passos_do_sqlite(conn, lambda: ler(conn, ids[0]))
     assert antes > 0 and depois <= antes * 1.05, (antes, depois)
+    assert siga.situacao_robo(conn, AGORA)["ultima"] == chegaram
 
 
 def test_a_conferir_so_monta_os_processos_sem_medicao_e_sem_envio(conn):
