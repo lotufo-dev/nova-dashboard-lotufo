@@ -861,11 +861,13 @@ def test_marca_do_orgao_no_assunto_nao_confunde_a_cobranca_com_a_nota(api, tmp_p
 
 @pytest.mark.parametrize("no_lugar_de, pedidas, lidas", [
     ("uma conversa", ["conversa-1", "conversa-2", "conversa-3"], 2),    # o filtro da rede trocou so' a resposta da 1a
-    ("a conexao", ["conversa-1"], 0),                                   # sem resposta nenhuma: nao insiste nas outras
+    ("a conexao", ["conversa-1", "conversa-2", "conversa-3"], 2),       # so' a conversa da 1a cai, e cai sempre
+    ("a rede", ["conversa-1", "conversa-2"], 0),                        # duas seguidas sem resposta: nao insiste
     ("o login", [], 0)])                                                # sem o login, nenhuma se le: nao repete o login
 def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, tmp_path, monkeypatch, no_lugar_de, pedidas,
                                                                           lidas):
     cl, cid, _ = api
+    monkeypatch.setattr(respostas_orgao, "_SEM_RESPOSTA", set())
     medicoes = [_planilha(cl, cid, numero=n) for n in (1, 2, 3)]
     for n, m in enumerate(medicoes, 1):
         _envio_da_medicao("protocolo", f"conversa-{n}", m)
@@ -880,7 +882,7 @@ def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, t
     def conversa(req, timeout=None):
         qual = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)["$filter"][0].split("'")[1]
         vistas.append(qual)
-        if qual == "conversa-1" and no_lugar_de == "a conexao":
+        if no_lugar_de == "a rede" or qual == "conversa-1" and no_lugar_de == "a conexao":
             raise ConnectionResetError
         resposta = {"value": [{"id": qual, "conversationId": qual, "receivedDateTime": "2026-11-10T14:00:00Z",
                                "from": {"emailAddress": {"address": "fiscal@orgao-a.exemplo.com.br"}},
@@ -899,3 +901,24 @@ def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, t
             medicoes[1:] if lidas else [])
     finally:
         c.close()
+
+
+def test_duas_conversas_que_caem_sempre_nao_seguram_as_seguintes(api, tmp_path, monkeypatch):
+    """A que ficou sem resposta vai para o fim na leitura seguinte: as outras se leem, e ela volta a ser tentada."""
+    cl, cid, _ = api
+    monkeypatch.setattr(respostas_orgao, "_SEM_RESPOSTA", set())
+    medicoes = [_planilha(cl, cid, numero=n) for n in (1, 2, 3, 4)]
+    for n, m in enumerate(medicoes, 1):
+        _envio_da_medicao("protocolo", f"cai-sempre-{n}", m)
+        _resposta_simulada(tmp_path, f"cai-sempre-{n}")
+    caem = {"cai-sempre-1", "cai-sempre-2"}
+    ler = correio.CorreioSimulado.mensagens_da_conversa
+
+    def conversa(self, conversa_id):
+        if conversa_id in caem:
+            raise graph.ConexaoCaiu("Graph inacessível (ConnectionResetError)")
+        return ler(self, conversa_id)
+    monkeypatch.setattr(correio.CorreioSimulado, "mensagens_da_conversa", conversa)
+    assert [_rodada(), _rodada()] == [0, 2]
+    caem.clear()
+    assert _rodada() == 2

@@ -48,6 +48,11 @@ class RespostaIlegivel(ErroGraph):
     """Chegou resposta, e nao se le (uma pagina no lugar dela): diz so' daquele pedido, nao que o servico caiu."""
 
 
+class ConexaoCaiu(ErroGraph):
+    """O pedido ao Graph ficou sem resposta (conexao caida, cortada ou sem resposta no tempo): pode ser so' daquele pedido, e
+    dois seguidos assim ja' dizem que o servico caiu. A falha do login nao e' esta: sem ele nenhum pedido anda."""
+
+
 class _SemRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None

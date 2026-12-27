@@ -64,6 +64,10 @@ def _linha(r) -> dict:
     return d
 
 
+# As conversas em que a conexao caiu na ultima vez: vao para o fim da leitura seguinte, para a que cai sempre nao segurar as
+# outras. So' na memoria: depois de religar o servidor, a ordem recomeca do zero
+_SEM_RESPOSTA: set[str] = set()
+
 TETO_PLANILHA = correio.MAX_TOTAL      # o mesmo da planilha anexada a' mao (api_medicoes.TETO_PLANILHA)
 TETO_PDF = arquivos.TETO_BYTES          # #996: o mesmo do PDF de nota arrastado (api_notas._bytes_validados)
 ENVIO_DO_FATURAMENTO = "espelho"        # #996: a conversa do e-mail do espelho, respondida pelo faturamento
@@ -368,7 +372,8 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
     proprias = {(usuario.get("email") or "").lower()} | correio.contas_do_usuario(conn, usuario.get("email") or "")
     novas = []
     lidas: set[str] = set()
-    for envio in envios:
+    sem_resposta = 0
+    for envio in sorted(envios, key=lambda e: e["conversa_id"] in _SEM_RESPOSTA):
         # #954: a revisao e o complemento saem na mesma conversa; ela e' lida uma vez so', pelo primeiro envio
         if envio["conversa_id"] in lidas:
             continue
@@ -380,9 +385,17 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
             log.info("conversa do envio %s nao foi lida: %s", envio["envio_id"], e)
             if isinstance(e, graph.TokenRecusado):      # P26: "precisa reconectar" no sino e no avatar (ADR 0029)
                 _marcar_recusa(conn, usuario["id"])
+            if isinstance(e, graph.ConexaoCaiu):        # so' a segunda seguida diz que a rede caiu
+                _SEM_RESPOSTA.add(envio["conversa_id"])
+                sem_resposta += 1
+                if sem_resposta < 2:
+                    continue
             if isinstance(e, graph.ErroGraph) and e.status is None and not isinstance(e, graph.RespostaIlegivel):
                 break       # sem resposta do Graph (rede, token): nao insiste nas outras conversas; a tela chama de novo
+            sem_resposta = 0
             continue
+        sem_resposta = 0
+        _SEM_RESPOSTA.discard(envio["conversa_id"])
         # #954: quem mandou a revisao ou o complemento na mesma conversa (outra pessoa da empresa) nao e' o orgao
         do_sistema = {(r[0] or "").lower() for r in conn.execute(
             "SELECT DISTINCT remetente FROM envios WHERE conversa_id=?", (envio["conversa_id"],))}
