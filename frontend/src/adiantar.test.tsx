@@ -191,6 +191,31 @@ describe("cada resposta serve uma vez, por pouco tempo e só se veio boa", () =>
     for (const [caminho, init] of pedidas) expect(init?.cache, String(caminho)).toBe("no-store");
   });
 
+  it("na página que o navegador traz de volta, nenhuma leitura sai antes do `load`: até ele, o Chrome responde com a cópia que guardou", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const visita = { type: "back_forward", loadEventEnd: 0 };
+    vi.spyOn(performance, "getEntriesByType").mockImplementation(tipo => (tipo === "navigation" ? [visita] : []) as unknown as PerformanceEntryList);
+    const pronto = vi.spyOn(document, "readyState", "get").mockReturnValue("interactive");
+    servidor({ [FICHA]: () => json({}), "/api/siga": () => json({}) });
+    abrir("/obras/7");
+    const daTela = api("/api/siga");                 // a que nao foi adiantada tambem espera
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(pedidos).toEqual([]);
+    window.dispatchEvent(new Event("load"));
+    expect(pedidos).toEqual([]);                     // durante o `load` a regra ainda vale
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pedidos).toHaveLength(6);
+    await daTela;
+    pronto.mockReturnValue("complete");              // com o `load` ja' disparado, nao ha' outro para esperar
+    void api(FICHA); void api(FICHA);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vezes(FICHA)).toBe(2);
+    visita.loadEventEnd = 90;
+    void api("/api/sino");
+    expect(vezes("/api/sino")).toBe(1);
+    vi.restoreAllMocks();
+  });
+
   it("gravação e pedido com cancelamento nunca usam a adiantada", async () => {
     servidor({ [FICHA]: () => json({}) });
     abrir("/obras/7");

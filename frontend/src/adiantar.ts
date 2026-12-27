@@ -58,10 +58,21 @@ const aCaminho = new Map<string, Promise<Response | null>>();
 export const sobras = () => [...aCaminho.keys()];
 export const esquecerAdiantadas = () => aCaminho.clear();
 
+/** No Voltar e na aba que o navegador traz de volta (reaberta, tirada da memoria), ate' o fim do `load` o Chrome responde o `fetch` com a
+ *  copia que guardou, por mais velha que seja, e ate' de outra pessoa. `no-store` sozinho nao basta: no navegador fechado e reaberto, a
+ *  copia vem do mesmo jeito. Nessa pagina, toda leitura espera o `load`, que vem logo (os arquivos dela tambem saem do que ele guardou). */
+function esperarCarga(): Promise<void> | null {
+  const visita = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  if (visita?.type !== "back_forward" || visita.loadEventEnd > 0) return null;
+  return new Promise(ok => {
+    const depois = () => { setTimeout(ok); };
+    if (document.readyState === "complete") depois(); else window.addEventListener("load", depois, { once: true });
+  });
+}
+const levar = (caminho: string, init: RequestInit): Promise<Response> => esperarCarga()?.then(() => fetch(caminho, init)) ?? fetch(caminho, init);
+
 function pedirAntes(caminho: string): void {
-  // `no-store`: antes do `load`, no Voltar e na aba que o navegador traz de volta (reaberta, tirada da memoria), o Chrome responde o `fetch`
-  // com a copia que guardou, por mais velha que seja, e ate' de outra pessoa
-  aCaminho.set(caminho, fetch(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" } }).then(r => {
+  aCaminho.set(caminho, levar(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" } }).then(r => {
     setTimeout(() => aCaminho.delete(caminho), VALE_MS);
     // o 401 da pergunta "quem esta' logado?" e' a resposta dela (ninguem), e nao uma falha
     return r.ok || (caminho === SESSAO && r.status === 401) ? r : null;
@@ -85,7 +96,7 @@ export function adiantar(baixarTela: (tela: Rota["tela"]) => void): void {
  *  rede) e' jogada fora e o pedido sai de novo: e' a resposta dele que a tela trata, inclusive o 401 da "Sessao expirada". */
 export function buscar(caminho: string, init: RequestInit): Promise<Response> {
   const adiantada = (init.method ?? "GET") === "GET" && !init.signal ? aCaminho.get(caminho) : undefined;
-  if (!adiantada) return fetch(caminho, init);
+  if (!adiantada) return levar(caminho, init);
   aCaminho.delete(caminho);
-  return adiantada.then(r => r ?? fetch(caminho, init));
+  return adiantada.then(r => r ?? levar(caminho, init));
 }
