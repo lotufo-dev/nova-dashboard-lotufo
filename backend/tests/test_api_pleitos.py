@@ -1298,6 +1298,29 @@ def test_cronograma_tirado_entre_a_previa_e_a_reserva_nao_sai(api, monkeypatch):
     assert _estado(pid) == ({"situacao": "assinado", "envio_id": None, "envio_reservado_em": None}, 0)
 
 
+def test_anexo_trocado_entre_a_conferencia_e_a_reserva_nao_sai(api, monkeypatch):
+    """A outra aba troca a memoria por outra de mesmo nome e tamanho depois de o servidor conferir a previa e antes da
+    reserva: nenhuma pendencia nova denuncia. Com a reserva feita os anexos se conferem de novo: recusa, destrava e nada sai."""
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    memoria = _anexar(cl, pid, "memoria.xlsx", b"PK\x03\x04memoria")
+    corpo = _conferido_de_novo(cl, pid, corpo)
+    reservar = envio_reserva.reservar
+
+    def a_outra_aba_troca_e_reserva(conn, *a, **k):
+        assert cl.post(f"/api/pleitos/{pid}/anexos/{memoria}/remover").status_code == 200
+        _anexar(cl, pid, "memoria.xlsx", b"PK\x03\x04MEMORIA")
+        reservar(conn, *a, **k)
+
+    monkeypatch.setattr(envio_reserva, "reservar", a_outra_aba_troca_e_reserva)
+    r = cl.post(f"/api/pleitos/{pid}/enviar", json=corpo)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM", r.text
+    assert falso.enviados == []
+    assert _estado(pid) == ({"situacao": "assinado", "envio_id": None, "envio_reservado_em": None}, 0)
+
+
 def test_montar_que_atravessa_o_envio_nao_reabre_o_pleito(api, monkeypatch):
     """Rodada 4 (revisor, com prova): `montar` comeca na aba A, a aba B envia, e o `montar` gravava a carta nova e
     a situacao 'montado' por cima do enviado; assinada de novo, saia um segundo oficio. Agora o `montar` confere
