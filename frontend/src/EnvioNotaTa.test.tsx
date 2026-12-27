@@ -1513,6 +1513,32 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Trava removida. Confira os dados e envie de novo.").closest(".medicao-email__pe")).not.toBeNull();
   });
 
+  it("a nota que já tinha saído (409): Concluir registro relê a página inteira, com a frase do servidor; só liberado, relê o passo", async () => {
+    const SAIU = "Este e-mail já saiu em 12/11 às 10:05. Não envie de novo: conclua o registro do envio.";
+    let concluido: string | undefined = "O registro do envio foi concluído: não envie de novo.";
+    let recusa: object = { ...RESERVA, mensagem: SAIU, ja_saiu: true };
+    responder(det({ pendencias: [], envio: PRONTO }), caminho => caminho === "/api/notas/envio/7/enviar" ? new ApiErro(409, "Reservado", recusa)
+      : caminho === "/api/envios/liberar" ? { ok: true, concluido } : undefined);
+    const enviar = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    };
+    const { aoMudar, unmount } = montar({ envios: [PRONTO] });
+    await enviar();
+    expect(await screen.findByText(SAIU)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Concluir registro" })); });
+    // concluida, a medicao sai de Notas a enviar: so' com a pagina relida o passo vira "feito"
+    expect(aoMudar).toHaveBeenCalledWith(concluido);
+    unmount();
+    concluido = undefined; recusa = RESERVA;
+    const outra = montar({ envios: [PRONTO] });
+    await enviar();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Conferi a caixa de Enviados/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Liberar envio" })); });
+    expect(outra.recarregarEnvios).toHaveBeenCalled();
+    expect(outra.aoMudar).not.toHaveBeenCalled();
+  });
+
   it("o envio sem confirmação: a mensagem que manda não repetir vem para a vista, embaixo da lista da confirmação", async () => {
     const trazidos: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };

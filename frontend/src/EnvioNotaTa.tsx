@@ -683,7 +683,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (!reserva || pid === null) return <Recusa>{recusa.motivo}</Recusa>;
     return (
       <div className="ta-legado">
-        <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva} aoLiberar={() => void recarregarEnvios().then(carregar)} />
+        {/* concluido o registro, a nota foi enviada e sai desta lista: quem se le de novo e' a pagina */}
+        <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva} aoLiberar={concluido => { if (concluido) aoMudar(concluido); else void reler(); }} />
       </div>
     );
   };
