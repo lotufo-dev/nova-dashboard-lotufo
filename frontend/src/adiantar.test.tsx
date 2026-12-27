@@ -216,12 +216,30 @@ describe("cada resposta serve uma vez, por pouco tempo e só se veio boa", () =>
     vi.restoreAllMocks();
   });
 
-  it("gravação e pedido com cancelamento nunca usam a adiantada", async () => {
+  it("gravação nunca usa a adiantada; pedido com cancelamento usa, e o cancelamento continua valendo", async () => {
     servidor({ [FICHA]: () => json({}) });
     abrir("/obras/7");
     await buscar(FICHA, { method: "POST" });
+    expect(vezes(FICHA)).toBe(2);
     await buscar(FICHA, { signal: new AbortController().signal });
-    expect(vezes(FICHA)).toBe(3);
+    expect(vezes(FICHA)).toBe(2);
+    const corte = new AbortController();
+    const presa = buscar("/api/auth/eu", { signal: corte.signal });      // adiantada que nao responde
+    corte.abort();
+    await expect(presa).rejects.toBeTruthy();
+    expect(vezes("/api/auth/eu")).toBe(1);
+  });
+
+  it("o servidor que aceita o pedido e não responde: aos 15 s a abertura diz isso, em vez do girador para sempre", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    servidor({});
+    abrir("/obras/7");
+    render(<App />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByRole("alert").textContent).toContain("O servidor não respondeu.");
+    expect(screen.queryByLabelText("Senha")).toBeNull();
   });
 
   it("quem sai desmarca: a próxima pessoa no mesmo navegador abre sem nada adiantado", () => {

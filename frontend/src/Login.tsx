@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { tempoDaAbertura } from "./abertura";
 import { FormularioEntrar } from "./entrarComum";
 import { Girador, Marca } from "./iconesKit";
+import SemServidor from "./SemServidor";
 // A folha do kit (ta-tokens.css, ta-casca.css, kit.css) entra pela moldura (Moldura.tsx), que o App importa sempre: importa-la
 // aqui a traria antes das folhas das telas TA na ordem do pacote e mudaria a cascata delas. Aqui, so' o que e' do Entrar.
 import "./entrar.css";
@@ -68,6 +69,15 @@ export function Abrindo() {
       <div ref={caixa} className="entrar-abrindo" role="status" aria-label="Conferindo a sessão">
         {girar && <Girador className="k-icone--24 k-girador--marca" />}
       </div>
+    </Raiz>
+  );
+}
+
+/** A abertura sem resposta do servidor: nao se sabe se ha' sessao, entao nao se pede a senha. */
+export function AbrirSemServidor({ motivo, tentar }: { motivo: string; tentar: () => Promise<unknown> }) {
+  return (
+    <Raiz>
+      <main className="entrar-sem-servidor"><SemServidor titulo="Não foi possível abrir a dashboard" motivo={motivo} tentar={tentar} /></main>
     </Raiz>
   );
 }

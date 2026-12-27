@@ -1,12 +1,12 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { desmarcarSessao, marcarSessao } from "./adiantar";
 import { dicaDaAdministracao } from "./adminDica";
-import { api, ApiErro, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
+import { api, ApiErro, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, mensagemDeErro, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
 import { lembrarEnderecoAntigo } from "./documentosTela";
 import ObrasLista from "./ObrasLista";
 import Inicio from "./Inicio";
-import Login, { Abrindo, type Usuario } from "./Login";
+import Login, { Abrindo, AbrirSemServidor, type Usuario } from "./Login";
 import MedicoesLista from "./MedicoesLista";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
@@ -61,10 +61,14 @@ function EsperaDaTela() {
   return <div ref={caixa} className="k-cartao k-esqueleto-espera" aria-busy="true"><Carregando rotulo="Carregando a página…" linhas={6} /></div>;
 }
 
+/** O tempo da pergunta "quem esta' logado?", o mesmo da tentativa de entrar (entrarComum.tsx). */
+const SEM_RESPOSTA = { ms: 15_000, mensagem: "O servidor não respondeu." };
+
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const { rota, busca, secao, origem, ir, substituir } = useRota();
   const [carregando, setCarregando] = useState(true);
+  const [semServidor, setSemServidor] = useState<string | null>(null);       // o motivo de nao se saber quem esta' logado
   const [copia, setCopia] = useState(false);
   // O endereco aberto nao era do perfil: a Inicio abre com o aviso azul no alto (moldura aprovada, 03/12/2026). `na`: a
   // tela onde o aviso vale; `de`: a tela recusada, que ainda e' a rota no instante do redirecionamento. Navegar para
@@ -124,13 +128,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveDaTela]);
 
-  useEffect(() => {
+  const perguntarQuemEsta = useCallback(() =>
     // apos F5 a sessao volta pelo cookie, mas o token CSRF vive so em memoria:
     // restaurar aqui, senao toda mutacao da 403 ate o proximo login.
-    api<Usuario & { csrf: string }>("/api/auth/eu")
-      .then(eu => { setCsrf(eu.csrf); entradaPeloEndereco.current = true; setUsuario(eu); })
-      .catch(e => { if (e instanceof ApiErro && e.status === 401) desmarcarSessao(); }).finally(() => setCarregando(false));
-  }, []);
+    api<Usuario & { csrf: string }>("/api/auth/eu", { limite: SEM_RESPOSTA })
+      .then(eu => { setCsrf(eu.csrf); entradaPeloEndereco.current = true; setSemServidor(null); setUsuario(eu); })
+      .catch(e => {
+        // so' o 401 diz que nao ha' sessao. Sem resposta (rede, servidor fora ou com defeito), pedir a senha a quem ja' esta' logado
+        // derrubaria a sessao das outras abas a' toa
+        const semSessao = e instanceof ApiErro && e.status === 401;
+        if (semSessao) desmarcarSessao();
+        setSemServidor(semSessao ? null : mensagemDeErro(e));
+      }).finally(() => setCarregando(false)), []);
+  useEffect(() => { void perguntarQuemEsta(); }, [perguntarQuemEsta]);
 
   // "/" (ou caminho desconhecido) vira a entrada do perfil SEM empilhar historico: quem entrou por "/" e
   // clica em Voltar sai do app, como em qualquer site. A admin so' existe para admin — outro perfil que cole
@@ -235,6 +245,7 @@ export default function App() {
 
   // Abrindo: a pergunta "ha' sessao?" ainda no ar (em branco, o girador depois de 1 s)
   if (carregando) return <Abrindo />;
+  if (!usuario && semServidor) return <AbrirSemServidor motivo={semServidor} tentar={perguntarQuemEsta} />;
   // Depois do login a URL que a pessoa abriu continua valendo (o efeito acima so'
   // troca "/" e o que ela nao pode ver): o link do e-mail leva a obra, nao a entrada.
   if (!usuario) return <Login aoEntrar={setUsuario} copia={copia} />;

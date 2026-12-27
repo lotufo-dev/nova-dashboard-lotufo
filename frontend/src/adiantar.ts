@@ -95,8 +95,11 @@ export function adiantar(baixarTela: (tela: Rota["tela"]) => void): void {
 /** O `fetch` dos pedidos (api.ts). A leitura que saiu adiantada responde no lugar dele, uma vez so'; a que nao veio boa (recusa, erro,
  *  rede) e' jogada fora e o pedido sai de novo: e' a resposta dele que a tela trata, inclusive o 401 da "Sessao expirada". */
 export function buscar(caminho: string, init: RequestInit): Promise<Response> {
-  const adiantada = (init.method ?? "GET") === "GET" && !init.signal ? aCaminho.get(caminho) : undefined;
+  const adiantada = (init.method ?? "GET") === "GET" ? aCaminho.get(caminho) : undefined;
   if (!adiantada) return levar(caminho, init);
   aCaminho.delete(caminho);
-  return adiantada.then(r => r ?? levar(caminho, init));
+  const resposta = adiantada.then(r => r ?? levar(caminho, init));
+  const { signal } = init;
+  // o cancelamento (o tempo limite) vale tambem para a que ja' estava a caminho
+  return signal ? Promise.race([resposta, new Promise<never>((_, nao) => signal.addEventListener("abort", () => nao(signal.reason), { once: true }))]) : resposta;
 }
