@@ -102,8 +102,13 @@ export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
 export type PropsEspelho = {
   contratoId: number; podeEditar: boolean;
-  /** a pagina se le de novo; a promessa, quando vem, termina com a medicao relida */
-  aoMudar: () => void | Promise<unknown>;
+  /** gravado: a pagina se le de novo */
+  aoMudar: () => void;
+  /** a recusa que o passo ja' mostra, porque a medicao mudou (o colega gerou ou enviou antes): a pagina se le de novo e, se
+   *  isso tira o passo da tela, a frase vai para a mensagem flutuante, com este titulo */
+  aoRecusar?: (e: unknown, titulo: string) => void;
+  /** a pagina se le de novo sem que nada tenha sido gravado aqui (o aprovado que mudou por fora) */
+  aoReler?: () => void;
   /** `estado` e `espelhoFora` (#1029): a medicao com o boletim recebido, ainda sem espelho, pode registrar o espelho
    *  feito fora do sistema; o registro feito aparece no passo. */
   medicao: { id: number; tipo: string; estado?: string; espelhoFora?: EspelhoFora | null };
@@ -133,7 +138,7 @@ type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Pr
 type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: PreviaEnvio } | { tipo: "fora"; espelho: EspelhoDetalhe }
   | { tipo: "espelho-fora" } | null;
 
-export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abrirForm: abrirLogo, inicial, referencias,
+export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, aoReler, medicao, abrirForm: abrirLogo, inicial, referencias,
   feito, atual, aoIrAtual, tomador, obra, aoFalharDesfazer, alcanceFora, desfeitos = 0 }: PropsEspelho) {
   const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
@@ -164,25 +169,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const alvoEvidencia = useRef<EspelhoDetalhe | null>(null);
   const baseForm = useRef(JSON.stringify(form));   // o formulario como abriu: so' conta como rascunho o que mudou
   useRascunho(passo.tipo !== "lista" && JSON.stringify(form) !== baseForm.current);
-  // a recusa que manda reler a pagina: se a releitura tira o passo da tela (o colega ja' enviou, e a medicao foi para
-  // Notas), a frase sairia junto sem ninguem ler; ai' ela vai para a mensagem flutuante, que espera a pessoa fechar
-  const porLer = useRef<{ titulo: string; texto: string } | null>(null);
-  const avisar = useRef(mensagem);
-  useEffect(() => { avisar.current = mensagem; });
-  useEffect(() => {
-    montado.current = true;
-    return () => {
-      montado.current = false;
-      if (porLer.current) avisar.current({ ...porLer.current, tom: "alerta", permanente: true });
-    };
-  }, []);
-  const relerComRecusa = (titulo: string, frase: string) => {
-    const texto = frase.replace(`${titulo}: `, "");
-    porLer.current = { titulo: `${titulo}.`, texto: `${texto.charAt(0).toUpperCase()}${texto.slice(1)}` };
-    void carregar().catch(() => {});
-    // passada a releitura (e o desenho dela), quem sai do passo e' a pessoa, com a frase lida
-    void Promise.resolve(aoMudar()).finally(() => { setTimeout(() => { porLer.current = null; }, 1000); });
-  };
+  useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
 
   const carregar = async () => {
     const g = geracao.current;
@@ -343,7 +330,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       // a conferencia desta tela nao vale mais: volta ao formulario, com o digitado, e a pagina se le de novo
-      if (conferenciaMudou(e)) { setPasso({ tipo: "form" }); relerComRecusa("O espelho não foi gerado", mensagemDeErro(e)); }
+      if (conferenciaMudou(e)) { setPasso({ tipo: "form" }); void carregar().catch(() => {}); aoRecusar?.(e, "O espelho não foi gerado"); }
     } finally { setOcupado(null); }
   };
 
@@ -362,7 +349,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       const r = await carregar();
       if (r) abrirForm(r.espelhos.find(e => e.id === esp.id) ?? esp, r.aprovado_mudou ?? {});
     } catch (e) { setRecusa(mensagemDeErro(e)); }
-    aoMudar();
+    aoReler?.();
   };
 
   // #1006: o fim da tarefa e' um marco (o visto com o anel) e diz o que saiu e para quem
@@ -407,7 +394,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       r = await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
-      if (e instanceof ApiErro && e.status === 409) relerComRecusa("O envio não foi registrado", mensagemDeErro(e));
+      if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoRecusar?.(e, "O envio não foi registrado"); }
       return mensagemDeErro(e);
     }
     setJanela(null);

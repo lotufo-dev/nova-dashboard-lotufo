@@ -323,29 +323,30 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
+  const lerTudo = () => { setAtos(n => n + 1); return [carregar(), protocolos.carregar(), envios.carregar()] as const; };
   const recarregar = () => {
     // o ato ja' entrou: se a releitura cai, o aviso do alto diz que o passo na tela e' o de antes
     const g = geracao.current;
     const releu = (falhou: boolean) => { if (g === geracao.current) setNaoRecarregou(falhou); };
-    void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
-    return carregar().then(() => releu(false), () => releu(true));       // quem chama pode esperar a medicao relida (a recusa do Espelho)
+    void lerTudo()[0].then(() => releu(false), () => releu(true));
   };
   /** A recusa do servidor, que quem agiu ja' mostra perto do botao. Pode ser porque outra pessoa agiu antes: a pagina passa a
    *  mostrar a medicao de agora. Se a releitura tira da tela o lugar da frase (o passo andou, a janela ou a caixa deixou de
-   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. */
-  const aoRecusar = (e: unknown) => {
+   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. `titulo`: o comeco da frase que vira o
+   *  titulo da mensagem ("O espelho não foi gerado"). */
+  const aoRecusar = (e: unknown, titulo?: string) => {
     if (!(e instanceof ApiErro && [404, 409, 422].includes(e.status))) return;
     const frase = mensagemDeErro(e), g = geracao.current;
     let levada = false;
     const conferir = () => {
       if (levada || g !== geracao.current || recusaNaTela(frase)) return;
       levada = true;
-      mostrar({ titulo: comPontoFinal(frase), tom: "alerta", permanente: true, chave: "recusa" });
+      mostrar({ titulo: titulo ? `${titulo}.` : comPontoFinal(frase), texto: titulo && maiuscula(frase.replace(`${titulo}: `, "")),
+        tom: "alerta", permanente: true, chave: "recusa" });
     };
-    setAtos(n => n + 1);
     // de novo 1 s depois: a planilha/carta e as notas, lidas depois da medicao, tambem mudam o passo da vez. Dai' em diante,
     // quem tira a frase da tela e' a pessoa
-    void Promise.allSettled([carregar(), protocolos.carregar(), envios.carregar()])
+    void Promise.allSettled(lerTudo())
       .then(() => { setTimeout(conferir); setTimeout(conferir, 1000); });
   };
   // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
@@ -565,7 +566,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passoEspelhos = <>
     {/* sem isto, nada dizia por que o reajuste nao tem "Registrar boletim" na obra sem o passo da Analise */}
     {podeEditar && !espVigente && grupo.some(descontaNaNota) && <SemBoletimPorDesconto />}
-    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar}
+    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} aoRecusar={aoRecusar} aoReler={() => { lerTudo()[0].catch(() => {}); }}
       medicao={{ id: m.id, tipo: m.tipo, estado: m.estado, espelhoFora: m.espelho_fora ?? null }}
       alcanceFora={grupo.filter(x => x.estado === "boletim_recebido").map(x => tituloMedicao(x))}
       referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
