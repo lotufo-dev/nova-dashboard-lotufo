@@ -345,6 +345,32 @@ describe("Espelho", () => {
     expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
   });
 
+  // o PDF subia, a pessoa abria o "Gerar novamente", e a recusa nao aparecia em lugar nenhum
+  it("a recusa do que o órgão mandou aparece também com o formulário do espelho aberto", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
+    const envio = envioPendente();
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar o que o órgão mandou (PDF)" }));
+    fireEvent.change(screen.getByLabelText(/Anexar evidência do órgão/), { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(screen.getByRole("button", { name: "Gerar novamente" }));
+    expect(screen.getByLabelText(/Nº da medição/)).toBeTruthy();
+    await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
+    expect(screen.getByRole("alert").textContent).toContain("oficio.pdfO PDF está protegido por senha");
+  });
+
+  // ela fica no alto do passo, e o Reenviar no pe' do espelho: parecia que o clique nao tinha feito nada
+  it("a recusa do Reenviar vem à vista", async () => {
+    const aVista = vi.fn();
+    Element.prototype.scrollIntoView = aVista;
+    api.mockImplementation((caminho: string) => (caminho.endsWith("/envio") ? Promise.reject(new ApiErro(422, "O espelho não tem arquivo"))
+      : Promise.resolve({ regra: REGRA, espelhos: [{ ...ESPELHO, envio: { enviado_em: "2026-08-20 12:00:00" } }] })));
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reenviar" }));
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("O espelho não tem arquivo");
+    expect(aVista.mock.instances.some(el => (el as unknown as Element).contains(recusa))).toBe(true);
+  });
+
   // rodada 1 do revisor da PR #236: "Reajuste da 10ª Medição" e' masculino; as frases nao levam artigo antes do titulo
   it("misto com o reajuste superado: a nota nomeia o reajuste sem artigo de gênero", async () => {
     const misto = { ...ESPELHO, medicoes: [{ id: 1, tipo: "execucao", estado: "protocolada" },
@@ -748,6 +774,22 @@ describe("Espelho: o envio externo", () => {
     expect(caixa.checked).toBe(false);
   });
 
+  it("enquanto o envio externo se registra, não dá para cancelar: ele seria feito assim mesmo", async () => {
+    let responder!: (v: unknown) => void;
+    api.mockImplementation((_caminho: string, opts?: RequestInit) => (opts?.method === "POST" ? new Promise(ok => { responder = ok; })
+      : Promise.resolve({ regra: REGRA, espelhos: [ESPELHO] })));
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    expect((janela.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
+    expect(janela.getByLabelText(/Data do envio/).matches(":disabled")).toBe(true);
+    await act(async () => responder({}));
+    expect(await screen.findByText("Envio registrado.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("no passo feito, sem o aviso “Feito em” nem o atalho (pedido do dono, #1072)", async () => {
     api.mockResolvedValue({ regra: REGRA, espelhos: [POR_FORA] });
     passo(true, () => {}, { feito: true, atual: "Notas", aoIrAtual: vi.fn() });
@@ -825,11 +867,26 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
     expect(janela.getByRole("alert").textContent).toBe("O PDF está protegido por senha");
     expect(pdf.files![0].name).toBe("espelho.pdf");
-    envio = envioPendente();
+  });
+
+  // cancelar fechava a janela, e o registro era feito assim mesmo: a medição ia para Notas sem ninguém saber por quê
+  it("enquanto registra, não dá para cancelar nem mudar os campos; quem sai da página lê a recusa na mensagem", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    const { rerender } = montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
+    const envio = envioPendente();
     fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
-    fireEvent.click(janela.getByRole("button", { name: "Cancelar" }));
-    await envio.recusa(new ApiErro(0, "Sem conexão com o servidor."));
-    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar espelho.pdfSem conexão com o servidor.");
+    expect((janela.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" })).toBeTruthy();
+    for (const campo of [/Data do espelho/, /Justificativa/, /Arquivo do espelho/]) expect(janela.getByLabelText(campo).matches(":disabled")).toBe(true);
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await envio.recusa(new ApiErro(422, "A data do espelho não pode ser futura"));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível registrar o espelho feito fora do sistemaA data do espelho não pode ser futura.");
   });
 
   it("sem arquivo, o registro diz “Registrando…”, sem barra", async () => {

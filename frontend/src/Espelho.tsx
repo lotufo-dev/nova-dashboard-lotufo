@@ -12,8 +12,9 @@ import type { EspelhoFora, Medicao } from "./Medicoes";
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
 import { Girador } from "./iconesKit";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
-import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
+import { Aviso, Carregando, Falha, Janela, Selo, Trava, Vazio } from "./pecasKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { useNaVista } from "./naVista";
 import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
          Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
 
@@ -169,6 +170,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     return () => { geracao.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contratoId]);
+
+  // a recusa da lista fica no alto do passo, e o Reenviar no pe' do espelho
+  const recusaNoAlto = useRef<HTMLDivElement>(null);
+  useNaVista(passo.tipo === "lista" && recusa, () => recusaNoAlto.current);
 
   if (regra === undefined && !erroCarga) return <Carregando rotulo="Carregando o espelho…" />;
   if (regra === undefined) {
@@ -362,7 +367,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   return (
     <>
       {feito && dataEnvio && <FeitoEm data={dataEnvio} atual={atual} aoIrAtual={aoIrAtual} />}
-      {passo.tipo === "lista" && recusa && <Recusa>{recusa}</Recusa>}
+      {passo.tipo === "lista" && recusa && <div ref={recusaNoAlto}><Recusa>{recusa}</Recusa></div>}
 
       {passo.tipo === "form" && (
         <CaixaForm titulo="Gerar espelho" aoEnviar={() => void conferir()}
@@ -545,7 +550,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         );
       })}
 
-      {passo.tipo === "lista" && podeEditar && <FichaDoEnvio envio={anexo} aoTentar={f => void anexarEvidencia(f)} />}
+      {/* tambem com o formulario do espelho aberto: o PDF continua subindo, e a recusa dele so' tem este lugar */}
+      {podeEditar && <FichaDoEnvio envio={anexo} aoTentar={f => void anexarEvidencia(f)} />}
 
       {passo.tipo === "lista" && substituidos.length > 0 && (
         <Recolhe titulo={`Versões anteriores (${substituidos.length})`}>
@@ -730,13 +736,13 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
   }
   return (
     <Janela titulo="Registrar envio externo do espelho" texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao}`} largura="media" formulario
-      aoFechar={aoFechar}
+      presa={ocupado} aoFechar={aoFechar}
       pe={<>
-        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao onClick={aoFechar} disabled={ocupado}>Cancelar</Botao>
         <Botao tom="cheio" ocupado={ocupado} onClick={() => void registrar()}>Registrar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
-        <Grade n={2}>
+        <Trava fechada={ocupado}><Grade n={2}>
           <Campo rotulo="Data do envio" id="esp-fora-data" obrigatorio erro={erroData} ajuda={data === hoje ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
             <input id="esp-fora-data" name="enviado_em" type="date" required className="k-campo__entrada" value={data} max={hoje}
               aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? "esp-fora-data-erro" : undefined}
@@ -747,7 +753,7 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
             <textarea id="esp-fora-obs" name="observacao" className="k-campo__entrada" maxLength={TETO_OBSERVACAO_EXTERNO} value={obs}
               placeholder="Ex.: entregue em mãos ao faturamento…" onChange={e => setObs(e.target.value)} />
           </Campo>
-        </Grade>
+        </Grade></Trava>
         {erro && <Recusa>{erro}</Recusa>}
       </div>
     </Janela>
@@ -785,14 +791,14 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
     aoRegistrar(r.medicoes ?? []);
   }
   return (
-    <Janela titulo="Espelho feito fora do sistema" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Espelho feito fora do sistema" largura="media" formulario presa={envio.enviando} aoFechar={aoFechar}
       texto={alcance.length > 0 ? `Passa a Notas: ${alcance.join(" e ")}` : undefined}
       pe={<>
-        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
         <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void registrar()}>Registrar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
-        <Grade n={2}>
+        <Trava fechada={envio.enviando}><Grade n={2}>
           <Campo rotulo="Data do espelho" id="esp-externo-data" obrigatorio erro={erroData}>
             <input id="esp-externo-data" name="feito_em" type="date" required className="k-campo__entrada" value={data} max={hoje}
               aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? "esp-externo-data-erro" : undefined}
@@ -809,7 +815,7 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
               aria-invalid={erroTexto ? true : undefined} aria-describedby={erroTexto ? "esp-externo-just-erro" : undefined}
               onChange={e => setTexto(e.target.value)} />
           </Campo>
-        </Grade>
+        </Grade></Trava>
         <BarraDoEnvio envio={envio} />
         {envio.erro && <Recusa>{envio.erro}</Recusa>}
       </div>
