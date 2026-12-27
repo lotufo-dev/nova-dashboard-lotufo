@@ -523,6 +523,15 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
   const SEM_LEITURA = { documento_id: 9, repetido: false, nota_id: null, conferencia: [], faltam: 1,
     estado: "espelho_enviado", leitura: { ok: false, motivo: "sem-texto" } };
 
+  it("o PDF com duas notas não lê nenhuma e pede um PDF para cada uma", async () => {
+    apiForm.mockResolvedValue({ ...SEM_LEITURA, leitura: { ok: false, motivo: "campos-ausentes:numero" } });
+    api.mockResolvedValue(DADOS);
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("duas.pdf")]);
+    expect(await screen.findByText("duas.pdf: o PDF traz mais de uma nota: anexe um PDF para cada uma")).toBeTruthy();
+  });
+
   it("o PDF sem texto abre o formulário na linha dele; vazio não vai; digitar 5000000 manda \"50.000,00\"", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     let registrar: (v: unknown) => void = () => {};

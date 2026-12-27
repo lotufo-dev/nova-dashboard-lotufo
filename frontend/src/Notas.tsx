@@ -71,10 +71,13 @@ const CAMPO: Record<string, string> = {
 
 const numeroNota = (n: { numero: string }) => String(Number(n.numero) || n.numero);
 const dataBR = (iso: string | null) => (iso ? fmtDataPura(iso) : "sem data");
-function motivoLeitura(motivo: string | null): string {
+/** o motivo do PDF com duas notas (`leitura_nfse.MAIS_DE_UMA`): nenhuma e' lida, para a segunda nao seguir calada */
+const MAIS_DE_UMA_NOTA = /^campos-ausentes:.*\b(?:numero|chave_de_acesso)\b/;
+export function motivoLeitura(motivo: string | null): string {
   if (motivo === "sem-texto") return "o PDF não tem texto";
   if (motivo === "leiaute-desconhecido") return "o leiaute da nota ainda não é reconhecido";
   if (motivo === "sem-numero") return "a nota está sem número (rascunho?)";
+  if (motivo && MAIS_DE_UMA_NOTA.test(motivo)) return "o PDF traz mais de uma nota";
   if (motivo?.startsWith("campos-ausentes")) return "faltaram campos na leitura";
   return motivo ?? "não foi possível ler";
 }
@@ -209,7 +212,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     }
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"
-        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`,
+        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: ${
+            MAIS_DE_UMA_NOTA.test(r.leitura.motivo ?? "") ? "anexe um PDF para cada uma" : "informe número, data e valor"}`,
             ...(r.digitar_de_novo ? { deNovo: emBranco(nome, r) } : { apoio: "Informar número, data e valor" }), manual: r.documento_id }
         : r.frc_renumerada
           ? { icone: "feito", titulo: `FRC assinada nº ${r.frc_renumerada} anexada; FRC gerada de novo com o nº ${r.frc_renumerada}`, apoio: nome }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiErro, apiForm, mensagemDeErro } from "./api";
 import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
+import { motivoLeitura } from "./Notas";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -159,7 +160,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
                       <th scope="row"><span className="k-tabela__titulo">{d.nome}</span></th>
                       <td data-rotulo="Nota"><Traco /></td>
                       <td className="k-tabela__num" data-rotulo="Valor"><Traco /></td>
-                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{`não conta: ${MOTIVO[d.motivo ?? ""] ?? "não foi possível ler"}`}</Selo></td>
+                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{`não conta: ${MOTIVO[d.motivo ?? ""] ?? (d.motivo ? motivoLeitura(d.motivo) : "não foi possível ler")}`}</Selo></td>
                     </tr>
                   ))}
                 </tbody>

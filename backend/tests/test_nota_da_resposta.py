@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from app import (arquivos, cadastro_aplicar, cadastro_arquivos, db, espelho, espelhos, frc, leitura_nfse, medicoes, notas,
+from app import (arquivos, cadastro_aplicar, cadastro_arquivos, correio, db, espelho, espelhos, frc, leitura_nfse, medicoes, notas,
                  notas_envio, protocolo, respostas_orgao, sino, sincronizacao_rm)
 from tests import ficticios
 from tests.conftest import CADASTRO_EXEMPLO
@@ -707,6 +707,41 @@ def test_duas_medicoes_nota_da_consorciada_vai_a_unica_que_a_espera_na_frc(conn,
     assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=812").fetchone()[0] == 0
     assert notas.a_validar(conn, mid) == notas.a_validar(conn, mid2) == []
     assert _estado(conn, mid) == _estado(conn, mid2) == "espelho_enviado"
+
+
+@pytest.mark.parametrize("ja_gravada", [False, True])
+def test_dois_pdfs_de_mesmo_nome_no_email_sao_duas_notas(conn, integra, _texto, sim, monkeypatch, ja_gravada):
+    """Os sistemas emissores dao a toda nota o mesmo nome de arquivo. A segunda, a da consorciada que falta na FRC, sumia sem
+    linha nem motivo; a resposta gravada assim tem o segundo PDF buscado na leitura seguinte."""
+    _, mid, saidas = integra
+    beta = _saida_beta(conn, mid)
+    textos = {PDF + b"%a": _nota_como(saidas[1], 3102), PDF + b"%b": _nota_beta(beta, 812)}
+    _envio_do_espelho(conn, mid)
+    _resposta(sim, anexos=("NFS-e.pdf", "NFS-e.pdf"), conteudo=None)
+    baixados = [("NFS-e.pdf", dados, None) for dados in textos]
+    monkeypatch.setattr(correio.CorreioSimulado, "pdfs_da_mensagem", lambda self, msg, teto: baixados)
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: textos[pdf])
+    if ja_gravada:
+        with monkeypatch.context() as antes:
+            antes.setattr(respostas_orgao, "_sem_repetir", lambda nomes: nomes)
+            respostas_orgao.ler(conn, U)
+        assert conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 1
+    respostas_orgao.ler(conn, U)
+    (resp,) = respostas_orgao.da_medicao(conn, mid)
+    assert resp["anexos"] == ["NFS-e.pdf", "NFS-e (2).pdf"]
+    assert {(x["nome"], x["numero"], x["motivo"]) for x in resp["notas"]} == {
+        ("NFS-e.pdf", 3102, None), ("NFS-e (2).pdf", None, respostas_orgao.DA_CONSORCIADA)}
+    assert next(i for i in frc.situacao(conn, mid)["itens"] if i["chave"] == beta["chave"])["situacao"] == "anexada"
+
+
+def test_pdf_com_duas_notas_fica_na_resposta_dizendo_por_que(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102) + _nota_como(saidas[1], 3103))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["nota_id"] is None and pdf["motivo"] == "o PDF traz mais de uma nota: anexe um PDF para cada uma"
 
 
 def test_duas_medicoes_nota_da_consorciada_esperada_nas_duas_nao_se_liga(conn, integra, _texto, sim):

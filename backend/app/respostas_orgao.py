@@ -51,12 +51,27 @@ _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, as
            "siga_processo_id, classificacao, classificacao_texto, classificada_em")
 
 
+def _sem_repetir(nomes: list[str]) -> list[str]:
+    """Dois PDFs de mesmo nome no mesmo e-mail sao dois arquivos: o segundo ganha "(2)", na lista dos anexos e na linha da
+    nota dele, para nenhum sumir atras do outro. O nome que ja' existe no e-mail nao se toma."""
+    out, usados = [], set()
+    for nome in nomes:
+        novo, n = nome, 1
+        raiz, ponto, ext = nome.rpartition(".")
+        while nome.lower().endswith(".pdf") and (novo in usados or (n > 1 and novo in nomes)):
+            n += 1
+            novo = f"{raiz} ({n}){ponto}{ext}"
+        usados.add(novo)
+        out.append(novo)
+    return out
+
+
 def _linha(r) -> dict:
     d = dict(r)
     # #1016: o trecho gravado antes da limpeza tambem sai limpo, na leitura, sem regravar o que foi lido
     d["trecho"] = texto_resposta.limpar(d.get("trecho"))
     try:
-        d["anexos"] = [str(x) for x in json.loads(d["anexos"] or "[]")]
+        d["anexos"] = _sem_repetir([str(x) for x in json.loads(d["anexos"] or "[]")])
     except ValueError:
         d["anexos"] = []
     # quem escreveu foi o servidor de e-mail, nao o orgao: a tela diz o que ele avisou, sem pedir classificacao
@@ -81,6 +96,12 @@ TENTATIVAS_PDF = 3      # o download que o Graph recusa tenta de novo nas leitur
 TENTATIVA = "medicao.resposta_nota_tentativa"
 _MOTIVO_DA_LEITURA = {"sem-texto": "o PDF não tem texto", "leiaute-desconhecido": "o leiaute da nota ainda não é reconhecido",
                       "sem-numero": "a nota está sem número", "fatura": "não é nota fiscal"}
+
+
+def _motivo_da_leitura(motivo: str) -> str:
+    if leitura_nfse.MAIS_DE_UMA.search(motivo):
+        return "o PDF traz mais de uma nota: anexe um PDF para cada uma"
+    return _MOTIVO_DA_LEITURA.get(motivo, "a nota não foi lida")
 
 
 def _planilhas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
@@ -499,7 +520,7 @@ def _pdfs_a_buscar(conn, resposta_id: int, anexos: str | None) -> list[str]:
     """#996: os PDFs entre os anexos da resposta do faturamento ainda sem linha em `medicao_resposta_notas` (gravada
     antes da #996, ou cujo download o Graph recusou e ainda tem tentativa)."""
     try:
-        nomes = [str(x)[:200] for x in json.loads(anexos or "[]")]
+        nomes = _sem_repetir([str(x)[:200] for x in json.loads(anexos or "[]")])
     except ValueError:
         return []
     feitos = {r[0] for r in conn.execute("SELECT nome FROM medicao_resposta_notas WHERE resposta_id=?", (resposta_id,))}
@@ -600,8 +621,8 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
     buscado ate' `TENTATIVAS_PDF`. Nunca levanta: a resposta ja' entrou."""
     # quantas medicoes o e-mail levou (nao so' as que ainda aceitam nota): "uma so'" se decide por elas
     total = conn.execute("SELECT COUNT(*) FROM envio_medicoes WHERE envio_id=?", (envio["envio_id"],)).fetchone()[0]
-    for nome, dados, falha in pdfs:
-        nome = nome[:200]
+    nomes = _sem_repetir([nome[:200] for nome, _, _ in pdfs])
+    for nome, (_, dados, falha) in zip(nomes, pdfs, strict=True):
         if conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE resposta_id=? AND nome=?",
                         (resposta_id, nome)).fetchone():
             continue        # outra leitura ja' tratou este PDF
@@ -641,7 +662,7 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
                         r = notas.anexar_pdf(conn, _SISTEMA, medicao_id, dados, nome, "nfs", lida=lida,
                                              resposta_id=resposta_id)
                         documento_id, nota_id = r["documento_id"], r["nota_id"]
-                        motivo = (None if nota_id else _MOTIVO_DA_LEITURA.get(lida.get("motivo") or "", "a nota não foi lida")
+                        motivo = (None if nota_id else _motivo_da_leitura(lida.get("motivo") or "")
                                   if not lida.get("ok") else CANCELADA if lida.get("cancelada") else DA_CONSORCIADA
                                   if frc.atendida_por(conn, medicao_id, documento_id)
                                   else DE_OUTRA_EMPRESA)

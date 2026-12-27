@@ -31,6 +31,7 @@ _MOEDA = re.compile(r"R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})")
 _DATA = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
 _CNPJ = re.compile(r"(\d{2})\.?(\d{3})\.?(\d{3})/?(\d{4})-?(\d{2})")
 
+MAIS_DE_UMA = re.compile(r"^campos-ausentes:.*\b(?:numero|chave_de_acesso)\b")      # o motivo do PDF com duas notas
 CAMPOS_OBRIGATORIOS = ("numero", "emissao", "prestador_cnpj", "valor_centavos")
 
 
@@ -107,10 +108,18 @@ def _autoconferir(n: dict) -> None:
         n["avisos"].append("bruto menos retenção não fecha com o líquido impresso na nota")
 
 
+def _numero_unico(n: dict, padrao: str, texto: str) -> None:
+    """Duas notas no mesmo PDF: nenhuma e' proposta (como no DANFSe), para a segunda nao seguir calada com a primeira. A
+    segunda via repete o mesmo numero e continua valendo."""
+    if len({int(x) for x in re.findall(padrao, texto)}) > 1:
+        n["numero"], n["ambiguos"] = None, ["numero"]
+
+
 def _cuiaba(texto: str) -> dict:
     n: dict = {"leiaute": "cuiaba", "avisos": []}
     m = _apos("Número da Nota Fiscal", texto, r"(\d+)")
     n["numero"] = int(m.group(1)) if m and int(m.group(1)) > 0 else None
+    _numero_unico(n, r"Número da Nota Fiscal\s*\n\s*(\d+)", texto)
     m = _apos("Data de Geração da NFS-e", texto, r"\d{2}/\d{2}/\d{4}")
     n["emissao"] = _iso(_DATA.search(m.group(0))) if m else None
 
@@ -271,6 +280,8 @@ def _centi(texto: str) -> dict:
 
     m = re.search(r"Número da Nota\s*\n\s*(\d+)", texto)
     n["numero"] = int(m.group(1)) if m and int(m.group(1)) > 0 else None
+    # o numero sozinho na linha e' o do cabecalho; o do comprovante de retencao, na segunda via, vem colado ao texto
+    _numero_unico(n, r"Número da Nota\s*\n\s*(\d+)\s*\n", texto)
     if numero_chave and n["numero"] and numero_chave != n["numero"]:
         n["avisos"].append("número da nota não confere com a chave de acesso")
     m = re.search(r"(\d{2}/\d{2}/\d{4}) \d{2}:\d{2}:\d{2}", texto)      # "Data e Hora de Emissão"
@@ -325,8 +336,9 @@ def _centi(texto: str) -> dict:
 
 def ler(texto: str) -> dict:
     """{ok, motivo, leiaute, ...campos}. `ok=False` com motivo `sem-texto`, `leiaute-desconhecido`,
-    `sem-numero` (rascunho) ou `campos-ausentes:<lista>` (campo obrigatorio que nao foi achado e, no DANFSe,
-    qualquer campo lido com dois valores diferentes: leitura ambigua nao vira nota)."""
+    `sem-numero` (rascunho) ou `campos-ausentes:<lista>` (campo obrigatorio que nao foi achado e
+    qualquer campo lido com dois valores diferentes, no DANFSe, ou dois numeros de nota nos outros: leitura ambigua nao
+    vira nota). O `numero` nessa lista e' sempre o do PDF com mais de uma nota (`MAIS_DE_UMA`)."""
     if not (texto or "").strip():
         return {"ok": False, "motivo": "sem-texto", "leiaute": None}
     leiaute = _leiaute(texto)
