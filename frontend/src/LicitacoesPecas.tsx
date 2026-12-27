@@ -400,7 +400,7 @@ type EstadoAnalise =
 /** Analisar o edital (decisao 1 do dono, 03/12/2026): a janela abre sem gravar nada, com o comando para a sessao de
  *  analise (GET .../analise/comando). "Copiar e pôr em análise" copia e grava (POST .../analise): favorita, na etapa Em
  *  análise. Depois, o aviso verde com o Desfazer (POST .../analise/desfazer) e "Copiar novamente". Fechar antes de gravar
- *  nao registra nada. `duplicidade`: a licitacao faz parte de um par para conferir. */
+ *  nao registra nada; durante a gravacao a janela nao fecha. `duplicidade`: a licitacao faz parte de um par para conferir. */
 export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar }: {
   l: LinhaLicitacao; duplicidade?: boolean; aoGravar: () => Promise<void>; aoDesfazer: () => Promise<void>; aoFechar: () => void;
 }) {
@@ -443,20 +443,23 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
 
   const favorita = l.favorita !== null;
   const feita = estado.fase === "feita";
+  const gravando = estado.fase === "aberta" && !!estado.gravando;
+  // fechar no meio nao cancela o que ja' foi pedido, e a resposta chegaria sem ninguem para le-la: a janela fica presa
+  const presa = gravando || (estado.fase === "feita" && !!estado.desfazendo);
   const c = estado.fase === "aberta" || estado.fase === "feita" ? estado.c : null;
   const pe = (
     <>
-      <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>
+      <button type="button" className="k-botao k-botao--contorno" disabled={presa} onClick={aoFechar}>Fechar</button>
       {c && (feita
         ? <button type="button" className="k-botao k-botao--contorno" onClick={() => void copiar()}><IconeKit nome="copiar" />Copiar novamente</button>
-        : <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={(estado.fase === "aberta" && estado.gravando) || undefined}
-            aria-disabled={(estado.fase === "aberta" && estado.gravando) || undefined} onClick={() => void gravar()}>
-            {estado.fase === "aberta" && estado.gravando ? <><Girador />Salvando…</> : <><IconeKit nome="copiar" />Copiar e pôr em análise</>}
+        : <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={gravando || undefined}
+            aria-disabled={gravando || undefined} onClick={() => void gravar()}>
+            {gravando ? <><Girador />Salvando…</> : <><IconeKit nome="copiar" />Copiar e pôr em análise</>}
           </button>)}
     </>
   );
   return (
-    <Janela titulo="Analisar o edital" largura="media" aoFechar={aoFechar} pe={pe}>
+    <Janela titulo="Analisar o edital" largura="media" presa={presa} aoFechar={aoFechar} pe={pe}>
       <div className="k-pilha k-pilha--4">
         {estado.fase === "feita" && (
           <Aviso tom="bom" linha papel="status" acoes={
@@ -496,7 +499,7 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
             </div>
             {!feita && (
               <p className="k-texto k-texto--pequeno k-texto-fraco">
-                {favorita ? "Copiar e pôr em análise também passa a licitação para a etapa Em análise." : "Copiar e pôr em análise também torna a licitação favorita, na etapa Em análise."} Fechar não registra nada.
+                {favorita ? "Copiar e pôr em análise também passa a licitação para a etapa Em análise." : "Copiar e pôr em análise também torna a licitação favorita, na etapa Em análise."}{!gravando && " Fechar não registra nada."}
               </p>
             )}
           </>

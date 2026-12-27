@@ -127,6 +127,29 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(posts()).toContainEqual(["/api/licitacoes/1/analise/desfazer", JSON.stringify({ favoritou: true, etapa_antes: null, favorita_id: 5 })]);
   });
 
+  it("Analisar o edital: enquanto salva, a janela não fecha; a resposta chega com ela aberta", async () => {
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }), "/api/licitacoes/fontes": fontes(),
+      "/api/licitacoes/1/analise/comando": { id: 1, comando: "/analisar SEOBRAS-EX CE 001/2026", aviso: null, sessao: null } });
+    mostrar("triagem");
+    fireEvent.click(await screen.findByRole("button", { name: "Analisar o edital: SEOBRAS-EX · CE 001/2026" }));
+    const janela = await screen.findByRole("dialog", { name: "Analisar o edital" });
+    await within(janela).findByDisplayValue("/analisar SEOBRAS-EX CE 001/2026");
+    let responder: (r: unknown) => void = () => {};
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation((caminho: string, init?: RequestInit) => init?.method === "POST"
+      ? new Promise(ok => { responder = ok; }) : servidor(caminho, init));
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Copiar e pôr em análise" })); });
+    expect(within(janela).getByRole("button", { name: "Salvando…" })).toBeTruthy();
+    expect(within(janela).queryByText(/Fechar não registra nada/)).toBeNull();
+    for (const b of within(janela).queryAllByRole("button", { name: "Fechar" })) fireEvent.click(b);
+    fireEvent(janela, new Event("cancel", { cancelable: true }));
+    expect(screen.getByRole("dialog", { name: "Analisar o edital" })).toBeTruthy();
+    await act(async () => { responder({ id: 1, favoritou: true, etapa_antes: null, favorita_id: 5, comando: "/analisar x", aviso: null }); });
+    expect(await within(janela).findByText("A licitação agora é favorita, na etapa Em análise.")).toBeTruthy();
+    fireEvent.click(within(janela).getAllByRole("button", { name: "Fechar" })[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("as Favoritas: a etapa grava na hora e o Desfazer volta à etapa de antes", async () => {
     servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }) });
     mostrar("favoritas");
