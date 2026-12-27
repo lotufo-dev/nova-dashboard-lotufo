@@ -128,6 +128,11 @@ export type SugestaoDias = {
   motivo: string | null;
 };
 
+/** O teto do pedido na API (`api_pleitos.CriarIn.dias`). */
+const DIAS_FORA = "Informe de 1 a 3.650 dias.";
+const diasValidos = (dias: string) => Number(dias) >= 1 && Number(dias) <= 3650;
+const soAlgarismos = (v: string) => v.replace(/\D/g, "");
+
 /** Passo 1: numero do oficio e os campos do tipo. */
 export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCriar, aoCancelar }: {
   contratoId: number; tipo: TipoPleito; dataBase?: string; aoCriar: (p: Pleito) => void; aoCancelar: () => void;
@@ -139,6 +144,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   const [oficio, setOficio] = useState("");
   const [dias, setDias] = useState(tipo === "prazo" && sugestao?.dias ? String(sugestao.dias) : "");
   const [justificativa, setJustificativa] = useState("");
+  const [erroDias, setErroDias] = useState(false);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const avisar = useMensagem();
@@ -146,6 +152,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   async function criar(ev: React.FormEvent) {
     ev.preventDefault();
     if (ocupado) return;
+    if (tipo === "prazo" && !diasValidos(dias)) { setErroDias(true); document.getElementById("prazo-dias")?.focus(); return; }
     setOcupado(true); setErro("");
     try {
       const novo = reemite
@@ -171,14 +178,14 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
         </Campo>
         {tipo === "prazo" && (
           <>
-            {/* max: o teto do pedido na API (api_pleitos.CriarIn.dias, 3.650 dias) */}
-            <Campo rotulo="Dias de prorrogação" id="prazo-dias"
+            {/* nada de type="number": a roda do mouse em cima do campo mudava os dias, calada, e a carta pedia outros */}
+            <Campo rotulo="Dias de prorrogação" id="prazo-dias" erro={erroDias && !diasValidos(dias) ? DIAS_FORA : undefined}
               ajuda={sugestao ? (sugestao.dias !== null
                 ? `Sugestão: ${sugestao.dias} ${sugestao.dias === 1 ? "dia" : "dias"} (saldo ${brl(sugestao.saldo_centavos)}, `
                   + `ritmo ${brl(sugestao.ritmo_centavos)}/mês de ${fmtCompetencia(sugestao.de)} a ${fmtCompetencia(sugestao.ate)})`
                 : `Sem sugestão de dias. ${sugestao.motivo ?? ""}`) : undefined}>
-              <input name="dias" autoComplete="off" spellCheck={false} type="number" inputMode="numeric" min={1} max={3650} required
-                value={dias} onChange={e => setDias(e.target.value)} />
+              <input name="dias" autoComplete="off" spellCheck={false} inputMode="numeric" maxLength={4} required
+                value={dias} onChange={e => setDias(soAlgarismos(e.target.value))} />
             </Campo>
             <Campo rotulo="Justificativa" id="prazo-just" variante="area" ajuda="Vai na seção “2. DO PEDIDO” da carta.">
               <textarea name="justificativa" autoComplete="off" rows={5} required value={justificativa}

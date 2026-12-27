@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { BaixarCartaEnviada, CartaoPleito, type Pleito } from "./FluxoOficio";
+import { BaixarCartaEnviada, CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
@@ -251,5 +251,25 @@ describe("Duas pessoas no mesmo ofício", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("A carta foi montada de novo em outra tela");
     expect(screen.queryByLabelText("Prévia do e-mail")).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Dias de prorrogação do pedido novo", () => {
+  it("é campo de texto, que a roda do mouse não muda, só aceita algarismo e cobra de 1 a 3.650 no próprio campo", async () => {
+    api.mockResolvedValue({ id: 9, numero_oficio: "CT-301-EX-2026" });
+    render(<NovoPleito contratoId={5} tipo="prazo" aoCriar={() => {}} aoCancelar={() => {}} />);
+    const dias = screen.getByLabelText("Dias de prorrogação") as HTMLInputElement;
+    expect([dias.type, dias.inputMode]).toEqual(["text", "numeric"]);
+    fireEvent.change(dias, { target: { value: "0" } });
+    fireEvent.submit(dias.form!);
+    expect(screen.getByText("Informe de 1 a 3.650 dias.")).toBeTruthy();
+    expect(document.activeElement).toBe(dias);
+    expect(api).not.toHaveBeenCalled();
+    fireEvent.change(dias, { target: { value: "12a0" } });
+    expect(dias.value).toBe("120");
+    expect(screen.queryByText("Informe de 1 a 3.650 dias.")).toBeNull();
+    fireEvent.submit(dias.form!);
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(JSON.parse(api.mock.calls[0][1].body).dias).toBe(120);
   });
 });
