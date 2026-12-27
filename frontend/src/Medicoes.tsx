@@ -71,6 +71,10 @@ export type Medicao = {
     recebido_centavos: number | null; falta_centavos: number | null; parcial: boolean;
     /** issue #562: o que falta receber das notas da cota que divergem do espelho (null enquanto o resumo nao fecha) */
     falta_divergente_centavos?: number | null } | null;
+  /** o Em aberto da medicao (e da metade do par), das mesmas linhas do Financeiro (docs/adr/0023): o valor bruto da nota
+   *  que falta entrar; null antes da cobranca */
+  em_aberto?: { valor_centavos: number; repasse_centavos: number; sem_nota_centavos: number; sem_atualizacao_centavos: number;
+    sem_atualizacao_desde: string | null } | null;
   documentos?: Documento[];
   final?: number; final_em?: string | null;       // bloco 7: medicao final poe o contrato em encerramento
   // #284: boletins do orgao, do 1o ao vigente (#290: tambem na lista da obra, que a pagina da medicao le)

@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { brl } from "./formato";
 import type { Usuario } from "./Login";
 import { Bloco, Nota, Traco } from "./medicaoKit";
@@ -9,8 +8,8 @@ import type { Rota } from "./rota";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
 // Pagamento, o passo 6 da pagina da medicao no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js, pPagamento):
-// so' leitura. Em cima, tres numeros: o que esta' em aberto (na obra em consorcio, a participacao da Lotufo, com o valor
-// integral ao lado), quando a nota foi enviada e ha' quantos dias ela esta' em aberto (dias corridos desde o envio, sem
+// so' leitura. Em cima, tres numeros: o que esta' em aberto (o mesmo valor do Financeiro, docs/adr/0023, e embaixo dele o que
+// entra na conta, ja' sem os impostos; na obra em consorcio, a participacao da Lotufo, com o valor integral), quando a nota foi enviada e ha' quantos dias ela esta' em aberto (dias corridos desde o envio, sem
 // prazo do orgao e sem sinal de atraso). Embaixo, as notas e os titulos do RM (so' as da Lotufo: a da consorciada e'
 // recebida por ela) e o quanto ja' foi recebido. A baixa e' do RM; o recebimento a mao e' de "Mais ações" (administracao).
 // #743: na obra sem o passo "Envio da nota", a nota emitida ja' esta' aqui, sem protocolo.
@@ -124,9 +123,19 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
   const lista = abertas.map(({ n }) => `Nota ${numeroDa(n)}${n.recebido_centavos > 0 ? " em parte" : ""} (${brl(faltaDaNota(n))})`);
   const frase = lista.length <= 1 ? lista.join("") : `${lista.slice(0, -1).join(", ")} e ${lista.at(-1)}`;
 
-  const apoioAberto: ReactNode = recebida ? "sem valores a receber"
-    : consorcio ? `na participação da Lotufo (${(percentualBp! / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%) · valor integral ${brl(total)}`
-    : "das notas desta medição, pelos títulos do RM";
+  const aberto = grupo[0]?.em_aberto ?? null;
+  // o liquido so' acompanha o que esta' em aberto (a recebida a mao tem titulo aberto no RM e nada a receber) e se diz
+  // quando e' outro numero (a paga em parte ja' conta pelo que falta nos titulos)
+  const liquido = aberto && aberto.valor_centavos > 0 && receber.falta !== aberto.valor_centavos ? receber.falta : null;
+  const parteDaLotufo = `na participação da Lotufo (${((percentualBp ?? 0) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%) · valor integral ${brl(total)}`;
+  const apoioAberto = [
+    !aberto ? null : aberto.repasse_centavos > 0 ? "o consórcio ainda não repassou a parte da Lotufo"
+      : aberto.valor_centavos === 0 && aberto.sem_atualizacao_centavos === 0 ? "sem valores a receber"
+      : aberto.valor_centavos > 0 && consorcio ? parteDaLotufo : null,
+    liquido ? `a entrar na conta, sem os impostos retidos: ${brl(liquido)}` : null,
+    aberto?.sem_nota_centavos ? "pelo valor da medição, sem nota vinculada" : null,
+    aberto?.sem_atualizacao_centavos ? `${brl(aberto.sem_atualizacao_centavos)} sem atualização do RM desde ${dia(aberto.sem_atualizacao_desde)}, fora do em aberto` : null,
+  ].filter((x): x is string => !!x);
 
   return (
     <>
@@ -138,8 +147,12 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
       )}
       <section className="k-cartao k-cartao--sem-recuo k-numeros k-numeros--3" aria-label="Números do pagamento">
         <div className="k-numeros__grade">
-          <CartaoNumero solto={false} rotulo="Em aberto" valor={<span className="k-moeda">{brl(recebida ? 0 : receber.falta)}</span>}
-            apoio={<>{apoioAberto}{divergente && <> <Selo tom="ruim" pequeno>Nota divergente do espelho</Selo></>}</>} />
+          <CartaoNumero solto={false} rotulo="Em aberto" valor={<span className="k-moeda">{brl(aberto?.valor_centavos ?? null)}</span>}
+            apoio={apoioAberto.length > 0 || divergente ? (
+              <span className="k-pilha k-pilha--1">
+                {apoioAberto.map(x => <span key={x}>{x}</span>)}
+                {divergente && <span><Selo tom="ruim" pequeno>Nota divergente do espelho</Selo></span>}
+              </span>) : undefined} />
           {enviada ? (
             <CartaoNumero solto={false} rotulo="Nota enviada em"
               valor={revisao ? <>{dia(revisao.ultimo_envio_em)} <Selo tom="info" pequeno>{`Rev. ${revisao.reapresentacoes}`}</Selo></> : dia(enviada)}
@@ -166,7 +179,7 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
               <thead className="k-tabela__cabeca"><tr>
                 <th scope="col">Nota · emissão</th><th scope="col" className="k-tabela__num">Valor da nota (R$)</th>
                 <th scope="col" className="k-tabela__num">Líquido (títulos)</th><th scope="col" className="k-tabela__num">Recebido</th>
-                <th scope="col" className="k-tabela__num">Em aberto</th><th scope="col">Situação</th>
+                <th scope="col" className="k-tabela__num">A entrar na conta</th><th scope="col">Situação</th>
               </tr></thead>
               <tbody>
                 {notas.length === 0 && nfsDocs.length === 0 && excluidas.length === 0 && (
@@ -176,7 +189,7 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
                   <tr key={`d${d.id}`} className="k-tabela__linha">
                     <th scope="row"><span className="k-tabela__titulo">Nota {d.numero_nf}</span>{d.municipio && <span className="k-tabela__sub">{d.municipio}</span>}</th>
                     <td className="k-tabela__num" data-rotulo="Valor da nota"><Traco /></td><td className="k-tabela__num" data-rotulo="Líquido (títulos)"><Traco /></td>
-                    <td className="k-tabela__num" data-rotulo="Recebido"><Traco /></td><td className="k-tabela__num" data-rotulo="Em aberto"><Traco /></td>
+                    <td className="k-tabela__num" data-rotulo="Recebido"><Traco /></td><td className="k-tabela__num" data-rotulo="A entrar na conta"><Traco /></td>
                     <td data-rotulo="Situação"><Traco /></td>
                   </tr>
                 ))}
@@ -188,7 +201,7 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
                     <tr key={n.nota_id} className="k-tabela__linha">
                       <th scope="row"><span className="k-tabela__titulo">Nota {numeroDa(n)}</span><span className="k-tabela__sub">{sub}</span></th>
                       <td className="k-tabela__num" data-rotulo="Valor da nota"><Traco /></td><td className="k-tabela__num" data-rotulo="Líquido (títulos)"><Traco /></td>
-                      <td className="k-tabela__num" data-rotulo="Recebido"><Traco /></td><td className="k-tabela__num" data-rotulo="Em aberto"><Traco /></td>
+                      <td className="k-tabela__num" data-rotulo="Recebido"><Traco /></td><td className="k-tabela__num" data-rotulo="A entrar na conta"><Traco /></td>
                       <td className="medicao-celula-selos" data-rotulo="Situação"><Selo pequeno>fatura do consórcio, fora da conta</Selo></td>
                     </tr>
                   );
@@ -199,7 +212,7 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
                       <td className="k-tabela__num" data-rotulo="Valor da nota">{valor(n.valor_centavos)}</td>
                       <td className="k-tabela__num" data-rotulo="Líquido (títulos)">{n.devido_centavos ? valor(n.devido_centavos) : <Traco />}</td>
                       <td className="k-tabela__num" data-rotulo="Recebido">{valor(n.recebido_centavos)}</td>
-                      <td className="k-tabela__num" data-rotulo="Em aberto">{falta === null ? <Traco /> : valor(falta)}</td>
+                      <td className="k-tabela__num" data-rotulo="A entrar na conta">{falta === null ? <Traco /> : valor(falta)}</td>
                       <td className="medicao-celula-selos" data-rotulo="Situação">
                         {falta === null ? <Selo pequeno>sem título no RM</Selo>
                           : falta === 0 ? <Selo tom="bom" pequeno>{`paga${n.recebido_em ? ` em ${dia(n.recebido_em)}` : ""}`}</Selo>
@@ -219,7 +232,7 @@ export default function PassoPagamento({ grupo, medicaoId, protocolos, percentua
                       <span className="k-tabela__sub">{[natureza(m), n.emissao ? dia(n.emissao) : null].filter(Boolean).join(" · ")}</span></th>
                     <td className="k-tabela__num" data-rotulo="Valor da nota">{valor(n.valor_centavos)}</td>
                     <td className="k-tabela__num" data-rotulo="Líquido (títulos)"><Traco /></td><td className="k-tabela__num" data-rotulo="Recebido"><Traco /></td>
-                    <td className="k-tabela__num" data-rotulo="Em aberto"><Traco /></td>
+                    <td className="k-tabela__num" data-rotulo="A entrar na conta"><Traco /></td>
                     <td data-rotulo="Situação"><Selo pequeno>excluída no RM</Selo></td>
                   </tr>
                 ))}

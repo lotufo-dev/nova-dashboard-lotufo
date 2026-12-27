@@ -746,14 +746,15 @@ def _medido_do_ano_anterior(lista: list[dict], hoje: datetime.date) -> None:
                                              if encerrada and anterior and anterior["medido_centavos"] > 0 else None)
 
 
-def _linhas_das_medicoes(conn, sem: dict[int, str] | None = None) -> list[dict]:
+def _linhas_das_medicoes(conn, sem: dict[int, str] | None = None, contrato_id: int | None = None) -> list[dict]:
     """A linha (`_linha_medicao`) de cada medicao que mede, com as notas dela: a base de toda soma desta pagina e do Em
     aberto (`em_aberto`, docs/adr/0023), que le daqui sem refazer a conta. As chaves que comecam com `_` sao internas e
-    saem antes da resposta (`_fechamento`). `sem`: o de `diretoria.sem_atualizacao_do_rm`, lido uma vez por quem chama."""
+    saem antes da resposta (`_fechamento`). `sem`: o de `diretoria.sem_atualizacao_do_rm`, lido uma vez por quem chama.
+    `contrato_id` recorta as linhas para uma obra (as notas sao lidas de todas: o valor da nota repartida depende)."""
     ms = _medicoes(conn)
     notas = _notas_por_medicao(conn, {m["id"] for m in ms})
     sem = diretoria.sem_atualizacao_do_rm(conn) if sem is None else sem
-    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in ms]
+    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in ms if contrato_id in (None, m["contrato_id"])]
 
 
 def _em_aberto_da_medicao(x: dict, emitida_em: str | None) -> list[dict]:
@@ -837,6 +838,29 @@ def em_aberto_por_obra(conn) -> dict[int, int]:
     out: dict[int, int] = {}
     for e in em_aberto(conn)["total"]:
         out[e["contrato_id"]] = out.get(e["contrato_id"], 0) + e["valor_centavos"]
+    return out
+
+
+def em_aberto_por_medicao(conn, contrato_id: int) -> dict[int, dict]:
+    """Medicao cobrada da obra -> o Em aberto que a pagina dela mostra, com a metade valida do par (o alcance de
+    `sincronizacao_rm.pagamento_cota`), somado das mesmas linhas do Financeiro (docs/adr/0023): `valor_centavos` (a de
+    competencia anterior a 2025 tambem; aqui nao ha' total de ano), quanto dele e' `repasse_centavos` (o orgao pagou, o
+    consorcio nao repassou) e `sem_nota_centavos` (sem nota ligada), e a' parte `sem_atualizacao_centavos`, o que o RM
+    deixou de informar, com o dia mais antigo em `sem_atualizacao_desde`."""
+    out: dict[int, dict] = {}
+    with db.leitura(conn):
+        linhas = {x["medicao_id"]: x for x in _linhas_das_medicoes(conn, contrato_id=contrato_id) if x["_cobrada"]}
+        for mid, x in linhas.items():
+            irma = linhas.get(sincronizacao_rm._irma_valida(conn, mid))
+            abertas = [e for y in (x, irma) if y for e in _em_aberto_da_medicao(y, y["_emitida_em"])]
+            vivas = [e for e in abertas if not e["sem_atualizacao_desde"]]
+            paradas = [e for e in abertas if e["sem_atualizacao_desde"]]
+
+            def soma(es, tipo=None):
+                return sum(e["valor_centavos"] for e in es if tipo in (None, e["tipo_aberto"]))
+            out[mid] = {"valor_centavos": soma(vivas), "repasse_centavos": soma(vivas, "repasse"),
+                        "sem_nota_centavos": soma(vivas, "sem_nota"), SEM_ATUALIZACAO: soma(paradas),
+                        "sem_atualizacao_desde": min((e["sem_atualizacao_desde"] for e in paradas), default=None)}
     return out
 
 

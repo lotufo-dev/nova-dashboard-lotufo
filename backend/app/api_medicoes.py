@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, leitura_pdf, medicao_grupos, medicao_planilhas,
+from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, fechamento, feriados, leitor_planilha, leitura_pdf, medicao_grupos, medicao_planilhas,
                  medicoes, pdfs, permissoes,
                  planilha_envio, reajuste, respostas_orgao, siga, tempo)
 from app.api_auth import conexao
@@ -202,7 +202,9 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         # issue #753: o modelo do boletim da obra (o da MT-PAR tem leitor e passo proprios) e a pendencia "boletim
         # não anexado" da medicao que seguiu sem ele
         modelo = medicoes.modelo_do_boletim(conn, contrato_id)
-        return [{**m, "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
+        # o Em aberto do passo Pagamento e' o do Financeiro (docs/adr/0023), das mesmas linhas
+        abertos = fechamento.em_aberto_por_medicao(conn, contrato_id)
+        return [{**m, "em_aberto": abertos.get(m["id"]), "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
                  "siga_protocolo_novo": m["id"] in protocolo_novo,
                  "respostas_sem_leitura": respostas_orgao.aviso_sem_leitura(paradas.get(m["id"])),
                  "nota_devolvida": devolvidas.get(m["id"]),
