@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
@@ -11,13 +11,13 @@ vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api"
 const usuario = { id: 1, nome: "Admin Exemplo", email: "admin@exemplo.com.br", perfil: "admin" } as Usuario;
 const CAB = { obra: "Obra Teste", orgao: "SINFRA", percentual_lotufo_bp: 10000, passos_medicao: [1, 2, 3, 4, 5] };
 
-function montar(busca: Record<string, string>, regra: string | null = "ativa") {
+function montar(busca: Record<string, string>, regra: string | null = "ativa", ultima = "execucao") {
   api.mockImplementation(async (url: string) => {
     if (url.endsWith("/cabecalho")) return CAB;
     if (url.endsWith("/espelho")) return { regra: regra ? { situacao: regra } : null, espelhos: [] };
     if (url.includes("/planilhas/sugestao")) {
       const q = new URLSearchParams(url.split("?")[1] ?? "");
-      const tipo = q.get("tipo") ?? "execucao";
+      const tipo = q.get("tipo") ?? ultima;
       const competencia = q.get("competencia") ?? "2026-11";
       return { tipo, numero: tipo === "projeto" ? 4 : 13, numero_orgao: null, competencia, periodo_inicio: `${competencia}-01`,
         periodo_fim: `${competencia}-28`, anterior: null, acumulado_anterior_centavos: 0, saldo_centavos: 100000 };
@@ -70,5 +70,44 @@ describe("Nova medição: número, competência e série vindos da busca (#151)"
     expect(valor("Nº")).toBe("3");
     expect(valor("Competência")).toBe("09/2026");
     expect(valor("Tipo")).toBe("projeto");
+  });
+
+  it("só com o mês no endereço, a obra que mede Projeto abre em Projeto, também no lançamento manual", async () => {
+    montar({ competencia: "2026-12" }, "ativa", "projeto");
+    await waitFor(() => expect(valor("Nº da medição")).toBe("4"));
+    expect(sugestoes()).toEqual(["/api/contratos/4/planilhas/sugestao?competencia=2026-12"]);
+    expect([valor("Tipo"), valor("Competência")]).toEqual(["projeto", "12/2026"]);
+    cleanup();
+    montar({ competencia: "2026-12" }, null, "projeto");
+    await waitFor(() => expect(valor("Nº")).toBe("4"));
+    expect([valor("Tipo"), valor("Competência")]).toEqual(["projeto", "12/2026"]);
+  });
+
+  it("lançamento manual: trocar o Tipo troca o nº sugerido, e o digitado fica", async () => {
+    montar({}, null);
+    await waitFor(() => expect(valor("Nº")).toBe("13"));
+    const tipo = (t: string) => fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: t } });
+    tipo("projeto");
+    await waitFor(() => expect(valor("Nº")).toBe("4"));
+    tipo("execucao");
+    await waitFor(() => expect(valor("Nº")).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Nº"), { target: { value: "9" } });
+    tipo("projeto");
+    await waitFor(() => expect(sugestoes()).toHaveLength(4));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Registrar e abrir a medição" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(valor("Nº")).toBe("9");
+  });
+
+  it("lançamento manual com o nº no endereço: ele vale na série dele, e a outra série traz o seu", async () => {
+    montar({ numero: "25", competencia: "2026-10" }, null);
+    await waitFor(() => expect(sugestoes()).toHaveLength(1));
+    const tipo = (t: string) => fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: t } });
+    tipo("reajuste");
+    expect(valor("Nº")).toBe("25");
+    tipo("projeto");
+    await waitFor(() => expect(valor("Nº")).toBe("4"));
+    expect(valor("Competência")).toBe("10/2026");
+    tipo("execucao");
+    await waitFor(() => expect(valor("Nº")).toBe("25"));
   });
 });

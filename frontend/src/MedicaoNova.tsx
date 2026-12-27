@@ -1307,7 +1307,10 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   contratoId: number; cab: Cabecalho; inicial: { numero?: string; competencia?: string; tipo?: TipoManual };
   aoSujar: (texto: string | null) => void; aoCancelar: () => void; aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
 }) {
-  const [tipo, setTipo] = useState<TipoManual>(inicial.tipo ?? "execucao");
+  // sem o nº nem a serie no endereco, o Tipo e' o da ultima medicao da obra (#567), ate' a pessoa escolher outro
+  const [escolhido, setTipo] = useState<TipoManual | null>(inicial.tipo ?? (inicial.numero ? "execucao" : null));
+  const [sugerido, setSugerido] = useState<TipoManual>("execucao");
+  const tipo = escolhido ?? sugerido;
   const [numero, setNumero] = useState(inicial.numero ?? "");
   const [competencia, setCompetencia] = useState(inicial.competencia ?? "");
   const [reaj, setReaj] = useState<Reajuste>({ valor: "", dataBase: "" });
@@ -1316,22 +1319,32 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   const [recusa, setRecusa] = useState<string | null>(null);
   const [anterior, setAnterior] = useState<Anterior | null>(null);
   const [lendo, setLendo] = useState(true);
-  // o nº e a competencia sugeridos (a mesma conta da planilha e carta) quando nada veio da janela
+  // o nº e a competencia sugeridos (a mesma conta da planilha e carta) acompanham a serie ate' a pessoa digitar por cima; o
+  // nº do endereco vale na serie dele
+  const serie = escolhido === null ? null : escolhido === "projeto" ? "projeto" : "execucao";
+  const doEndereco = serie === (inicial.tipo === "projeto" ? "projeto" : "execucao") ? inicial.numero : undefined;
+  const posto = useRef({ numero, competencia });
   useEffect(() => {
     let vivo = true;
-    const serie = tipo === "projeto" ? "projeto" : "execucao";
+    const por = (novo: { numero: string; competencia: string }) => {
+      const antes = posto.current;
+      posto.current = novo;
+      setNumero(n => (acompanhaOArquivo(n, antes.numero) ? novo.numero : n));
+      setCompetencia(c => (acompanhaOArquivo(c, antes.competencia) ? novo.competencia : c));
+    };
     setLendo(true);
-    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao?tipo=${serie}`)
+    por({ numero: doEndereco ?? "", competencia: posto.current.competencia });      // o nº da outra serie sai na hora
+    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao${serie ? `?tipo=${serie}` : ""}`)
       .then(r => {
         if (!vivo) return;
         setAnterior(r.anterior);
-        if (!inicial.numero) setNumero(n => n || String(r.numero));
-        if (!inicial.competencia) setCompetencia(c => c || r.competencia);
+        if (serie === null) setSugerido(r.tipo);
+        por({ numero: doEndereco ?? String(r.numero), competencia: inicial.competencia ?? r.competencia });
       })
       .catch(() => { /* sem sugestao, a pessoa digita */ })
       .finally(() => { if (vivo) setLendo(false); });
     return () => { vivo = false; };
-  }, [contratoId, tipo, inicial.numero, inicial.competencia]);
+  }, [contratoId, serie, doEndereco, inicial.competencia]);
   const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj);
   const calculado = calculadoDe(sug, reaj);
   const nOk = /^\d{1,3}$/.test(numero) && Number(numero) >= 1;
@@ -1415,7 +1428,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
         {nOk && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> Cria a <b>{ord(numero)} medição{tp}</b> como prevista; as notas e o protocolo entram na página dela.</p>}
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
-          <button type="submit" className="k-botao k-botao--cheio" aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
+          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
             {registrando ? "Registrando…" : "Registrar e abrir a medição"}
           </button>
         </div>
@@ -1530,7 +1543,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
         {!porta && <EscolhaDaPorta portas={portas} aoEscolher={escolher} />}
         {portaPlanilha && (
           <div hidden={porta !== portaPlanilha}>
-            <FormularioPlanilha contratoId={contratoId} cab={cab} tipoInicial={tipo || (numero || competencia ? "execucao" : undefined)} inicial={inicial}
+            <FormularioPlanilha contratoId={contratoId} cab={cab} tipoInicial={tipo || (numero ? "execucao" : undefined)} inicial={inicial}
               porta={portaPlanilha} visivel={porta === portaPlanilha} aoTrocar={() => escolher(null)}
               aoSujar={setSujoPlanilha} aoCancelar={cancelar} aoTitulo={setTitulo} />
           </div>
