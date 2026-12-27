@@ -101,6 +101,7 @@ export function useBaixar(endereco = ""): ControleDeBaixar {
       else {
         mostrar({
           titulo: `Não foi possível baixar ${op.nome}`, texto: motivo, tom: "alerta", permanente: true, chave,
+          junta: { com: `baixar: ${motivo}`, titulo: quantos => `Não foi possível baixar ${quantos} arquivos` },
           // o link pode estar longe do canto, ou ja' ter saido da tela: a resposta aparece onde a pessoa clicou
           acao: { rotulo: "Tentar novamente", aoClicar: () => { mostrar({ titulo: `Baixando ${op.nome}…`, tom: "info", icone: "baixar", chave }); deNovo(); } },
         });

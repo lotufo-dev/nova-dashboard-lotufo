@@ -28,6 +28,9 @@ export type Mensagem = {
   acao?: { rotulo: string; aoClicar: () => void };
   /** A mensagem nova toma o lugar da que tem a mesma chave: o "Baixado" no lugar do "Não foi possível baixar". */
   chave?: string;
+  /** As que dizem a mesma coisa de itens diferentes (os arquivos que nao baixaram sem conexao) viram uma so', com o titulo de todas: uma
+   *  por item cobriria a tela. O ato dela faz o de cada uma. */
+  junta?: { com: string; titulo: (quantas: number) => string };
   icone?: NomeIconeKit;
   /** O tom do icone (.k-toast--info, .k-toast--alerta); sucesso e' o padrao, com o visto verde. */
   tom?: TomMensagem;
@@ -172,12 +175,27 @@ const ACABOU_DE_NASCER = 800;
 /** O vao entre a pilha e o rodape da janela que ela taparia. */
 const VAO_DO_RODAPE = 12;
 
-/** A pilha depois de entrar `nova`: sai a da mesma `chave` e, passando do maximo, a mais antiga das que somem sozinhas. Se todas tem
- *  Desfazer ou esperam ser lidas, nenhuma sai: a recusa que some sem ninguem ler parece ato feito. */
-export function empilhar<M extends Mensagem>(pilha: M[], nova: M): M[] {
-  const lista = [...(nova.chave ? pilha.filter(m => m.chave !== nova.chave) : pilha), nova];
+type Juntada<M> = M & { partes?: M[] };
+/** Varias num so' lugar; uma sozinha volta a ser ela mesma. */
+function juntar<M extends Mensagem>(partes: M[]): Juntada<M> {
+  const ultima = partes[partes.length - 1];
+  return partes.length === 1 ? ultima : { ...ultima, chave: undefined, partes, titulo: ultima.junta!.titulo(partes.length),
+    acao: ultima.acao && { ...ultima.acao, aoClicar: () => partes.forEach(p => p.acao?.aoClicar()) } };
+}
+/** A pilha sem a mensagem da `chave`, tambem a que esta' junto de outras. */
+const semA = <M extends Mensagem>(pilha: Juntada<M>[], chave?: string): Juntada<M>[] => (chave === undefined ? pilha : pilha.flatMap(m => {
+  if (!m.partes) return m.chave === chave ? [] : [m];
+  const ficam = m.partes.filter(p => p.chave !== chave);
+  return ficam.length === m.partes.length ? [m] : ficam.length ? [juntar(ficam)] : [];
+}));
+
+/** A pilha depois de entrar `nova`: sai a da mesma `chave`, as que se juntam viram uma e, passando do maximo, sai a mais antiga das que
+ *  somem sozinhas. Se todas tem Desfazer ou esperam ser lidas, nenhuma sai: a recusa que some sem ninguem ler parece ato feito. */
+export function empilhar<M extends Mensagem>(pilha: Juntada<M>[], nova: M): Juntada<M>[] {
+  const sem = semA(pilha, nova.chave), par = nova.junta && sem.find(m => m.junta?.com === nova.junta!.com);
+  const lista = [...sem.filter(m => m !== par), par ? juntar([...(par.partes ?? [par]), nova]) : nova];
   while (lista.length > MAXIMO_NA_PILHA) {
-    const i = lista.findIndex(m => !m.desfazer && !m.permanente && m !== nova);
+    const i = lista.findIndex((m, n) => !m.desfazer && !m.permanente && n < lista.length - 1);
     if (i < 0) break;
     lista.splice(i, 1);
   }
@@ -201,13 +219,13 @@ function livrarOsBotoes(no: HTMLElement): void {
 }
 
 export function ProvedorMensagens({ acimaDoRodape, children }: { acimaDoRodape?: boolean; children: ReactNode }) {
-  const [pilha, setPilha] = useState<NaPilha[]>([]);
+  const [pilha, setPilha] = useState<Juntada<NaPilha>[]>([]);
   const seq = useRef(0), naTela = useRef(false);
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const [canal] = useState(() => ({
     naTela: () => naTela.current,
     mostrar: (m: Mensagem) => { seq.current += 1; const nova = { ...m, id: seq.current, em: Date.now() }; setPilha(p => empilhar(p, nova)); },
-    retirar: (chave: string) => setPilha(p => p.filter(m => m.chave !== chave)),
+    retirar: (chave: string) => setPilha(p => semA(p, chave)),
   }));
   const sair = useCallback((id: number) => setPilha(p => p.filter(m => m.id !== id)), []);
 

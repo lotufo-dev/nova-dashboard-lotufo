@@ -123,6 +123,13 @@ describe("Baixar", () => {
     expect(link.textContent).toBe("Baixar");
   });
 
+  it("dois arquivos que não baixaram pelo mesmo motivo: uma mensagem só, com o Tentar novamente dos dois", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href="/a.pdf" nome="a.pdf">A</Baixar><Baixar href="/b.pdf" nome="b.pdf">B</Baixar></Tela>);
+    for (const nome of ["A", "B"]) { fireEvent.click(screen.getByRole("link", { name: nome })); await s.responde(recusa(409, RECUSA)); }
+    expect(screen.getAllByRole("alert").map(a => a.querySelector(".k-toast__titulo")!.textContent)).toEqual(["Não foi possível baixar 2 arquivos"]);
+  });
+
   it("na recusa, o motivo do servidor e “Tentar novamente”, sem sair da página; tentar de novo baixa, e o foco volta ao link", async () => {
     const s = servidor();
     const endereco = window.location.href;

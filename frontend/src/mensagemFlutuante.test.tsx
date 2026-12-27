@@ -123,6 +123,20 @@ describe("mensagem flutuante", () => {
     expect(ficam([{ id: 1, titulo: "1", permanente: true }, ...[2, 3].map(id => ({ id, titulo: String(id), desfazer: () => {} }))])).toEqual([1, 2, 3, 4]);
   });
 
+  it("as falhas de baixar pelo mesmo motivo viram uma mensagem só, que não cobre a tela; a que deu certo depois sai dela", () => {
+    const tentar = [vi.fn(), vi.fn(), vi.fn()];
+    const falha = (n: number, motivo = "Sem conexão com o servidor.") => ({ id: n, titulo: `Não foi possível baixar ${n}.pdf`, texto: motivo, permanente: true, chave: `b${n}`,
+      junta: { com: motivo, titulo: (q: number) => `Não foi possível baixar ${q} arquivos` }, acao: { rotulo: "Tentar novamente", aoClicar: tentar[n] ?? (() => {}) } });
+    const pilha = [0, 1, 2].map(n => falha(n)).reduce<ReturnType<typeof empilhar<ReturnType<typeof falha>>>>((p, m) => empilhar(p, m), []);
+    expect(pilha.map(m => m.titulo)).toEqual(["Não foi possível baixar 3 arquivos"]);
+    pilha[0].acao!.aoClicar();
+    expect(tentar.map(t => t.mock.calls.length)).toEqual([1, 1, 1]);
+    const feita = (n: number) => ({ ...falha(n), titulo: `Baixado: ${n}.pdf`, junta: undefined as never });
+    const depois = empilhar(empilhar(pilha, feita(0)), feita(1));
+    expect(depois.map(m => m.titulo)).toEqual(["Não foi possível baixar 2.pdf", "Baixado: 0.pdf", "Baixado: 1.pdf"]);
+    expect(empilhar(pilha, falha(3, "Banco de dados ocupado.")).map(m => m.titulo)).toEqual(["Não foi possível baixar 3 arquivos", "Não foi possível baixar 3.pdf"]);
+  });
+
   it("a recusa que ninguém leu continua na tela depois de três arquivos baixados", () => {
     render(<ProvedorMensagens>
       <Disparo rotulo="Recusa" mensagem={{ titulo: "Não foi possível enviar a nota", tom: "alerta", permanente: true }} />
