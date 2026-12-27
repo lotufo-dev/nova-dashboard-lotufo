@@ -666,3 +666,24 @@ it("Salvar as N lidas: o botão fica desligado no lote e a ficha corrigida no me
   within(ficha("b.pdf")).getByText("Correção manual");
   expect(vi.mocked(apiForm)).toHaveBeenCalledTimes(3);      // duas leituras e so' a gravacao de a.pdf
 });
+
+it.each([["Salvar", "a.pdf"], ["Salvar as 2 lidas", null]])("%s: quando termina, o cursor não sai do campo de quem já digita em outro arquivo", async (botao, onde) => {
+  const gravacoes: ((v: unknown) => void)[] = [];
+  const semTexto = { ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." };
+  vi.mocked(apiForm).mockImplementation((rota, fd) => rota.endsWith("/ler")
+    ? Promise.resolve(["a.pdf", "d.pdf"].includes(((fd as FormData).get("arquivo") as File).name) ? { ok: true, leitura: LIDA } : semTexto)
+    : new Promise(r => { gravacoes.push(r); }));
+  render(<Teste />);
+  anexar(pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf"), pdf("d.pdf"));
+  await within(ficha("d.pdf")).findByText("Confira");
+  fireEvent.click((onde ? within(ficha(onde)) : within(janela())).getByRole("button", { name: botao }));
+  const validade = within(ficha("c.pdf")).getByLabelText("Validade");
+  validade.focus();
+  for (let i = 0; i < (onde ? 1 : 2); i++) {
+    await waitFor(() => expect(gravacoes.length).toBe(i + 1));
+    gravacoes[i]({ id: i + 1, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" });
+    await within(ficha(i ? "d.pdf" : "a.pdf")).findByText(/^Salva:/);
+  }
+  await new Promise(r => setTimeout(r, 60));
+  expect(document.activeElement).toBe(validade);
+});

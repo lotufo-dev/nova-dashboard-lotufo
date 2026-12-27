@@ -152,6 +152,12 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     el.focus({ preventScroll: true });
   }, 0);
 
+  /** A pessoa esta' num campo de outra ficha: levar o foco dali cortaria a data no meio. */
+  const digitaEmOutra = (fid?: number) => {
+    const onde = document.activeElement;
+    return !!onde?.matches("input, select, textarea") && !(fid !== undefined && domFicha(fid)?.contains(onde));
+  };
+
   const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite").length;
   useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
 
@@ -301,7 +307,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       const valeOutra = r.vale_outra ? `${r.vale_outra}.` : undefined;
       atualizar(f.id, { estado: "gravada", mensagem, valeOutra });
       falar(valeOutra ? `${mensagem}. ${valeOutra}` : mensagem);
-      if (focarProxima) {
+      if (focarProxima && !digitaEmOutra(f.id)) {
         focarDepois(() => {
           const prox = filaRef.current.find(x => x.id !== f.id && (x.estado === "confira" || x.estado === "digite"));
           return prox ? domFicha(prox.id) : null;
@@ -384,7 +390,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   function irPendente() {
     const lista = filaRef.current;
     const x = lista.find(f => f.estado === "digite") ?? lista.find(f => f.estado === "confira");
-    if (x) focarDepois(() => domFicha(x.id));
+    if (x && !digitaEmOutra()) focarDepois(() => domFicha(x.id));
     const n = lista.filter(f => f.estado === "digite").length;
     if (n) falar(`${n === 1 ? "Falta 1 arquivo" : `Faltam ${n} arquivos`} com dados a digitar.`);
   }
