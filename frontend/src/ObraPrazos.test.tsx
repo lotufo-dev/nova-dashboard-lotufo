@@ -338,6 +338,17 @@ describe("A aba Prazos depois de um ato", () => {
     expect(lidas).toBe(2);
   });
 
+  // a carta montada aumenta o cartao, e o terceiro clique seguido em "Montar carta" caia no botao de baixo
+  it("o clique que sobrou de outro botão não abre a janela do envio externo", async () => {
+    comLeituras(dados(RASCUNHO));
+    render(aba());
+    const abre = await screen.findByRole("button", { name: "Registrar envio externo" });
+    fireEvent.click(abre, { detail: 3 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(abre, { detail: 1 });
+    expect(screen.getByRole("dialog", { name: "Registrar envio externo" })).toBeTruthy();
+  });
+
   it("o registro fecha a janela e confirma na mensagem flutuante, à vista também para quem está no fim da lista", async () => {
     comLeituras({ ...dados(), cartas_externas: [CARTA] }, dados());
     render(aba());
