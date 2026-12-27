@@ -1540,6 +1540,8 @@ def _garantir_posse(conn, rodada_id: int) -> None:
 
 # Erro que nao veio do cliente do RM (banco, valor sem conversao): mensagem fixa, o detalhe fica no log.
 ERRO_CUSTO_INESPERADO = "Falha inesperada ao ler custo e estoque do RM."
+ERRO_INESPERADO = "Falha inesperada na sincronização com o RM. Tente de novo; se repetir, o detalhe está no log do servidor."
+ERRO_DATA_INESPERADO = "Falha inesperada ao datar os recebimentos: a próxima sincronização tenta de novo."
 
 
 def _sincronizar_custo(conn, cliente, rodada_id: int) -> dict:
@@ -1825,9 +1827,9 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
             # (`db.mutacao` aninhada), o erro vai para o log e para a auditoria da rodada, e a rodada seguinte tenta de novo
             try:
                 resumo["recebidas_datadas"] = datar_recebidas(conn)["datadas"]
-            except Exception as e:
+            except Exception:
                 log.exception("data do recebimento pela baixa falhou (rodada %s)", rodada_id)
-                resumo["recebidas_datadas_erro"] = str(e)[:200]
+                resumo["recebidas_datadas_erro"] = ERRO_DATA_INESPERADO
             conn.execute("""UPDATE rm_sincronizacoes SET estado='success', terminado_em=datetime('now'),
                             nfs=?, baixas=?, alocacoes=?, sugestoes=?, recebimentos=?, custo_erro=?,
                             custo_aviso=?, exclusao_aviso=? WHERE id=? AND estado='running'""",
@@ -1840,8 +1842,8 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
         ESTADO["ultimo_erro"] = None
         return {"id": rodada_id, "estado": "success", **resumo, **custo}
     except Exception as e:
-        # Mensagem sem segredo (ErroRM ja e' assim); falha de dado tambem fica registrada.
-        msg = str(e)[:500]
+        # A frase do ErroRM e da rodada perdida e' da casa e sem segredo; a das outras e' do Python ou do banco: so' no log.
+        msg = str(e)[:500] if isinstance(e, (rm.ErroRM, RodadaPerdida)) else ERRO_INESPERADO
         log.exception("sincronizacao do RM falhou (rodada %s)", rodada_id)
         with db.mutacao(conn):
             # So' a dona da trava fecha a rodada: expirada por outra execucao, a linha fica como a outra deixou.

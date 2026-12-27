@@ -275,7 +275,7 @@ def test_falha_na_data_nao_derruba_a_rodada(conn, cid, tmp_path, monkeypatch):
     monkeypatch.setattr(sincronizacao_rm, "_ultima_baixa", quebra)
     r = _rodada(conn, tmp_path, nfs + [_nf(101, 77.07, emissao=EMISSAO)], baixas)
     assert (r["estado"], r["nfs"], r["recebidas_datadas"], r["recebidas_datadas_erro"]) == (
-        "success", 2, 0, "defeito de exemplo")
+        "success", 2, 0, sincronizacao_rm.ERRO_DATA_INESPERADO)
     assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE idmov=101").fetchone()[0] == 1
     assert _recebida_em(conn, mid) is None
     monkeypatch.undo()
