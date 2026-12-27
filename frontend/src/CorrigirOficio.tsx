@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { api, mensagemDeErro } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, ApiErro, mensagemDeErro } from "./api";
+import { contar } from "./formato";
 import { Botao } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Campo, Janela } from "./pecasKit";
@@ -34,12 +35,30 @@ export function AvisoNumeroUsado({ contratoId, numero, pleitoId, parado }: { con
 }
 
 type Pedido = { id: number; contrato_id?: number; tipo: string; numero_oficio: string | null; dias: number | null; justificativa: string | null;
-  nome_documento: string | null; assinado_arquivo: string | null };
+  nome_documento: string | null; assinado_arquivo: string | null; montado_sha256?: string | null; assinado_sha256?: string | null };
 
-export function JanelaCorrigirOficio({ p, aoFechar, aoGravar }: { p: Pedido; aoFechar: () => void; aoGravar: () => void }) {
-  const [numero, setNumero] = useState(p.numero_oficio ?? "");
-  const [dias, setDias] = useState(p.dias ? String(p.dias) : "");
-  const [justificativa, setJustificativa] = useState(p.justificativa ?? "");
+/** Outra pessoa (ou outra aba) corrigiu o pedido, montou a carta ou anexou a assinada depois que esta tela os leu
+ *  (`pleitos.CartaMudou`). */
+export const cartaMudou = (e: unknown): e is ApiErro => e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "CARTA_MUDOU";
+
+const doPedido = (p: Pedido) => ({ numero: p.numero_oficio ?? "", dias: p.dias ? String(p.dias) : "", justificativa: p.justificativa ?? "" });
+
+/** `aoReler`: outra pessoa mudou o oficio depois que esta pagina o leu; a janela fica, com o que se digitou. */
+export function JanelaCorrigirOficio({ p, aoFechar, aoGravar, aoReler }: { p: Pedido; aoFechar: () => void; aoGravar: () => void; aoReler: () => void }) {
+  const agora = doPedido(p);
+  const [campos, setCampos] = useState(agora);
+  const { numero, dias, justificativa } = campos;
+  const mudar = (campo: keyof typeof campos, valor: string) => setCampos(x => ({ ...x, [campo]: valor }));
+  // a pagina se releu com a janela aberta: o campo em que a pessoa nao mexeu passa ao valor de agora; o que ela digitou fica
+  const abriu = useRef(agora), lido = useRef(agora);
+  useEffect(() => {
+    const antes = lido.current, novo = doPedido(p);
+    lido.current = novo;
+    setCampos(x => ({ numero: x.numero === antes.numero ? novo.numero : x.numero, dias: x.dias === antes.dias ? novo.dias : x.dias,
+      justificativa: x.justificativa === antes.justificativa ? novo.justificativa : x.justificativa }));
+  }, [p]);
+  /** Os dois mexeram no mesmo campo: o da pessoa fica na caixa, e o de agora aparece ao lado. */
+  const outro = (campo: keyof typeof campos) => (agora[campo] !== abriu.current[campo] && agora[campo] !== campos[campo] ? agora[campo] : "");
   const [tentou, setTentou] = useState(false);
   const [gravando, setGravando] = useState(false);
   const [recusa, setRecusa] = useState("");
@@ -48,7 +67,7 @@ export function JanelaCorrigirOficio({ p, aoFechar, aoGravar }: { p: Pedido; aoF
   const erros = { numero: numero.trim() ? undefined : "Informe o nº do ofício.", dias: !prazo || diasValidos(dias) ? undefined : DIAS_FORA,
     justificativa: !prazo || justificativa.trim() ? undefined : "Escreva a justificativa do pedido." };
   const id = (campo: string) => `corrigir-${p.id}-${campo}`;
-  const mexeu = numero !== (p.numero_oficio ?? "") || (prazo && (dias !== String(p.dias ?? "") || justificativa !== (p.justificativa ?? "")));
+  const mexeu = numero !== agora.numero || (prazo && (dias !== agora.dias || justificativa !== agora.justificativa));
   useRascunho(mexeu);
 
   async function gravar() {
@@ -59,10 +78,12 @@ export function JanelaCorrigirOficio({ p, aoFechar, aoGravar }: { p: Pedido; aoF
     setGravando(true); setRecusa("");
     try {
       await api(`/api/pleitos/${p.id}/corrigir`, { method: "POST", body: JSON.stringify({ numero_oficio: numero.trim(),
-        ...(prazo ? { dias: Number(dias), justificativa: justificativa.trim() } : {}) }) });
+        ...(prazo ? { dias: Number(dias), justificativa: justificativa.trim() } : {}),
+        visto: { numero_oficio: p.numero_oficio, dias: p.dias ?? null, justificativa: p.justificativa ?? null,
+          montado_sha256: p.montado_sha256 ?? null, assinado_sha256: p.assinado_sha256 ?? null } }) });
       avisar({ titulo: "Ofício corrigido.", texto: p.nome_documento ? "Monte a carta de novo." : undefined });
       aoGravar();
-    } catch (e) { setRecusa(mensagemDeErro(e)); setGravando(false); }
+    } catch (e) { setRecusa(mensagemDeErro(e)); setGravando(false); if (cartaMudou(e)) aoReler(); }
   }
 
   return (
@@ -75,17 +96,18 @@ export function JanelaCorrigirOficio({ p, aoFechar, aoGravar }: { p: Pedido; aoF
         {p.nome_documento && <Aviso tom="alerta">{p.assinado_arquivo ? "A carta montada e a assinada deixam de valer: monte e assine de novo."
           : "A carta montada deixa de valer: monte de novo."}</Aviso>}
         <fieldset className="k-form__trava" disabled={gravando}>
-          <Campo rotulo="Nº do ofício (CT)" id={id("numero")} erro={tentou ? erros.numero : undefined}>
-            <input name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={numero} onChange={ev => setNumero(ev.target.value)} />
+          <Campo rotulo="Nº do ofício (CT)" id={id("numero")} erro={tentou ? erros.numero : undefined} ajuda={outro("numero") && `Agora: ${outro("numero")}`}>
+            <input name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={numero} onChange={ev => mudar("numero", ev.target.value)} />
           </Campo>
           <AvisoNumeroUsado contratoId={p.contrato_id} numero={numero} pleitoId={p.id} parado={gravando} />
           {prazo && (<>
-            <Campo rotulo="Dias de prorrogação" id={id("dias")} erro={tentou ? erros.dias : undefined}>
-              <input name="dias" autoComplete="off" spellCheck={false} inputMode="numeric" maxLength={4} value={dias} onChange={ev => setDias(soAlgarismos(ev.target.value))} />
+            <Campo rotulo="Dias de prorrogação" id={id("dias")} erro={tentou ? erros.dias : undefined} ajuda={outro("dias") && `Agora: ${contar(p.dias!, "dia", "dias")}`}>
+              <input name="dias" autoComplete="off" spellCheck={false} inputMode="numeric" maxLength={4} value={dias} onChange={ev => mudar("dias", soAlgarismos(ev.target.value))} />
             </Campo>
             <Campo rotulo="Justificativa" id={id("justificativa")} variante="area" erro={tentou ? erros.justificativa : undefined}>
-              <textarea name="justificativa" autoComplete="off" rows={5} maxLength={20000} value={justificativa} onChange={ev => setJustificativa(ev.target.value)} />
+              <textarea name="justificativa" autoComplete="off" rows={5} maxLength={20000} value={justificativa} onChange={ev => mudar("justificativa", ev.target.value)} />
             </Campo>
+            {outro("justificativa") && <details className="ob-recolhe" open><summary>Justificativa de agora</summary><p className="k-texto" style={{ whiteSpace: "pre-wrap" }}>{outro("justificativa")}</p></details>}
           </>)}
         </fieldset>
         {recusa && <Aviso tom="ruim" linha papel="alert">{recusa}</Aviso>}

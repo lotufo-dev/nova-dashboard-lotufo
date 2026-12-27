@@ -288,11 +288,15 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
     return pid
 
 
+_CORRIGIVEIS = ("numero_oficio", "dias", "justificativa")
+
+
 def corrigir(conn, usuario_id: int, pleito_id: int, numero_oficio: str, dias: int | None = None,
-             justificativa: str | None = None, hoje: datetime.date | None = None) -> None:
+             justificativa: str | None = None, hoje: datetime.date | None = None, visto: dict | None = None) -> None:
     """O numero do oficio e, no pedido de prazo, os dias e a justificativa se corrigem ate' o envio, sem descartar o oficio
     nem os anexos. A carta montada e a assinada deixam de valer: monta-se de novo. O texto padrao se refaz; o que a pessoa
-    mexeu fica, e `_dado_velho` diz o que nele e' de antes."""
+    mexeu fica, e `_dado_velho` diz o que nele e' de antes. `visto`: o pedido, a carta montada e a assinada que a janela
+    mostrava (a rota os exige); com outros no servidor, recusa (`CartaMudou`), para nao desfazer a correcao da outra pessoa."""
     p = _linha(conn, pleito_id)
     _editavel(p)
     hoje = hoje or tempo.hoje_local()
@@ -306,6 +310,11 @@ def corrigir(conn, usuario_id: int, pleito_id: int, numero_oficio: str, dias: in
         antes = {k: agora[k] for k in novo}
         if antes == novo:
             return
+        if visto is not None:
+            if any(agora[k] != visto[k] for k in _CORRIGIVEIS):
+                raise _mudou_depois(conn, pleito_id, ("pleito.corrigir",), "confira os dados de agora")
+            conferir_carta_vista(conn, agora, visto["montado_sha256"])
+            conferir_assinada_vista(conn, agora, visto["assinado_sha256"])
         try:
             mexido = (agora["corpo_carta"] or "") != corpo_padrao(conn, pleito_id, hoje)
         except ValueError:          # sem os textos no cadastro nao ha' padrao: o texto da carta fica
@@ -905,6 +914,8 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf")
     with db.mutacao(conn):
         agora = _anexos_mudaveis(conn, pleito_id)
+        if any(agora[k] != p[k] for k in _CORRIGIVEIS):         # corrigido enquanto o PDF se gerava: ele traz os de antes
+            raise _mudou_depois(conn, pleito_id, ("pleito.corrigir",), "confira o texto de agora")
         if vista is not NAO_DISSE:          # sob o lock: quem monta por ultimo apagaria o texto e a assinada do outro
             conferir_carta_vista(conn, agora, vista)
             conferir_assinada_vista(conn, agora, assinada_vista)

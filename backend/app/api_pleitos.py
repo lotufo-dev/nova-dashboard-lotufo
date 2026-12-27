@@ -31,13 +31,23 @@ class ReemitirIn(BaseModel):
     numero_oficio: str = Field(min_length=1, max_length=40)
 
 
+Sha = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class PedidoVistoIn(BaseModel):
+    """O que a janela mostrava: todos obrigatorios, nulo quando nao havia."""
+    numero_oficio: str | None = Field(max_length=40)
+    dias: int | None
+    justificativa: str | None = Field(max_length=20000)
+    montado_sha256: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+    assinado_sha256: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class CorrigirIn(BaseModel):
     numero_oficio: str = Field(min_length=1, max_length=40)
     dias: int | None = Field(default=None, gt=0, le=3650)
     justificativa: str | None = Field(default=None, max_length=20000)
-
-
-Sha = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    visto: PedidoVistoIn
 
 
 class MontarIn(BaseModel):
@@ -286,7 +296,10 @@ def corrigir(pid: ID, dados: CorrigirIn, usuario: dict = Depends(exigir("editar_
     """O nº do oficio, os dias e a justificativa, ate' o envio; a carta se monta de novo."""
     _existe(conn, pid)
     try:
-        pleitos.corrigir(conn, usuario["id"], pid, dados.numero_oficio, dados.dias, dados.justificativa)
+        pleitos.corrigir(conn, usuario["id"], pid, dados.numero_oficio, dados.dias, dados.justificativa,
+                         visto=dados.visto.model_dump())
+    except pleitos.CartaMudou as e:
+        raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:

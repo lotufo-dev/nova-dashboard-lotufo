@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
-import { AvisoNumeroUsado, DIAS_FORA, diasValidos, JanelaCorrigirOficio, soAlgarismos } from "./CorrigirOficio";
+import { AvisoNumeroUsado, cartaMudou, DIAS_FORA, diasValidos, JanelaCorrigirOficio, soAlgarismos } from "./CorrigirOficio";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
@@ -85,9 +85,6 @@ const ENVIO_SEM_RESPOSTA = "A conexão com o servidor caiu durante o envio, e o 
 const ATOS = { anexos: "mudar os anexos do", montar: "montar a carta do", curva: "atualizar a curva S do", previa: "", enviar: "enviar o",
   descartar: "descartar o" };
 type Ato = keyof typeof ATOS;
-
-/** Outra pessoa (ou outra aba) montou a carta ou anexou a assinada depois que esta tela a leu (`pleitos.CartaMudou`). */
-const cartaMudou = (e: unknown): e is ApiErro => e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "CARTA_MUDOU";
 
 function mensagem(e: unknown): string {
   return mensagemDeErro(e);
@@ -541,7 +538,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           <Aviso tom="alerta" linha>Enviado com ressalva: {p.envio_justificativa}</Aviso>
         )}
       </div>
-      {corrigindo && <JanelaCorrigirOficio p={p} aoFechar={() => setCorrigindo(false)} aoGravar={() => { setCorrigindo(false); aoMudar(); }} />}
+      {corrigindo && <JanelaCorrigirOficio p={p} aoFechar={() => setCorrigindo(false)} aoGravar={() => { setCorrigindo(false); aoMudar(); }} aoReler={aoMudar} />}
       {trocarAssinada && (
         <Janela titulo="Montar a carta de novo?" largura="media" aoFechar={() => setTrocarAssinada(false)}
           texto="O PDF assinado deixa de valer: a carta nova precisa ser assinada no DocuSign."

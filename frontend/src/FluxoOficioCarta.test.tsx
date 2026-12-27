@@ -315,9 +315,33 @@ describe("Corrigir o ofício sem descartar", () => {
     fireEvent.click(janela().getByRole("button", { name: "Salvar" }));
     expect(await screen.findByText("Ofício corrigido.")).toBeTruthy();
     const [, pedido] = api.mock.calls.find(c => c[0] === "/api/pleitos/4/corrigir")!;
-    expect(JSON.parse(pedido.body)).toEqual({ numero_oficio: "070", dias: 120, justificativa: "Interferências na via" });
+    expect(JSON.parse(pedido.body)).toEqual({ numero_oficio: "070", dias: 120, justificativa: "Interferências na via",
+      visto: { numero_oficio: "CT-301-EX-2026", dias: 90, justificativa: "Interferências na via", montado_sha256: null, assinado_sha256: null } });
     expect(aoMudar).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a colega corrigiu antes: recusado, a janela fica com o que se digitou, e o resto passa ao valor de agora", async () => {
+    const motivo = "Este pedido foi corrigido por Engenharia em 27/12 às 10:05, depois que esta página foi aberta: confira os dados de agora";
+    let vez = 0;
+    servidor(() => (vez++ ? Promise.resolve({}) : Promise.reject(new ApiErro(409, motivo, { codigo: "CARTA_MUDOU", mensagem: motivo }))));
+    const aoMudar = vi.fn(), lido: Pleito = { ...PLEITO, contrato_id: 5 };
+    const tela = (p: Pleito) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>;
+    const { rerender } = render(tela(lido));
+    fireEvent.click(botao("Corrigir nº, dias ou justificativa"));
+    const campo = (nome: string) => janela().getByLabelText(nome) as HTMLInputElement;
+    fireEvent.change(campo("Nº do ofício (CT)"), { target: { value: "302" } });
+    fireEvent.click(janela().getByRole("button", { name: "Salvar" }));
+    expect((await janela().findByRole("alert")).textContent).toBe(motivo);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    const daColega: Pleito = { ...lido, numero_oficio: "CT-310-EX-2026", dias: 120, justificativa: "Com o laudo", montado_sha256: "2".repeat(64), assinado_sha256: "9".repeat(64) };
+    rerender(tela(daColega));
+    expect([campo("Nº do ofício (CT)").value, campo("Dias de prorrogação").value, campo("Justificativa").value]).toEqual(["302", "120", "Com o laudo"]);
+    expect(janela().getByText("Agora: CT-310-EX-2026")).toBeTruthy();             // os dois mexeram no numero
+    fireEvent.click(janela().getByRole("button", { name: "Salvar" }));
+    await screen.findByText("Ofício corrigido.");
+    expect(JSON.parse(api.mock.calls.filter(c => c[0].endsWith("/corrigir"))[1][1].body)).toEqual({ numero_oficio: "302", dias: 120, justificativa: "Com o laudo",
+      visto: { numero_oficio: "CT-310-EX-2026", dias: 120, justificativa: "Com o laudo", montado_sha256: "2".repeat(64), assinado_sha256: "9".repeat(64) } });
   });
 
   it("recusado, o motivo fica na janela com o que se digitou; no ofício que não é de prazo, só o nº", async () => {

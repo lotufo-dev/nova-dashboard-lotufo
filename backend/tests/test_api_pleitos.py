@@ -599,15 +599,92 @@ def _prazo_montado(cl, cid, dias=90) -> int:
     return pid
 
 
+def _visto(p: dict) -> dict:
+    return {k: p[k] for k in ("numero_oficio", "dias", "justificativa", "montado_sha256", "assinado_sha256")}
+
+
+def _corrigir(cl, pid, pedido, tela=None):
+    """A correcao pela janela, aberta na pagina `tela` (a de agora, se nao disser)."""
+    return cl.post(f"/api/pleitos/{pid}/corrigir", json={**pedido, "visto": _visto(tela or cl.get(f"/api/pleitos/{pid}").json())})
+
+
+def _prazo(cl, cid, **extra) -> dict:
+    r = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "prazo", "numero_oficio": "070", "dias": 90,
+                                                       "justificativa": "Interferências na via", **extra})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_corrigir_de_uma_pagina_antiga_nao_desfaz_a_correcao_nem_a_assinada_da_colega(api):
+    cl, cid, _ = api
+    da_tela = _prazo(cl, cid)
+    pid, meu = da_tela["id"], {"numero_oficio": "071", "dias": 90, "justificativa": da_tela["justificativa"]}
+    assert cl.post(f"/api/pleitos/{pid}/corrigir", json=meu).status_code == 422             # sem dizer o que via, nao entra
+
+    def recusa(tela, frase):
+        r = _corrigir(cl, pid, meu, tela)
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "CARTA_MUDOU", r.text
+        assert re.fullmatch(frase.format(r"por .+ em \d\d/\d\d às \d\d:\d\d, depois que esta página foi aberta: .+"),
+                            r.json()["detail"]["mensagem"]), r.text
+    corrigido = _corrigir(cl, pid, {"numero_oficio": "070", "dias": 120, "justificativa": "Interferências na via, com o laudo"}).json()
+    recusa(da_tela, "Este pedido foi corrigido {}")
+    montado = cl.post(f"/api/pleitos/{pid}/montar", json={"carta_vista": None}).json()
+    recusa(corrigido, "Esta carta foi montada {}")
+    doc = cl.get(f"/api/pleitos/{pid}/documento?qual=montada")
+    assinado = cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf")).json()
+    recusa(montado, "A carta assinada foi anexada {}")
+    agora = cl.get(f"/api/pleitos/{pid}").json()
+    assert _visto(agora) == _visto(assinado) and agora["dias"] == 120 and agora["situacao"] == "assinado"
+    # quem ja' viu os dados de agora corrige: so' o numero muda
+    r = _corrigir(cl, pid, {**meu, "dias": 120, "justificativa": agora["justificativa"]}, agora)
+    assert r.status_code == 200 and (r.json()["numero_oficio"], r.json()["dias"]) == ("CT-071-LT-2026", 120), r.text
+
+
+def test_duas_correcoes_da_mesma_pagina_ao_mesmo_tempo_so_uma_vale(api):
+    cl, cid, _ = api
+    p = _prazo(cl, cid)
+    base = {k: p[k] for k in ("numero_oficio", "dias", "justificativa")}
+    largada, respostas = threading.Barrier(2, timeout=10), []
+
+    def corrigir(mais):
+        largada.wait()
+        respostas.append(_corrigir(cl, p["id"], {**base, **mais}, p))
+    ts = [threading.Thread(target=corrigir, args=(mais,)) for mais in ({"numero_oficio": "071"}, {"dias": 120})]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    valeu = next(r.json() for r in respostas if r.status_code == 200)
+    assert _visto(cl.get(f"/api/pleitos/{p['id']}").json()) == _visto(valeu)
+
+
+def test_correcao_que_entra_enquanto_a_carta_se_monta_nao_deixa_o_pdf_com_o_numero_antigo(api, monkeypatch):
+    from app import carta
+    cl, cid, _ = api
+    p = _prazo(cl, cid)
+    gerar, no_meio = carta.gerar, []
+
+    def corrige_e_gera(ct):
+        if not no_meio:
+            no_meio.append(_corrigir(cl, p["id"], {"numero_oficio": "071", "dias": 90, "justificativa": p["justificativa"]}, p).status_code)
+        return gerar(ct)
+    monkeypatch.setattr(carta, "gerar", corrige_e_gera)
+    r = cl.post(f"/api/pleitos/{p['id']}/montar", json={"corpo": "Texto.", "carta_vista": None})
+    assert no_meio == [200] and r.status_code == 409 and "Este pedido foi corrigido por" in r.json()["detail"]["mensagem"], r.text
+    agora = cl.get(f"/api/pleitos/{p['id']}").json()
+    assert (agora["numero_oficio"], agora["montado_sha256"], agora["situacao"]) == ("CT-071-LT-2026", None, "rascunho")
+
+
 def test_numero_dias_e_justificativa_se_corrigem_ate_o_envio_e_a_carta_se_monta_de_novo(api):
     cl, cid, _ = api
     c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim='2028-01-20'"); c.commit(); c.close()
     pid = _prazo_montado(cl, cid)
     novo = {"numero_oficio": "091", "dias": 120, "justificativa": "Interferências na via e chuva"}
     for errado, trecho in (({"dias": None}, "dias"), ({"justificativa": " "}, "justificativa"), ({"numero_oficio": "x"}, "número")):
-        r = cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, **errado})
+        r = _corrigir(cl, pid, {**novo, **errado})
         assert r.status_code == 422 and trecho in r.text, r.text
-    r = cl.post(f"/api/pleitos/{pid}/corrigir", json=novo)
+    r = _corrigir(cl, pid, novo)
     assert r.status_code == 200, r.text
     p = r.json()
     assert (p["numero_oficio"], p["dias"], p["justificativa"], p["situacao"]) == ("CT-091-LT-2026", 120, novo["justificativa"], "rascunho")
@@ -617,7 +694,7 @@ def test_numero_dias_e_justificativa_se_corrigem_ate_o_envio_e_a_carta_se_monta_
     # o texto que a pessoa mexeu fica, e o aviso diz o que nele e' de antes
     texto = f"{p['corpo_padrao']}\n\nMeu parágrafo."
     assert "carta_dado_velho" not in [x["codigo"] for x in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto}).json()["pendencias"]]
-    r = cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, "dias": 60})
+    r = _corrigir(cl, pid, {**novo, "dias": 60})
     assert r.json()["corpo_carta"] == texto
     velho = [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] == "carta_dado_velho"]
     assert velho and "dias pedidos 120 dias (agora 60 dias)" in velho[0], r.json()["pendencias"]
@@ -625,8 +702,8 @@ def test_numero_dias_e_justificativa_se_corrigem_ate_o_envio_e_a_carta_se_monta_
     ev = [json.loads(x[0]) for x in c.execute("SELECT depois FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
     c.close()
     assert [(x["dias"], x["ano_digitado"]) for x in ev] == [(120, False), (60, False)]
-    assert cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, "numero_oficio": "CT-091-LT-2026", "dias": 50}).status_code == 200
-    assert cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, "numero_oficio": "CT-091-LT-2027", "dias": 50}).status_code == 200
+    assert _corrigir(cl, pid, {**novo, "numero_oficio": "CT-091-LT-2026", "dias": 50}).status_code == 200
+    assert _corrigir(cl, pid, {**novo, "numero_oficio": "CT-091-LT-2027", "dias": 50}).status_code == 200
     c = db.get_conn()
     anos = [x[0] for x in c.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
     c.close()
@@ -640,12 +717,12 @@ def test_correcao_do_oficio_nao_entra_com_o_email_saindo_nem_depois_do_envio(api
     cl, cid, _ = api
     pid, corpo = _pronto(cl, cid)
     c = db.get_conn(); envio_reserva.reservar(c, "pleitos", pid, _uid()); c.close()
-    r = cl.post(f"/api/pleitos/{pid}/corrigir", json={"numero_oficio": "130"})
+    r = _corrigir(cl, pid, {"numero_oficio": "130"})
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO", r.text
     c = db.get_conn(); envio_reserva.liberar(c, "pleitos", pid); c.close()
-    assert cl.post(f"/api/pleitos/{pid}/corrigir", json={"numero_oficio": "122"}).json()["situacao"] == "assinado"     # nada mudou
+    assert _corrigir(cl, pid, {"numero_oficio": "122"}).json()["situacao"] == "assinado"     # nada mudou
     assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 200
-    r = cl.post(f"/api/pleitos/{pid}/corrigir", json={"numero_oficio": "130"})
+    r = _corrigir(cl, pid, {"numero_oficio": "130"})
     assert r.status_code == 422 and "enviado" in r.json()["detail"], r.text
 
 
