@@ -405,7 +405,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                   aoAnexar={(tipo, input) => { const f = escolhido(input); if (f) anexarPeca(tipo, f); }}
                   aoRemover={(id, nome) => void removerAnexo(id, nome)} />
               </div>
-              <FichaDoEnvio envio={peca} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
+              <FichaDoEnvio envio={peca} desligado={ocupado} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
             </div>
           )}
           {recusa("anexos")}
@@ -442,7 +442,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               <AnexarNaHora envio={assinado} rotulo="Anexar o PDF assinado" desligado={ocupado} aoEscolher={anexarAssinado}>
                 {p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
               </AnexarNaHora>
-              <FichaDoEnvio calada envio={assinado} aoTentar={anexarAssinado} />
+              <FichaDoEnvio calada envio={assinado} desligado={ocupado} aoTentar={anexarAssinado} />
               {recusa("assinado")}
             </div>
           )}

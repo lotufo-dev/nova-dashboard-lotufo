@@ -384,8 +384,9 @@ export function AnexarNaHora({ envio, rotulo, aoEscolher, aceitar = "application
 
 /** A ficha do arquivo que sobe assim que se escolhe: o nome, "Enviando… 40%" com a barra e "Conferindo…"; na recusa, o motivo,
  *  "Tentar novamente" com o mesmo arquivo (menos o que mudou no disco: so' escolhendo de novo) e o X que desiste dele, e o foco volta a quem o escolheu. Fica sempre montada: sem
- *  envio, nao desenha nada. `calada`: ao lado do `AnexarNaHora`, que ja' fala ao leitor de tela. */
-export function FichaDoEnvio({ envio, aoTentar, calada }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void; calada?: boolean }) {
+ *  envio, nao desenha nada. `calada`: ao lado do `AnexarNaHora`, que ja' fala ao leitor de tela. `desligado`: outro ato da tela esta'
+ *  em curso, e tentar de novo espera por ele. */
+export function FichaDoEnvio({ envio, aoTentar, calada, desligado }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void; calada?: boolean; desligado?: boolean }) {
   const { aVista, erro, esquecer, voltarOFoco, arquivos: [recusado] } = envio;
   const subindo = aVista?.arquivos[0], progresso = aVista?.progresso ?? null;
   return (
@@ -408,7 +409,7 @@ export function FichaDoEnvio({ envio, aoTentar, calada }: { envio: EnvioDeArquiv
             <span className="k-anexo-arquivo__detalhe">{erro}</span>
           </span>
           <span className="k-anexo-arquivo__acoes">
-            {erro !== ARQUIVO_MUDOU && <button type="button" className="k-link" onClick={() => { voltarOFoco(); aoTentar(recusado); }}>Tentar novamente</button>}
+            {erro !== ARQUIVO_MUDOU && <button type="button" className="k-link" disabled={desligado} onClick={() => { voltarOFoco(); aoTentar(recusado); }}>Tentar novamente</button>}
             <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${recusado.name}`}
               onClick={() => { voltarOFoco(); esquecer(); }}>
               <IconeKit nome="x" />

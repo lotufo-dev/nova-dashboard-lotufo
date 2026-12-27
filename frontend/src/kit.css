@@ -2617,7 +2617,7 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-anexo-arquivo[data-estado~="erro"] { border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); }
 .k-anexo-arquivo[data-estado~="erro"] .k-anexo-arquivo__icone { background: var(--ta-branco); color: var(--ta-vermelho-600); }
 .k-anexo-arquivo[data-estado~="erro"] .k-anexo-arquivo__detalhe { color: var(--ta-vermelho-700); }
-.k-anexo-arquivo[data-estado~="erro"] .k-link:not(.k-link--perigo) { color: var(--ta-marca-forte); }   /* sobre o vermelho-50 (a marca dava 4,42:1) */
+.k-anexo-arquivo[data-estado~="erro"] .k-link:not(.k-link--perigo, :disabled) { color: var(--ta-marca-forte); }   /* sobre o vermelho-50 (a marca dava 4,42:1) */
 
 /* ================================================================== ÁREA DE SOLTAR
    .k-soltar: arrastar ou clicar para escolher (Dropzone do TailAdmin: tracejado cinza-300 sobre cinza-50, canto 12, recuo 40

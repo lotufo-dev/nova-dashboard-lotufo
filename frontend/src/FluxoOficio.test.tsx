@@ -840,9 +840,11 @@ describe("Anexar arquivo ao ofício", () => {
     escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
     await screen.findByRole("alert");
     fireEvent.click(botao("Montar carta"));
+    expect((botao("Tentar novamente") as HTMLButtonElement).disabled).toBe(true);      // o link aceso que nao faz nada parece arquivo enviado
     fireEvent.click(botao("Tentar novamente"));
     expect(apiForm).toHaveBeenCalledTimes(1);
     await montar.responder({});
+    expect((botao("Tentar novamente") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(botao("Tentar novamente"));
     expect(await screen.findByText("Documento anexado.")).toBeTruthy();
     expect(apiForm).toHaveBeenCalledTimes(2);
