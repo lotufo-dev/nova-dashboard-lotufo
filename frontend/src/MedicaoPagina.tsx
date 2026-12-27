@@ -308,7 +308,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
   const recarregar = () => {
-    void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+    // o ato ja' entrou: se a releitura cai, o aviso do alto diz que o passo na tela e' o de antes
+    const g = geracao.current;
+    const releu = (falhou: boolean) => { if (g === geracao.current) setNaoRecarregou(falhou); };
+    void carregar().then(() => releu(false), () => releu(true)); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
   // a recusa pode ser porque outra pessoa agiu antes: a pagina passa a mostrar a medicao de agora
   const recusou = (e: unknown) => e instanceof ApiErro && [404, 409, 422].includes(e.status);

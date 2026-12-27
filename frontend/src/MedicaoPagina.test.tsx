@@ -1498,6 +1498,24 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBeGreaterThan(antes));
   });
 
+  it("a rede que cai logo depois de um passo gravar: o aviso diz que salvou e que a página é a de antes, e recarregar o tira", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado" }] });
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    let fora = true;
+    trocar("/api/contratos/1/medicoes", () => {
+      if (fora) throw new TypeError("Failed to fetch");
+      return [{ ...MEDICAO, estado: "nota_emitida" }];
+    });
+    fireEvent.click(anexar);                 // o passo gravou e pede a releitura
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    expect(daVez()).toBe("Notas");
+    fora = false;
+    fireEvent.click(screen.getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(daVez()).toBe("Envio da nota"));
+    expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+  });
+
   it("a recusa de quem chegou depois do colega relê a medição; com o passo fora da tela, a frase fica no alto", async () => {
     const JA = "Medição 23 de execução está cancelada: não recebe boletim";
     responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada", { valor_protocolado_centavos: 1234567 }),
