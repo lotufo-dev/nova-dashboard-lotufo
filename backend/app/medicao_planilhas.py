@@ -803,7 +803,8 @@ def voltar_a_enviada(conn, usuario_id: int, medicao_id: int, versao: int, motivo
         enviada = planilha_envio._ultima_enviada(conn, m)
         if vigente is None or vigente <= enviada:
             raise ValueError("Não há revisão por enviar nesta medição")
-        enviada = a_que_o_orgao_tem(conn, medicao_id, enviada)
+        # a maior das que foram a ele ou vieram dele, sem as copias: a descartada pode se registrar como enviada depois de outra entrar
+        enviada = max(planilha_envio.versoes_enviadas(conn, m) | {versao_recebida(conn, medicao_id), 1})
         if vigente != versao:
             raise medicoes.Mudou(f"A versão {vigente} entrou enquanto esta página estava aberta. Confira antes de descartar")
         if planilha_envio._reserva(conn, medicao_id) is not None:

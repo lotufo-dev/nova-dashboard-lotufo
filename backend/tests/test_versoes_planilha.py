@@ -519,3 +519,31 @@ def test_resposta_antiga_nao_vira_versao_depois_de_descartar_a_revisao(api, tmp_
     _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx", recebida_em="2026-11-10T14:00:00Z")
     [nova] = _ler(cl)
     assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["chegou_antes_da"]) == (None, 2)
+
+
+def test_descartar_volta_a_ultima_que_foi_ao_orgao_mesmo_registrada_depois(client_admin):
+    """A versao 2 se descartou, a 4 se registrou, e quem tinha mandado a 2 por fora registra o envio dela. Descartada a 4, a que o
+    orgao tem e' a 2, e nao a 1 que a copia do primeiro descarte repetia."""
+    from tests.test_api_medicoes import _arquivos_planilha, _contrato, _enviar_por_fora, _nova_planilha
+    cl = client_admin
+    mid = _nova_planilha(cl, _contrato(cl)).json()["medicao_id"]
+    assert _enviar_por_fora(cl, mid).status_code == 201
+
+    def revisar(n, valor):
+        r = cl.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha(n), data={
+            "motivo": "fiscal pediu", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": valor})
+        assert r.status_code == 201, r.text
+
+    def voltar(versao):
+        r = cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": versao, "motivo": "achei que era engano"})
+        assert r.status_code == 201, r.text
+        return r.json()["enviada"]
+
+    revisar("uma", "20.000,01")
+    assert voltar(2) == 1
+    revisar("outra", "30.000,01")
+    r = _enviar_por_fora(cl, mid, enviado_em="2026-08-06", versao=2, descartada_vista="true")
+    assert r.status_code == 201, r.text
+    assert voltar(4) == 2
+    versoes = {p["versao"]: (p["valor_pedido_centavos"], p["volta_a"]) for p in cl.get(f"/api/medicoes/{mid}").json()["planilhas"]}
+    assert versoes[5] == (2_000_001, 2)
