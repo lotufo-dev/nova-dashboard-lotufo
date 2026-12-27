@@ -107,17 +107,17 @@ describe("o nome sai na hora e nada muda de lugar depois de aparecer", () => {
   const EM_ABERTO = { valor_centavos: 123457, linhas: 2, a_parte_centavos: 0 };
   const obra = (r: string) => `/api/contratos/7/${r}`;
   /** Abre a pagina com as leituras presas; devolve quem solta a resposta de cada uma. */
-  function abrirPresa(): (caminho: string, resposta: unknown) => Promise<void> {
+  function abrirPresa(url = "/obras/7"): (caminho: string, resposta: unknown) => Promise<void> {
     const presas = new Map<string, (v: unknown) => void>();
     api.mockImplementation((c: string) => new Promise(ok => { presas.set(c, ok); }));
-    window.history.replaceState(null, "", "/obras/7");
+    window.history.replaceState(null, "", url);
     render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
     return async (caminho, resposta) => { await act(async () => { presas.get(caminho)!(resposta); }); };
   }
   const resumo = () => screen.queryByRole("region", { name: "Resumo do contrato" });
   const celulas = () => [...resumo()!.querySelectorAll(".k-numeros__grade > *")];
 
-  it("o cabeçalho basta para o nome e o caminho; o cartão do alto e o que vem embaixo esperam a ficha", async () => {
+  it("o cabeçalho basta para o nome e o caminho; o cartão do alto espera a ficha, e a lateral e a tabela, a lista de medições", async () => {
     const soltar = abrirPresa();
     // as leituras do alto saem juntas: nenhuma espera a outra
     expect(api.mock.calls.map(c => c[0])).toEqual(expect.arrayContaining([obra("cabecalho"), obra("ficha"), obra("em-aberto")]));
@@ -127,10 +127,25 @@ describe("o nome sai na hora e nada muda de lugar depois de aparecer", () => {
     expect(screen.getByText("Carregando a obra…")).toBeTruthy();
     expect(resumo()).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Abas da obra" })).toBeNull();
+    const doAlto = api.mock.calls.length;
     await soltar(obra("ficha"), FICHA);
-    expect(screen.queryByText("Carregando a obra…")).toBeNull();
     expect(resumo()).toBeTruthy();
+    // a lateral e a tabela pedem mais nove leituras, que disputavam o servidor com a lista: so' saem com ela lida
+    expect(screen.getByText("Carregando a obra…")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Abas da obra" })).toBeNull();
+    expect(api.mock.calls).toHaveLength(doAlto);
+    await soltar(obra("medicoes"), []);
+    expect(screen.queryByText("Carregando a obra…")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    expect(api.mock.calls.length).toBeGreaterThan(doAlto);
+  });
+
+  it("nas outras abas, a lista de medições não segura a página", async () => {
+    const soltar = abrirPresa("/obras/7/prazos");
+    await soltar(obra("cabecalho"), CAB);
+    await soltar(obra("ficha"), FICHA);
+    expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    expect(screen.queryByText("Carregando a obra…")).toBeNull();
   });
 
   it("a célula Em aberto guarda o lugar: a fileira não ganha célula nem linha quando o valor chega", async () => {

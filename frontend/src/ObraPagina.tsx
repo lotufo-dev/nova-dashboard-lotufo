@@ -301,7 +301,9 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
     <div className="k-pilha k-pilha--6">
       {cabeca}
       <Resumo c={c} ficha={ficha} emAberto={emAberto} contratoId={contratoId} ir={ir} />
-      <div className="k-grade k-grade--principal ob-grade">
+      {/* na aba Medicoes, a lateral e a tabela (e os nove pedidos delas) so' entram com a lista de medicoes lida: antes disso eles
+          disputavam o servidor com ela, e a tabela aparecia mais tarde */}
+      {atual === "medicoes" && medicoes === undefined ? espera : <div className="k-grade k-grade--principal ob-grade">
         <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}
           medicoes={medicoes} andamento={andamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />
         <div className="k-grade__principal k-pilha k-pilha--6">
@@ -314,7 +316,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
           {atual === "prazos" && <ObraPrazos c={c} ficha={ficha} contratoId={contratoId} podeEditar={podeEditar} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />}
           {atual === "contrato" && <ObraContrato contratoId={contratoId} secao={secao} ir={ir} />}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
