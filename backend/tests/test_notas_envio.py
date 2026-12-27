@@ -12,7 +12,7 @@ import pytest
 
 from app import (andamento_envio, arquivos, auditoria, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db,
                  desfazer, documentos, frc,
-                 medicoes, notas, notas_envio, protocolo, tempo)
+                 medicoes, monitoramento, notas, notas_envio, protocolo, registro_envios, sino, tempo)
 from tests import ficticios, test_frc
 from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, marca_final_falha
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
@@ -1491,7 +1491,23 @@ def test_cobranca_com_envio_incerto_nao_repete_no_dia(svc, monkeypatch):
     monkeypatch.setattr(correio, "enviar_e_registrar", original)
     assert cobranca_certidoes.rodada(c, _hora(8, 15)) == []
     assert _enviados(ids) == []
+    # quem administra fica sabendo pelos tres lugares, com o que conferir; a lista que sai no dia util seguinte encerra
+    c.execute("UPDATE cobranca_certidoes_envios SET enviado_em='2026-09-16 12:05:00'"); c.commit()
+    quando = datetime.datetime(2026, 9, 16, 14, 0, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(tempo, "agora_utc", lambda: quando)
+    nome = c.execute("SELECT nome FROM usuarios WHERE id=?", (cobranca_certidoes.remetente(c)["id"],)).fetchone()[0]
+    item, = sino._cobrancas_nao_enviadas(c, quando)
+    assert (item["titulo"], item["objeto"]) == ("Cobrança de certidões: pode não ter saído", f"Confira os Enviados de {nome}")
+    cartao = monitoramento._emails(c, quando)
+    assert (cartao["nivel"], cartao["linhas"][0]["selo"]) == ("atencao", "Não confirmada")
+    linha, = [e for e in registro_envios.listar(c)["envios"] if e.get("falha")]
+    assert (linha["tipo"], linha["quando"], linha["conta"], linha["falha"]["incerta"]) == (
+        "certidao", "2026-09-16T12:05:00+00:00", nome, True)
+    assert linha["falha"]["texto"] == (f"O serviço de e-mail não confirmou o envio: confira os Enviados de {nome}. A lista sai "
+                                       "de novo no próximo dia útil.")
     assert cobranca_certidoes.rodada(c, _hora(8, 5, dia=D(2026, 9, 17))) == ["Certidões a renovar (1)"]
+    assert sino._cobrancas_nao_enviadas(c, quando) == [] and monitoramento._emails(c, quando)["nivel"] == "ok"
+    assert not any(e.get("falha") for e in registro_envios.listar(c)["envios"])
 
 
 def test_duas_rodadas_ao_mesmo_tempo_mandam_um_email_so(svc):
@@ -1521,6 +1537,24 @@ def test_cobranca_sem_conta_conectada_so_registra_no_log(svc, monkeypatch):
     _validade(c, "federal", "2026-09-10")
     assert cobranca_certidoes.rodada(c, _hora(10)) == []
     assert c.execute("SELECT COUNT(*) FROM cobranca_certidoes_envios").fetchone()[0] == 0
+
+
+def test_cobranca_sem_quem_envie_fica_registrada_como_nao_enviada(svc):
+    """A pessoa que enviava foi desativada: ninguem ve o job parar, e a falha fica aberta para o sino e Envios. Com ela de
+    volta, a lista do dia sai e a falha fecha."""
+    from app import falhas_envio
+    c, ids = svc
+    _validade(c, "federal", "2026-09-10")
+    c.execute("UPDATE usuarios SET ativo=0 WHERE id=?", (cobranca_certidoes.remetente(c)["id"],)); c.commit()
+    assert cobranca_certidoes.rodada(c, _hora(8, 5)) == cobranca_certidoes.rodada(c, _hora(8, 15)) == []
+    falha, = falhas_envio.abertas(c, falhas_envio.COBRANCA)
+    assert (falha["usuario_id"], falha["tentativas"], falha["assunto"]) == (None, 2, "Certidões a renovar (1)")
+    linha, = [e for e in registro_envios.listar(c)["envios"] if e.get("falha")]
+    assert linha["falha"]["texto"] == ("Ninguém com conta ativa envia este e-mail: reative a conta de quem enviava ou troque "
+                                       "quem envia no cadastro.")
+    c.execute("UPDATE usuarios SET ativo=1"); c.commit()
+    assert cobranca_certidoes.rodada(c, _hora(8, 25)) == ["Certidões a renovar (1)"]
+    assert falhas_envio.abertas(c, falhas_envio.COBRANCA) == []
 
 
 def test_cobranca_sem_destinatario_no_cadastro_nao_envia(svc):

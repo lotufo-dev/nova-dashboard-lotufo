@@ -5,7 +5,7 @@ import zlib
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
-from app import db
+from app import db, monitoramento  # noqa: F401 (guarda a hora da subida ao ser importado: antes de um teste trocar o relogio)
 from app.main import create_app
 
 # O cadastro dos testes e' sempre o de EXEMPLO (fictício), nunca o que `DASH_CADASTRO_DIR` aponta: o cadastro

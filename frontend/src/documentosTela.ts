@@ -39,7 +39,9 @@ export type EmpresaDoc = {
   proximo_protocolo?: string | null;
 };
 /** O numero "Cobrança automática": a ultima cobranca que saiu e se a de hoje nao saiu (cobranca_certidoes.situacao). */
-export type CobrancaDoc = { ultima: string | null; certidoes: number; para: string[]; nao_enviada_hoje: boolean };
+export type CobrancaDoc = { ultima: string | null; certidoes: number; para: string[]; nao_enviada_hoje: boolean;
+                             // quando comecou a cobranca que ninguem confirmou (o e-mail pode nao ter saido)
+                             nao_confirmada?: string | null };
 export type Painel = {
   hoje: string; empresas: EmpresaDoc[]; contratos?: ObraDoc[]; renovar_agora?: RenovarDoc[]; cobranca?: CobrancaDoc | null;
 };
@@ -217,6 +219,10 @@ export function textoCobranca(c: CobrancaDoc | null | undefined, hoje: string, a
     const partes = [c.ultima ? `última em ${quando(c.ultima)}` : "nenhuma enviada antes"];
     if (aRenovar) partes.push(`${aRenovar} a renovar ${aRenovar > 1 ? "não foram cobradas" : "não foi cobrada"} hoje`);
     return { falha: true, valor: "Não enviada hoje", apoio: partes.join(" · ") };
+  }
+  if (c.nao_confirmada) {
+    return { falha: true, valor: "Não confirmada",
+             apoio: [`o e-mail de ${quando(c.nao_confirmada)} pode não ter saído`, c.ultima ? `última em ${quando(c.ultima)}` : ""].filter(Boolean).join(" · ") };
   }
   if (!c.ultima) return null;
   const v = quando(c.ultima);

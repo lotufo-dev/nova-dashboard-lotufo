@@ -2,7 +2,7 @@
 docs/adr/0029; migracao 108).
 
 Duas fontes, so' de fatos que o proprio sistema viu:
-- a RECUSA da conta (`conta_microsoft_recusas`): a Microsoft respondeu `invalid_grant` ao renovar o token da pessoa
+- a RECUSA da conta (`conta_microsoft_recusas`): a Microsoft pediu a pessoa de novo (`graph.PEDE_A_PESSOA`) ao renovar o token da pessoa
   (`graph.TokenRecusado`), num envio ou na conferencia ao abrir Minha conta. Guarda a data da primeira recusa ate' a
   conta voltar a funcionar: um envio que sai, a conferencia boa ou a conexao nova tiram a linha;
 - o ENVIO QUE NAO SAIU (`envios_falhos`): o Graph recusou antes de enviar (o e-mail com certeza nao saiu; o "envio
@@ -27,6 +27,8 @@ log = logging.getLogger("app.falhas_envio")
 # O envio automatico que cobra a lista do dia: a rodada que sai substitui as que nao sairam antes.
 SUBSTITUI_AS_ANTERIORES = {"cobranca_certidoes"}
 COBRANCA = "cobranca_certidoes"
+# o detalhe da falha do envio automatico cujo remetente do cadastro nao tem conta ativa (desativado, ou login trocado)
+SEM_QUEM_ENVIE = "Ninguém com conta ativa envia este e-mail"
 ETAPAS_DA_NOTA = ("nota", "unico")       # as de `protocolo.ETAPAS_DA_NOTA`, que importa o correio
 DETALHE_MAX = 300
 

@@ -94,7 +94,8 @@ paths:
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
   de quem enviou nem quando a resposta foi escrita antes da versão vigente, ou no dia em que
   ela saiu por fora e antes do registro (as respostas entram na ordem em que foram escritas, não na da leitura). O link do SIGA que o órgão corrige na mesma leitura vale o da mensagem mais nova que traz
-  um link novo na conversa inteira, com a parte já gravada; o processo já ligado não é trocado por e-mail. A medição que
+  um link novo na conversa inteira, com a parte já gravada; o processo já ligado não é trocado por e-mail, e o que alguém tirou da medição
+  (ou classificou como aditivo ou indenizatório) não volta a ela pelo link repetido ou citado. A medição que
   continua sem processo (o link estava em outra) fica com o link que o órgão mandar de novo. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
   Na conversa do espelho, o PDF da resposta do faturamento também é baixado (#996), pela mesma consulta e com o teto
   do arquivo anexado à mão: é a nota que o faturamento emitiu. Ele passa pelo caminho da nota arrastada

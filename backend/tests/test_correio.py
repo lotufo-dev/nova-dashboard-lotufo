@@ -69,6 +69,25 @@ def test_token_renovado_que_nao_se_regrava_nao_derruba_a_leitura(tmp_path, monke
     assert sorted(x.name for x in tmp_path.iterdir()) == ["usuario-1.txt"]
 
 
+def test_conta_trocada_durante_a_renovacao_fica(tmp_path, monkeypatch):
+    """A renovacao da conta antiga termina depois de a pessoa conectar a certa (ou desconectar): nao poe a antiga de volta."""
+    arquivo = tmp_path / "usuario-1.txt"
+
+    def renovando(no_meio):
+        def post(url, campos, timeout=60):
+            no_meio()
+            return {"access_token": "acesso", "expires_in": 3600, "refresh_token": "antiga-renovada"}
+        monkeypatch.setattr(graph, "_post_form", post)
+        graph.gravar_token(arquivo, "conta-antiga")
+        assert graph.Token("t", "c", arquivo, "escopo").acesso() == "acesso"
+    renovando(lambda: graph.gravar_token(arquivo, "conta-certa"))
+    assert arquivo.read_text(encoding="utf-8").strip() == "conta-certa"
+    renovando(arquivo.unlink)
+    assert not arquivo.exists()
+    renovando(lambda: None)
+    assert arquivo.read_text(encoding="utf-8").strip() == "antiga-renovada"
+
+
 def test_escopos_de_envio_nao_pedem_leitura_de_caixa_alheia():
     assert "Mail.Send" in correio.ESCOPOS and "Mail.ReadWrite" in correio.ESCOPOS
     assert "Mail.Read.Shared" not in correio.ESCOPOS and "Sites.Read.All" not in correio.ESCOPOS

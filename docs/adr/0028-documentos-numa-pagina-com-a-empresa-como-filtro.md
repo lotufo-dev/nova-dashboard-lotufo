@@ -26,6 +26,10 @@ Decidimos cinco coisas.
    também se a de hoje deveria ter saído e não saiu: dia útil, a partir das 9h, com certidão a renovar e sem a reserva
    do dia. Isso vem de `cobranca_certidoes.situacao`, que só lê; o envio não muda. Todos os perfis veem o destinatário
    (decisão 3). Cada empresa traz o primeiro protocolo previsto entre as obras que a exigem.
+   Emenda de 26/12/2026: a reserva do dia é gravada antes de o e-mail sair, então ela sozinha não vale como cobrança
+   enviada. Conta como enviada só a que tem o e-mail registrado; a reserva sem registro aparece como "Não confirmada",
+   aqui, no cartão E-mails automáticos, em Envios e no sino, até a lista do dia útil seguinte. O e-mail não se repete no
+   mesmo dia.
 5. **A falha de carga é a peça Falha do kit**, com "Tentar novamente". Os vazios são uma linha curta no lugar da
    tabela.
 

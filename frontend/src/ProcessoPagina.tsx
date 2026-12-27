@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
+import { copiarTexto } from "./documentosDados";
 import { ROTULO_DA_ACAO, type Acao } from "./filaMedicoes";
 import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
+import { ConfirmarOutroProcesso, outrosProcessos, rotuloDaMedicao, semProcessoAntes } from "./medicaoComOutroProcesso";
 import { ROTULO_ESTADO } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { AnuncioCarga, Aviso, CabecaCartao, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, Pares, type ItemMenu, type Par } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import {
-  buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, naoLidoDe,
+  buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, motivoDaLeituraPerdida, naoLidoDe,
   passoDaMedicao, previaDoNome, rotaDaMovimentacao, rotuloDoDia, seloDoProcesso, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   tituloDoProcesso, TIPOS, volumeDe, type Categoria, type DetalheProcesso, type MedicaoDaObraSiga, type MedicaoDoProcesso,
   type Movimentacao, type ProcessoDetalhe, type TipoMovimentacao,
@@ -89,12 +91,12 @@ function CaminhoDaPagina({ ir }: { ir: Ir }) {
 }
 
 function Cabeca({ ir, titulo, numero }: { ir: Ir; titulo: string; numero?: string | null }) {
-  const [copiado, setCopiado] = useState(false);
+  const [copia, setCopia] = useState<"feita" | "falhou" | null>(null);
   useEffect(() => {
-    if (!copiado) return;
-    const t = window.setTimeout(() => setCopiado(false), 1500);
+    if (!copia) return;
+    const t = window.setTimeout(() => setCopia(null), copia === "feita" ? 1500 : 6000);
     return () => window.clearTimeout(t);
-  }, [copiado]);
+  }, [copia]);
   const mostraNumero = numero && !titulo.includes(numero);
   return (
     <div className="k-cabeca-pagina">
@@ -102,12 +104,12 @@ function Cabeca({ ir, titulo, numero }: { ir: Ir; titulo: string; numero?: strin
       <div className="k-cabeca-pagina__linha"><div className="k-cabeca-pagina__textos">
         <h1 className="k-titulo-pagina">{titulo}{mostraNumero && <>
           {" "}<span className="k-cabeca-pagina__complemento">· nº {numero}</span>
-          <span className="k-dica k-dica--baixo processo-copiar" data-estado={copiado ? "aberto" : undefined}>
+          <span className="k-dica k-dica--baixo processo-copiar" data-estado={copia ? "aberto" : undefined}>
             <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-dica__gatilho" aria-label={`Copiar o nº ${numero}`}
-              onClick={() => { void navigator.clipboard?.writeText(numero).catch(() => {}); setCopiado(true); }}>
+              onClick={() => { void copiarTexto(numero).then(ok => setCopia(ok ? "feita" : "falhou")); }}>
               <IconeKit nome="copiar" className="k-icone--16" />
             </button>
-            {copiado && <span className="k-dica__texto" role="status">Copiado</span>}
+            {copia && <span className="k-dica__texto" role="status">{copia === "feita" ? "Copiado" : "Não foi possível copiar: selecione o número"}</span>}
           </span>
         </>}</h1>
       </div></div>
@@ -323,10 +325,8 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
   }, [categoria, obra, p.id]);
 
   const daObra = medicoes?.obra === obra ? medicoes.lista : [];
-  // as que ja' tem outro processo vao para o fim, com o numero dele
-  const ordenadas = [...daObra.filter(m => !m.processos.length), ...daObra.filter(m => m.processos.length)];
   const escolhida = daObra.find(m => String(m.id) === medicao) ?? null;
-  const outro = categoria === "medicoes" && escolhida?.processos.length ? escolhida.processos.map(x => x.numero ?? `nº ${x.id}`).join(", ") : null;
+  const outro = categoria === "medicoes" && outrosProcessos(escolhida) !== null;
   const obraEscolhida = obras.find(o => String(o.id) === obra) ?? null;
   const previa = previaDoNome(categoria, obraEscolhida ? nomeDaObra(obraEscolhida) : null, escolhida?.titulo ?? null, complemento)
     ?? (complemento.trim() || `${(p.nome ?? "").slice(0, 60)}…`);
@@ -378,10 +378,9 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
           {categoria === "medicoes"
             ? campoLista("processo-f-med", "Medição", medicao, v => { setMedicao(v); setConfirma(false); setErros(x => ({ ...x, medicao: undefined, confirma: undefined })); },
               <><option value="">{obra ? "Escolha a medição" : "Escolha a obra antes"}</option>
-                {ordenadas.map(m => {
+                {semProcessoAntes(daObra).map(m => {
                   const marca = proposta && m.id === proposta.id ? ` (proposta${m.estado === "recebida" ? ", já recebida" : ""})` : p.medicao_id === m.id ? " (vinculada)" : "";
-                  const ja = m.processos.length ? ` · já vinculada ao ${m.processos.map(x => x.numero ?? `nº ${x.id}`).join(", ")}` : "";
-                  return <option key={m.id} value={m.id}>{m.titulo}{m.competencia ? ` · ${fmtMesAno(m.competencia)}` : ""}{marca}{ja}</option>;
+                  return <option key={m.id} value={m.id}>{rotuloDaMedicao(m, marca)}</option>;
                 })}</>,
               { obrig: true, desab: !obra, erro: erros.medicao, largo: true, ajuda: "As medições abertas da obra, mais a proposta ou a já vinculada." })
             : (
@@ -393,22 +392,8 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
                   <span className="k-campo__contador">{complemento.length}/100</span></div>
               </div>
             )}
-          {outro && escolhida && (
-            <div className="k-form__largo k-pilha k-pilha--2">
-              <div className="k-aviso k-aviso--alerta k-aviso--linha"><IconeKit nome="alerta" className="k-aviso__icone" />
-                <p className="k-aviso__texto">A <b>{escolhida.titulo}</b> já está vinculada ao processo <b>{outro}</b>. Ao salvar, ela fica vinculada aos dois processos.</p></div>
-              <fieldset className="k-form__conjunto" data-estado={erros.confirma ? "erro" : undefined}>
-                <legend className="k-so-leitor">Confirmação</legend>
-                <div className="k-form__opcoes k-form__opcoes--coluna">
-                  <label className="k-marcar"><input className="k-marcar__caixa" type="checkbox" checked={confirma} disabled={salvando}
-                    aria-invalid={erros.confirma ? true : undefined} aria-describedby={erros.confirma ? "processo-f-confirma-m" : undefined}
-                    onChange={ev => { setConfirma(ev.target.checked); setErros(x => ({ ...x, confirma: undefined })); }} />
-                    <span className="k-marcar__texto">Conferido: este processo também pertence à {escolhida.titulo}</span></label>
-                </div>
-                {erros.confirma && <p className="k-campo__mensagem" id="processo-f-confirma-m"><IconeKit nome="info" className="k-icone--14" />{erros.confirma}</p>}
-              </fieldset>
-            </div>
-          )}
+          {outro && escolhida && <ConfirmarOutroProcesso id="processo-f-confirma" m={escolhida} ato="Ao salvar" confirma={confirma} desligado={salvando} erro={erros.confirma}
+            aoMudar={v => { setConfirma(v); setErros(x => ({ ...x, confirma: undefined })); }} />}
           <div className="k-form__largo processo-previa">
             <p className="k-texto">Nome: <b>{previa}</b></p>
             {p.nome && <p className="k-form__nota">No SIGA: {p.nome}</p>}
@@ -507,7 +492,8 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
   const [agindo, setAgindo] = useState<string | null>(null);
   const [erroAcao, setErroAcao] = useState("");
   const [pedindo, setPedindo] = useState(false);
-  const pedidoFeito = useRef(false);
+  // a leitura pedida nesta pagina: a hora da ultima leitura no momento do pedido (so' ela diz se chegou outra)
+  const pedidoFeito = useRef<{ lido: string | null } | null>(null);
   const mensagem = useMensagem();
 
   const carregar = useCallback(async () => {
@@ -531,8 +517,14 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
     const relogio = window.setInterval(() => {
       void carregar().then(d => {
         if (!d || situacaoDoBotao(d.robo, id) || !pedidoFeito.current) return;
-        pedidoFeito.current = false;
-        const hora = d.processo.lido_em ? fmtHora(d.processo.lido_em) : "";
+        const { lido } = pedidoFeito.current;
+        pedidoFeito.current = null;
+        if (!d.processo.lido_em || d.processo.lido_em === lido) {
+          const motivo = motivoDaLeituraPerdida(d.robo, id);
+          setErroAcao(`A leitura solicitada não foi concluída${motivo ? `: ${motivo}` : ""}.${lido ? ` Os dados são de ${fmtData(lido).slice(0, 5)} às ${fmtHora(lido)}.` : ""}`);
+          return;
+        }
+        const hora = fmtHora(d.processo.lido_em);
         const n = d.processo.novas;
         mensagem(n > 0
           ? { titulo: `Lido às ${hora}: ${n === 1 ? "1 movimentação nova" : `${n} movimentações novas`}.`, texto: "A movimentação está destacada na linha do tempo." }
@@ -548,9 +540,10 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
 
   async function pedirLeitura() {
     setPedindo(true); setErroAcao("");
+    const lido = dados?.processo.lido_em ?? null;
     try {
       await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({ processo_id: id }), limite: LIMITE_SIGA });
-      pedidoFeito.current = true;
+      pedidoFeito.current = { lido };
       await carregar();
     } catch (e) { setErroAcao(mensagemDeErro(e)); } finally { setPedindo(false); }
   }

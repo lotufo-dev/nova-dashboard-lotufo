@@ -802,6 +802,17 @@ def _snapshots_locais(local: Path) -> list[os.stat_result]:
     return stats
 
 
+def _sem_acesso(local: Path) -> bool:
+    """A pasta existe e o sistema nao deixa lista-la: as copias podem estar la', e ninguem sabe quantas."""
+    try:
+        with os.scandir(local):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def _erro_para_tela(bruto: str | None, mensagem: str) -> tuple[str | None, str | None]:
     """`ESTADO` guarda "<iso>: <excecao>", e a excecao traz caminho, compartilhamento e maquina.
     A tela recebe so' o momento e uma frase fixa; o detalhe fica no log do servidor (`log.exception`)."""
@@ -878,6 +889,7 @@ def situacao(local: Path, externa_configurada: bool, agora: datetime.datetime) -
         "ultimo_backup": tempo.para_local(ultimo_em).isoformat(timespec="seconds") if ultimo_em else None,
         "tamanho_bytes": ultimo.st_size if ultimo else None,
         "guardados": len(stats),
+        "pasta_sem_acesso": _sem_acesso(local),
         "copia_externa_configurada": externa_configurada,
         "atrasado": ultimo_em is None or agora - ultimo_em > ATRASO_MAX,
     }

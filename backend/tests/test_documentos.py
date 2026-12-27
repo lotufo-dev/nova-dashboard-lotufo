@@ -582,17 +582,31 @@ def test_situacao_da_cobranca_automatica(conn):
                  (json.dumps({"para": ["engenharia@exemplo.com.br"], "enviada_por": ["u@l.com"]}),))
     conn.execute("INSERT INTO cobranca_certidoes_envios (certidao_tipo, entidade_id, enviado_em, motivo) VALUES "
                  "(1, 1, '2026-09-22 12:02:00', 'renovar 2026-09-22'), (2, 1, '2026-09-22 12:02:01', 'renovar 2026-09-22')")
-    conn.commit()
+
+    def saiu(em):
+        conn.execute("INSERT INTO envios (tipo, para, copia, assunto, enviado_em, usuario_id, remetente) VALUES "
+                     "('cobranca_certidoes', '[]', '[]', 'x', ?, (SELECT MIN(id) FROM usuarios), 'u@l.com')", (em,))
+        conn.commit()
+    saiu("2026-09-22 12:02:03")
     s = cc.situacao(conn, agora, 3)
     assert s == {"ultima": "2026-09-22T08:02", "certidoes": 2, "para": ["engenharia@exemplo.com.br"],
-                 "nao_enviada_hoje": True}
+                 "nao_enviada_hoje": True, "nao_confirmada": None}
     assert cc.situacao(conn, agora.replace(hour=8, minute=30), 3)["nao_enviada_hoje"] is False   # ainda no horario
     assert cc.situacao(conn, agora, 0)["nao_enviada_hoje"] is False                               # nada a renovar
     assert cc.situacao(conn, datetime.datetime(2026, 9, 26, 15, 0), 3)["nao_enviada_hoje"] is False  # sabado
     conn.execute("INSERT INTO cobranca_certidoes_envios (certidao_tipo, entidade_id, enviado_em, motivo) VALUES "
                  "(1, 1, '2026-09-23 12:01:00', 'renovar 2026-09-23')")
     conn.commit()
+    # o dia foi marcado e nenhum e-mail ficou registrado (o servidor caiu, ou a Microsoft nao respondeu)
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 23, 8, 10), 3)["nao_confirmada"] is None      # ainda pode estar saindo
     s = cc.situacao(conn, agora, 3)
+    assert (s["ultima"], s["certidoes"], s["nao_enviada_hoje"], s["nao_confirmada"]) == (
+        "2026-09-22T08:02", 2, False, "2026-09-23T08:01")
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 24, 8, 30), 3)["nao_confirmada"] == "2026-09-23T08:01"
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 24, 9, 30), 3)["nao_confirmada"] is None      # a lista ja' saiu de novo
+    saiu("2026-09-23 12:01:02")
+    s = cc.situacao(conn, agora, 3)
+    assert s["nao_confirmada"] is None
     assert (s["ultima"], s["certidoes"], s["nao_enviada_hoje"]) == ("2026-09-23T08:01", 1, False)
     # sem destinatario no cadastro, a cobranca nao sai por desenho: a de amanha nao vira "nao saiu"
     conn.execute("DELETE FROM cadastro_geral WHERE chave='cobranca_certidoes'")

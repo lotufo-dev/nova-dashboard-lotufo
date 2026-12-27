@@ -378,6 +378,44 @@ def test_outra_pessoa_que_escreveu_na_conversa_ou_depois_dela_mantem_a_leitura(a
     assert _sem_leitura(cl, cid)[m3] is None and cl.get("/api/sino").json()["itens"] == []
 
 
+def _complemento(conversa, mid):
+    eid = _envio_da_medicao("planilha_complemento", conversa)
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_complemento_envios (medicao_id, envio_id) VALUES (?,?)", (mid, eid)); c.commit(); c.close()
+
+
+def test_complemento_do_colega_noutra_conversa_nao_esconde_que_ninguem_le_a_da_planilha(api, tmp_path):
+    """O complemento so' acrescenta documentos: o orgao ainda responde ao e-mail da planilha. Aprovada a medicao, ou com
+    uma planilha nova mandada depois, a conversa antiga ja' nao espera resposta."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    m1, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    m2, _ = _enviada_pela_engenheira(cl, cid, uid, numero=2)
+    for m in (m1, m2):
+        _complemento(f"conversa-complemento-{m}", m)
+    assert cl.get(url).json()["medicoes"] == 2
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _resposta_simulada(tmp_path, conversa, texto="Falta a memória de cálculo.")
+    assert _rodada() == 0
+    aviso = [{"nome": "Engenheira da obra", "motivo": "desativada", "de": "orgao"}]
+    assert _sem_leitura(cl, cid) == {m1: aviso, m2: aviso}
+    assert _titulos_do_sino(cl) == ["2 medições com as respostas por e-mail sem leitura"]
+    _estado(m1, "boletim_recebido")
+    assert _sem_leitura(cl, cid) == {m1: None, m2: aviso}
+    c = db.get_conn()
+    v1 = dict(c.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=?", (m2,)).fetchone())
+    v2 = {**v1, "id": None, "versao": 2, "motivo": "Rev01"}
+    v2 = c.execute(f"INSERT INTO medicao_planilhas ({','.join(v2)}) VALUES ({','.join('?' * len(v2))})", (*v2.values(),)).lastrowid
+    c.commit(); c.close()
+    eid = _envio_da_medicao("planilha", "conversa-da-revisao")
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_planilha_envios (medicao_id, planilha_id, envio_id) VALUES (?,?,?)",
+              (m2, v2, eid))
+    c.commit(); c.close()
+    assert _sem_leitura(cl, cid) == {m1: None, m2: None}
+
+
 def test_colega_ve_que_a_conta_microsoft_de_quem_enviou_parou_a_leitura(api, tmp_path, monkeypatch):
     from app import falhas_envio
     cl, cid, _ = api
@@ -404,14 +442,29 @@ def test_antes_de_desativar_a_administracao_ve_quantas_medicoes_dependem_da_pess
     cl, cid, _ = api
     uid = _engenheira()
     url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
-    assert cl.get(url).json() == {"medicoes": 0}
+    assert cl.get(url).json()["medicoes"] == 0
     _enviada_pela_engenheira(cl, cid, uid)
     _enviada_pela_engenheira(cl, cid, uid, numero=2)
     _enviada(cl, cid, numero=3)                             # a de outra pessoa nao depende dela
-    assert cl.get(url).json() == {"medicoes": 2}
+    assert cl.get(url).json()["medicoes"] == 2
     assert cl.get("/api/admin/usuarios/999/respostas-esperadas").status_code == 404
     _entrar(cl, "engenheira@lotufo.com")
     assert cl.get(url).status_code == 403
+
+
+def test_antes_de_desativar_a_administracao_ve_os_emails_automaticos_que_param(api):
+    cl, _, _ = api
+    uid = _engenheira()
+    c = db.get_conn()
+    for chave, logins in (("cobranca_certidoes", ["engenheira@lotufo.com"]), ("copia_dono", ["admin@lotufo.com"]),
+                          ("alertas_seguranca", ["engenheira@lotufo.com", "admin@lotufo.com"])):       # outra pessoa assume
+        c.execute("INSERT OR REPLACE INTO cadastro_geral (chave, valor) VALUES (?,?)",
+                  (chave, json.dumps({"para": ["alguem@exemplo.com.br"], "enviada_por": logins})))
+    c.commit(); c.close()
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    assert cl.get(url).json() == {"medicoes": 0, "emails": ["Cobrança de certidões"]}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    assert cl.get(url).json()["emails"] == []               # ja' parou
 
 
 def _estado(mid, estado):
@@ -427,7 +480,7 @@ def test_espelho_mandado_por_um_colega_nao_esconde_que_ninguem_le_a_conversa_do_
     mid, conversa = _enviada_pela_engenheira(cl, cid, uid)
     _estado(mid, "espelho_enviado")
     _envio_da_medicao("espelho", "conversa-espelho-1", mid)
-    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json() == {"medicoes": 1}
+    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json()["medicoes"] == 1
     cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
     _resposta_simulada(tmp_path, conversa, texto="Falta a certidão até sexta.")
     assert _rodada() == 0
@@ -441,7 +494,7 @@ def test_quem_mandou_a_planilha_e_o_espelho_conta_uma_medicao_so(api):
     mid, _ = _enviada_pela_engenheira(cl, cid, uid)
     _estado(mid, "espelho_enviado")
     _envio_da_medicao("espelho", "conversa-espelho-1", mid, usuario_id=uid)
-    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json() == {"medicoes": 1}
+    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json()["medicoes"] == 1
     cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
     assert [x["de"] for x in _sem_leitura(cl, cid)[mid]] == ["orgao", "faturamento"]
     assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
@@ -455,9 +508,9 @@ def test_espelho_ja_respondido_nao_avisa_que_a_resposta_nao_entra(api, tmp_path)
     _envio_da_medicao("espelho", "conversa-espelho-1", mid, usuario_id=uid)
     _estado(mid, "espelho_enviado")
     url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
-    assert cl.get(url).json() == {"medicoes": 1}            # a nota ainda nao chegou: a resposta dele se espera
+    assert cl.get(url).json()["medicoes"] == 1            # a nota ainda nao chegou: a resposta dele se espera
     _estado(mid, "protocolada")
-    assert cl.get(url).json() == {"medicoes": 0}
+    assert cl.get(url).json()["medicoes"] == 0
     cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
     _resposta_simulada(tmp_path, conversa, texto="Falta o comprovante.")
     assert _rodada() == 1
@@ -861,11 +914,13 @@ def test_marca_do_orgao_no_assunto_nao_confunde_a_cobranca_com_a_nota(api, tmp_p
 
 @pytest.mark.parametrize("no_lugar_de, pedidas, lidas", [
     ("uma conversa", ["conversa-1", "conversa-2", "conversa-3"], 2),    # o filtro da rede trocou so' a resposta da 1a
-    ("a conexao", ["conversa-1"], 0),                                   # sem resposta nenhuma: nao insiste nas outras
+    ("a conexao", ["conversa-1", "conversa-2", "conversa-3"], 2),       # so' a conversa da 1a cai, e cai sempre
+    ("a rede", ["conversa-1", "conversa-2"], 0),                        # duas seguidas sem resposta: nao insiste
     ("o login", [], 0)])                                                # sem o login, nenhuma se le: nao repete o login
 def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, tmp_path, monkeypatch, no_lugar_de, pedidas,
                                                                           lidas):
     cl, cid, _ = api
+    monkeypatch.setattr(respostas_orgao, "_SEM_RESPOSTA", set())
     medicoes = [_planilha(cl, cid, numero=n) for n in (1, 2, 3)]
     for n, m in enumerate(medicoes, 1):
         _envio_da_medicao("protocolo", f"conversa-{n}", m)
@@ -880,7 +935,7 @@ def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, t
     def conversa(req, timeout=None):
         qual = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)["$filter"][0].split("'")[1]
         vistas.append(qual)
-        if qual == "conversa-1" and no_lugar_de == "a conexao":
+        if no_lugar_de == "a rede" or qual == "conversa-1" and no_lugar_de == "a conexao":
             raise ConnectionResetError
         resposta = {"value": [{"id": qual, "conversationId": qual, "receivedDateTime": "2026-11-10T14:00:00Z",
                                "from": {"emailAddress": {"address": "fiscal@orgao-a.exemplo.com.br"}},
@@ -899,3 +954,54 @@ def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, t
             medicoes[1:] if lidas else [])
     finally:
         c.close()
+
+
+def test_duas_conversas_que_caem_sempre_nao_seguram_as_seguintes(api, tmp_path, monkeypatch):
+    """A que ficou sem resposta vai para o fim na leitura seguinte: as outras se leem, e ela volta a ser tentada."""
+    cl, cid, _ = api
+    monkeypatch.setattr(respostas_orgao, "_SEM_RESPOSTA", set())
+    medicoes = [_planilha(cl, cid, numero=n) for n in (1, 2, 3, 4)]
+    for n, m in enumerate(medicoes, 1):
+        _envio_da_medicao("protocolo", f"cai-sempre-{n}", m)
+        _resposta_simulada(tmp_path, f"cai-sempre-{n}")
+    caem = {"cai-sempre-1", "cai-sempre-2"}
+    ler = correio.CorreioSimulado.mensagens_da_conversa
+
+    def conversa(self, conversa_id):
+        if conversa_id in caem:
+            raise graph.ConexaoCaiu("Graph inacessível (ConnectionResetError)")
+        return ler(self, conversa_id)
+    monkeypatch.setattr(correio.CorreioSimulado, "mensagens_da_conversa", conversa)
+    assert [_rodada(), _rodada()] == [0, 2]
+    caem.clear()
+    assert _rodada() == 2
+
+
+@pytest.mark.parametrize("texto", ["Pode aguardar, está com o fiscal.\n\n> De: fiscal\n> O processo é " + LINK_SIGA,
+                                   "Segue de novo o link: " + LINK_SIGA], ids=["cita o e-mail antigo", "repete o link"])
+@pytest.mark.parametrize("correcao", ["desfaz o vinculo", "corrige a categoria", "acompanha antes do e-mail"])
+def test_link_do_orgao_nao_refaz_a_ligacao_que_a_pessoa_corrigiu(api, tmp_path, com_siga, correcao, texto):
+    """O processo que alguem tirou da medicao, ou disse que e' um aditivo, fica como a pessoa deixou: o link antigo vai
+    citado em quase toda resposta do orgao. Um link que ninguem corrigiu ainda entra na medicao."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    aditivo = {"categoria": "aditivos", "contrato_id": cid, "complemento": "de prazo"}
+    if correcao == "acompanha antes do e-mail":
+        assert cl.post("/api/siga/processos-avulsos", json={"link": LINK_SIGA, **aditivo}).status_code == 200
+    else:
+        _resposta_simulada(tmp_path, conversa, texto="Recebido. O processo é " + LINK_SIGA)
+        assert _rodada() == 1
+        pid = _linha("SELECT id FROM siga_processos WHERE medicao_id=?", mid)["id"]
+        r = cl.post(f"/api/siga/processos/{pid}/vinculo/desfazer", json={}) if correcao == "desfaz o vinculo" else \
+            cl.post(f"/api/siga/processos/{pid}/classificacao", json={**aditivo, "medicao_id": None})
+        assert r.status_code in (200, 204), r.text
+    corrigido = _linha("SELECT categoria, complemento, medicao_id FROM siga_processos")
+    assert corrigido["medicao_id"] is None
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-12T14:00:00Z", texto=texto)
+    assert _rodada() == 1
+    assert _linha("SELECT categoria, complemento, medicao_id FROM siga_processos") == corrigido
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-13T14:00:00Z",
+                       texto=f"O processo da medição é {certo}\n> {LINK_SIGA}")
+    assert _rodada() == 1
+    assert _linha("SELECT codigo FROM siga_processos WHERE medicao_id=?", mid)["codigo"] == "ZyXw987654"

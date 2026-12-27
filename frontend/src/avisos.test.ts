@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Aviso } from "./Alertas";
 import { FAMILIAS, familiaDaBusca, familiaDoAviso, filtrarAvisos, porFamilia, porObra, porSecao, quandoDoAviso, secaoDoAviso, daAgenda, diasAteOAviso,
-  ACAO_DO_TIPO, acaoDoAviso, ASSUNTOS, ASSUNTO_DO_TIPO, assuntoDaBusca, assuntoDoAviso, diasPorExtenso, ondeEstao, rotuloDoAssunto, vencidosPorObra } from "./avisos";
+  ACAO_DO_TIPO, acaoDoAviso, ASSUNTOS, ASSUNTO_DO_TIPO, assuntoDaBusca, assuntoDoAviso, diasDoAviso, diasPorExtenso, ondeEstao, rotuloDoAssunto, vencidosPorObra } from "./avisos";
 
 const av = (tipo: string, nivel: Aviso["nivel"], contrato_id: number | null, aba: string | null, data: string | null = null): Aviso => ({
   tipo, nivel, publico: ["operacao"], contrato_id, obra: contrato_id ? `Obra ${contrato_id}` : null, dias: null,
@@ -227,6 +227,17 @@ describe("vencidos por obra (#805)", () => {
     expect([g[0].contratoId, g[0].entidadeId, g[2].contratoId, g[2].entidadeId]).toEqual([7, null, null, 2]);
     // todo vencido entra, sem limite de idade (#656)
     expect(g.flatMap(x => x.itens)).toHaveLength(8);
+  });
+
+  it("o processo do SIGA conta dias úteis: o selo diz, e a ordem é a do calendário", () => {
+    // parado desde 03/12 (13 dias uteis, 25 corridos) e um pedido de 07/12 (21 dias corridos)
+    const siga = { ...av("siga_parado", "acao", 7, null, "2026-12-03"), dias: 13, sentido: "desde" as const };
+    const pedido = { ...av("pedido_do_orgao", "acao", 7, null, "2026-12-07"), dias: 21, sentido: "desde" as const };
+    const noutra = { ...av("pedido_do_orgao", "acao", 8, null, "2026-12-05"), dias: 23, sentido: "desde" as const };
+    const g = vencidosPorObra([pedido, noutra, siga], "2026-12-28");
+    expect(g.map(x => [x.contratoId, x.antigo.replace(/\u00a0/g, " ")])).toEqual([[7, "há 13 dias úteis"], [8, "há 23 dias"]]);
+    expect(g[0].itens.map(a => diasDoAviso(a).replace(/\u00a0/g, " "))).toEqual(["há 13 dias úteis", "há 21 dias"]);
+    expect(diasDoAviso({ ...siga, dias: 1 }).replace(/\u00a0/g, " ")).toBe("há 1 dia útil");
   });
 
   it("no empate de idade, o grupo com mais avisos primeiro e depois o nome", () => {

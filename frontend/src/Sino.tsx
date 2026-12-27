@@ -5,6 +5,8 @@ import { IconeKit } from "./iconesKit";
 import { TentarNovamente } from "./pecasKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
+import { diaHora, diaLocal } from "./tempo";
+import { useUmaPorVez } from "./umaPorVez";
 
 // O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
 // ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
@@ -62,19 +64,13 @@ export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   }
 }
 
-const dois = (n: number) => String(n).padStart(2, "0");
-/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado). */
+/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado), em Cuiaba. */
 export function quandoFoi(iso: string, agora = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const min = Math.floor((agora.getTime() - d.getTime()) / 60_000);
-  const hora = `${dois(d.getHours())}:${dois(d.getMinutes())}`;
   if (min >= 0 && min < 60) return min <= 1 ? "agora" : `há ${min} min`;
-  const dia = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dias = Math.round((dia(agora) - dia(d)) / 86_400_000);
-  if (dias === 0) return `hoje às ${hora}`;
-  if (dias === 1) return `ontem às ${hora}`;
-  return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} às ${hora}`;
+  return diaHora(iso, diaLocal(agora.toISOString()) ?? undefined);
 }
 
 export default function Sino({ ir }: { ir: Ir }) {
@@ -90,6 +86,7 @@ export default function Sino({ ir }: { ir: Ir }) {
   const fechar = useRef<HTMLButtonElement>(null);
   // as respostas dispensadas nesta sessao (linha -> ultima resposta vista): a leitura que chega depois nao as traz de volta
   const vistas = useRef(new Map<string, number>());
+  const umaPorVez = useUmaPorVez();
 
   // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
   // nenhuma grava depois de a peca sair da tela.
@@ -244,7 +241,7 @@ export default function Sino({ ir }: { ir: Ir }) {
                 </a>
                 {resposta && (
                   <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-sino__dispensar"
-                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => dispensar(i, pos)}>
+                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => umaPorVez(() => dispensar(i, pos))}>
                     <IconeKit nome="x" />
                   </button>
                 )}

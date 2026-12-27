@@ -17,7 +17,7 @@ import threading
 import time
 from html import escape
 
-from app import correio, db, documentos, entidades, falhas_envio, feriados, graph, tempo
+from app import correio, db, documentos, entidades, envio_reserva, falhas_envio, feriados, graph, tempo
 
 log = logging.getLogger("app.cobranca_certidoes")
 
@@ -119,6 +119,7 @@ def _enviar(conn, motivo: str, assunto: str, corpo: str, itens: list[dict]) -> b
     usuario = remetente(conn)
     if usuario is None:
         log.warning("cobranca de certidoes sem usuario ativo com o login do cadastro: %s", assunto)
+        falhas_envio.registrar(conn, None, falhas_envio.COBRANCA, motivo, assunto, "erro", falhas_envio.SEM_QUEM_ENVIE)
         return False
     if not _reservar(conn, motivo, itens):
         return False
@@ -159,23 +160,63 @@ def rodada(conn, agora_local: datetime.datetime) -> list[str]:
     return [assunto] if _enviar(conn, motivo, assunto, _corpo(itens), itens) else []
 
 
+def _local(carimbo_utc: str) -> datetime.datetime:
+    return tempo.para_local(datetime.datetime.fromisoformat(carimbo_utc)).replace(tzinfo=None)
+
+
+def _marcadas(conn) -> tuple[dict | None, dict | None]:
+    """(a ultima cobranca que saiu, a do dia mais novo que ninguem confirmou). O dia e' marcado antes de o e-mail sair, e
+    a marca sozinha nao diz que ele saiu: o que diz e' o e-mail registrado em `envios` depois dela."""
+    sem_registro = depois = None
+    for r in conn.execute("SELECT motivo, MIN(enviado_em) AS em, COUNT(*) AS n FROM cobranca_certidoes_envios "
+                          "WHERE motivo LIKE 'renovar %' GROUP BY motivo ORDER BY motivo DESC"):
+        if conn.execute("SELECT 1 FROM envios WHERE tipo=? AND enviado_em>=? AND (? IS NULL OR enviado_em<?) LIMIT 1",
+                        (falhas_envio.COBRANCA, r["em"], depois, depois)).fetchone():
+            return dict(r), sem_registro
+        if depois is None:
+            sem_registro = dict(r)
+        depois = r["em"]
+    return None, sem_registro
+
+
+def nao_confirmada(conn, agora_local: datetime.datetime) -> dict | None:
+    """A cobranca que pode nao ter saido (o servidor caiu ou a Microsoft nao respondeu no proprio envio): o dia esta'
+    marcado, nenhum e-mail ficou registrado e ela nao se repete hoje. `{em, certidoes, conta}`, com `em` (UTC) de quando
+    comecou e a pessoa cujos Enviados se conferem. None enquanto ainda pode estar saindo e depois que a lista do dia util
+    seguinte ja' devia ter saido (ai' vale o que aconteceu com ela)."""
+    r = _marcadas(conn)[1]
+    agora = agora_local.replace(tzinfo=None)
+    if r is None or agora - _local(r["em"]) < datetime.timedelta(minutes=envio_reserva.IDADE_MINIMA_LIBERACAO):
+        return None
+    dia = datetime.date.fromisoformat(r["motivo"].removeprefix("renovar ")) + datetime.timedelta(days=1)
+    while not feriados.dia_util(dia):
+        dia += datetime.timedelta(days=1)
+    if agora >= datetime.datetime.combine(dia, datetime.time(INICIO + 1)):
+        return None
+    u = remetente(conn)
+    nome = conn.execute("SELECT nome FROM usuarios WHERE id=?", (u["id"],)).fetchone()[0] if u else None
+    return {"em": r["em"], "certidoes": r["n"], "conta": nome}
+
+
 def situacao(conn, agora_local: datetime.datetime, a_renovar: int) -> dict | None:
     """O numero "Cobranca automatica" da tela Documentos (04/12/2026), so' leitura: a ultima cobranca que saiu (hora
-    local e quantas certidoes), para quem vai, e se a de hoje deveria ter saido e nao saiu (dia util, depois das 9h,
-    com certidao a renovar e sem a reserva do dia). None quando nunca houve cobranca nem destinatario no cadastro."""
+    local e quantas certidoes), para quem vai, se a de hoje deveria ter saido e nao saiu (dia util, depois das 9h,
+    com certidao a renovar e sem a reserva do dia) e quando comecou a que ninguem confirmou (`nao_confirmada`). None
+    quando nunca houve cobranca nem destinatario no cadastro."""
     config = _config(conn)
-    r = conn.execute("SELECT motivo, MIN(enviado_em) AS em, COUNT(*) AS n FROM cobranca_certidoes_envios "
-                     "WHERE motivo LIKE 'renovar %' GROUP BY motivo ORDER BY motivo DESC LIMIT 1").fetchone()
-    if config is None and r is None:
+    r, sem_registro = _marcadas(conn)
+    if config is None and r is None and sem_registro is None:
         return None
     hoje = agora_local.date()
-    ultima = tempo.para_local(datetime.datetime.fromisoformat(r["em"])).replace(tzinfo=None) if r else None
+    ultima = _local(r["em"]) if r else None
+    incerta = nao_confirmada(conn, agora_local)
     # sem destinatario no cadastro a cobranca nao sai por desenho: nao e' "deveria ter saido"
     deveria = config is not None and feriados.dia_util(hoje) and agora_local.hour >= INICIO + 1 and a_renovar > 0
     return {"ultima": ultima.isoformat(timespec="minutes") if ultima else None,
             "certidoes": r["n"] if r else 0,
             "para": list((config or {}).get("para") or []),
-            "nao_enviada_hoje": bool(deveria and not _ja_saiu(conn, _motivo(hoje)))}
+            "nao_enviada_hoje": bool(deveria and not _ja_saiu(conn, _motivo(hoje))),
+            "nao_confirmada": _local(incerta["em"]).isoformat(timespec="minutes") if incerta else None}
 
 
 def agendar(intervalo_seg: int = INTERVALO_SEG) -> threading.Thread:

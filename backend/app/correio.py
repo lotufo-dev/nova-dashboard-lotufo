@@ -258,7 +258,7 @@ def _http(metodo: str, url: str, corpo: bytes | None = None, headers: dict | Non
         raise graph.ErroGraph(f"Graph respondeu HTTP {e.code} ao enviar o e-mail", status=e.code) from None
     except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         # HTTPException: a resposta chegou cortada. Sem `status`, como a conexao que cai sem resposta nenhuma
-        raise graph.ErroGraph(f"Graph inacessível ({e.__class__.__name__})") from None
+        raise graph.ConexaoCaiu(f"Graph inacessível ({e.__class__.__name__})") from None
     return graph.json_da_resposta(bruto, "Graph") if bruto.strip() else {}
 
 

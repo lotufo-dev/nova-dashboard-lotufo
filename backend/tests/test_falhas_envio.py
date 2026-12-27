@@ -68,6 +68,15 @@ def eng(client):
 
 # --- graph: a recusa do token -------------------------------------------------------------------------------
 
+@pytest.mark.parametrize("codigo", ["interaction_required", "login_required", "consent_required"])
+def test_microsoft_que_pede_a_pessoa_de_novo_e_recusa_da_conta(client, eng, monkeypatch, codigo):
+    """A TI liga a verificacao em duas etapas: nada sai ate' a pessoa entrar de novo. Minha conta diz "Precisa
+    reconectar", com o botao, e nao "a Microsoft nao respondeu"."""
+    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {"error": codigo})
+    assert client.post("/api/correio/conferir").json()["conferencia"] == "reconectar"
+    assert client.get("/api/correio/status").json()["recusa"]["recusada_em"]
+
+
 def test_invalid_grant_vira_token_recusado_e_o_resto_continua_erro_comum(tmp_path, monkeypatch):
     arq = tmp_path / "t.txt"
     arq.write_text("x\n", encoding="utf-8")
@@ -76,7 +85,7 @@ def test_invalid_grant_vira_token_recusado_e_o_resto_continua_erro_comum(tmp_pat
     with pytest.raises(graph.TokenRecusado):
         graph.Token("org", "c", arq, "Mail.Send", timeout=6).acesso()
     assert vistos == [6]                                      # o teto curto chega ao pedido
-    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {"error": "interaction_required"})
+    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {"error": "invalid_client"})
     with pytest.raises(graph.ErroGraph, match="conecte de novo em Minha conta") as e:
         graph.Token("org", "c", arq, "Mail.Send").acesso()
     assert not isinstance(e.value, graph.TokenRecusado)

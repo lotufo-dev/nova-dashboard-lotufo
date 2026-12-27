@@ -138,8 +138,15 @@ describe("Administração > Monitoramento", () => {
   it("o backup que nunca rodou não diz \"desde —\"", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "atrasado", selo: "Falha", tom: "ruim", banco: null } }) });
     abrir("monitoramento");
-    expect(await screen.findByText(/^Nenhum snapshot feito neste servidor\. Confira a tarefa/)).toBeTruthy();
+    expect(await screen.findByText(/^Nenhum snapshot guardado neste servidor\. Confira a tarefa/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/desde —/);
+  });
+
+  it("a pasta de backups sem acesso: o cartão não diz que há zero cópias nem que nunca houve uma", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "falhou", selo: "Falha", tom: "ruim", banco: null, guardadas: 0, pasta_sem_acesso: true } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/^A pasta de backups está sem acesso\. Confira a tarefa/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nenhum snapshot|0 cópias/);
   });
 
   it("tudo em dia: a faixa diz isso, sem contagem na aba", async () => {
@@ -165,6 +172,24 @@ describe("Administração > Monitoramento", () => {
     const sincronizar = await screen.findByRole("button", { name: "Sincronizar agora" });
     await act(async () => { fireEvent.click(sincronizar); });
     expect((await screen.findByRole("alert")).textContent).toContain("o RM não respondeu em 30 segundos");
+  });
+
+  it("RM atrasado com as rodadas falhando: o cartão diz o motivo, e só manda conferir a tarefa quando ela não roda", async () => {
+    const ha = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const rm = (rodada: object) => ({ rm: { nivel: "falha" as const, estado: "atrasado", selo: "Atrasado", tom: "ruim" as const, atraso_horas: 4, ultima_boa_em: ha(4),
+      ultima_rodada: { id: 9, disparo: "agendado", estado: "failed", iniciado_em: ha(1), terminado_em: ha(1), erro: "a senha do RM venceu", ...rodada } } });
+    servir({ "/api/admin/monitoramento": monitoramento(rm({})) });
+    abrir("monitoramento");
+    const aviso = (await screen.findByText(/^Sem rodada bem-sucedida desde/)).textContent!;
+    expect(aviso).toMatch(/\(há 4 h\)\. A última rodada, de .+, falhou: a senha do RM venceu\.$/);
+    cleanup();
+    // a ultima tentativa tambem e' antiga (ou foi a que deu certo): a tarefa parou
+    for (const rodada of [{ iniciado_em: ha(4), estado: "success", erro: null }, { iniciado_em: ha(3.5) }]) {
+      servir({ "/api/admin/monitoramento": monitoramento(rm(rodada)) });
+      abrir("monitoramento");
+      expect((await screen.findByText(/^Sem rodada bem-sucedida desde/)).textContent).toMatch(/Ela roda de hora em hora: confira a tarefa no servidor\.$/);
+      cleanup();
+    }
   });
 
   it("a cópia de segurança por e-mail tem esse nome no cartão e no botão", async () => {
@@ -355,7 +380,8 @@ describe("Administração > Monitoramento", () => {
                                        contas_conectadas: 0, usuarios_ativos: 2, redirecionamento: false });
     servir({ "/api/admin/monitoramento": monitoramento({ emails: emails(2) }) });
     abrir("monitoramento");
-    expect(await screen.findByText(/Há e-mail automático sem conta conectada/)).toBeTruthy();
+    expect((await screen.findByText(/Há e-mail automático sem conta conectada/)).textContent).toBe(
+      "Há e-mail automático sem conta conectada: ele não sai até a conta ser conectada em Minha conta.");
     expect(screen.queryByRole("link", { name: "Conectar minha conta" })).toBeNull();
     cleanup();
     servir({ "/api/admin/monitoramento": monitoramento({ emails: emails(1) }) });
@@ -574,6 +600,17 @@ describe("Administração > Usuários", () => {
     const janela = screen.getByRole("dialog", { name: "Desativar Engenharia?" });
     expect(await within(janela).findByText(/4 medições abertas esperam resposta a e-mail enviado por Engenharia/)).toBeTruthy();
     expect(within(janela).getByRole("button", { name: "Desativar" })).toBeTruthy();
+  });
+
+  it("desativar quem envia e-mail automático diz quais param", async () => {
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [],
+      "/api/admin/usuarios/2/respostas-esperadas": { medicoes: 0, emails: ["Cobrança de certidões", "Alertas de segurança"] } });
+    abrir("usuarios");
+    fireEvent.click(within(await screen.findByRole("row", { name: /Engenharia/ })).getByRole("button", { name: "Ações de Engenharia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
+    const janela = screen.getByRole("dialog", { name: "Desativar Engenharia?" });
+    expect((await within(janela).findByText(/deixam de sair/)).textContent).toBe(
+      "Estes e-mails automáticos saem da conta de Engenharia e deixam de sair: Cobrança de certidões, Alertas de segurança. Para continuarem, troque antes quem envia no cadastro.");
   });
 
   it("Novo usuário cria a conta com o perfil escolhido", async () => {
@@ -904,12 +941,39 @@ describe("Administração > Envios", () => {
     expect(janela.textContent).toContain("Tentativas12");
   });
 
+  it("a cobrança que pode não ter saído não conta como enviada nem como não enviada", async () => {
+    const incerta = envio("c1", { tipo: "certidao", assunto: "Certidões a renovar", para: [], lista_anexos: [], anexos: 0, contrato_id: null, obra: null,
+      obra_numero: null, medicoes: [], falha: { motivo: "erro", incerta: true, texto: "O serviço de e-mail não confirmou o envio.", tentativas: 1, primeira_em: AGORA } });
+    servir({ "/api/admin/envios": { ...resposta, envios: [incerta, ...resposta.envios] } });
+    abrir("envios");
+    const linha = (await screen.findByText("Certidões a renovar")).closest("tr")!;
+    expect(within(linha).getByText("Não confirmado")).toBeTruthy();
+    expect(document.querySelector(".ad-resumo")!.textContent).toContain("1 envio externo registrado · 1 não confirmado");
+    fireEvent.click(linha);
+    expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toContain("Não confirmadoMotivoO serviço de e-mail não confirmou o envio.");
+  });
+
   it("o e-mail de teste redirecionado diz para onde foi, na linha e nos detalhes", async () => {
     servir({ "/api/admin/envios": { ...resposta, envios: [envio("e1", { teste: "teste, foi para teste@exemplo.com.br" })] } });
     abrir("envios");
     const linha = (await screen.findByText("teste, foi para teste@exemplo.com.br")).closest("tr")!;
     fireEvent.click(linha);
     expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toContain("teste, foi para teste@exemplo.com.br");
+  });
+
+  it("a carta por fora diz qual é; a nota por fora separa o processo do órgão do nosso ofício", async () => {
+    const fora = { meio: "externo" as const, para: [], lista_anexos: [], anexos: 0, assunto: null };
+    servir({ "/api/admin/envios": { ...resposta, tipos: [{ id: "nota", nome: "Nota ao órgão" }, { id: "carta", nome: "Carta da obra" }], envios: [
+      envio("x1", { ...fora, numero_protocolo: null, numero_oficio: "002/2026" }),
+      envio("x2", { ...fora, tipo: "carta", codigo: "carta_prazo", assunto: "Pedido de prorrogação", meio_externo: "SIGA/SEI",
+                    numero_protocolo: "ORGAO-PRO-2026/00031", numero_oficio: "081/2026", medicoes: [], arquivo: true })] } });
+    abrir("envios");
+    const carta = (await screen.findByText("Pedido de prorrogação")).closest("tr")!;
+    expect(carta.textContent).toContain("SIGA/SEI · ORGAO-PRO-2026/00031");
+    expect(screen.getByText("ofício 002/2026")).toBeTruthy();
+    fireEvent.click(carta);
+    expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toMatch(
+      /Nº do protocoloORGAO-PRO-2026\/00031Nº do ofício081\/2026AssuntoPedido de prorrogação.*Carta anexadasim/);
   });
 
   it("sem resultado no período: o convite a ver todo o período", async () => {
