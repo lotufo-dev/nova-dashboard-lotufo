@@ -111,3 +111,4 @@ nela não há como tirar um anexado por engano e que só a obra de consórcio bl
   passo Notas (`notas.tirar_documento_de_fora`), ou solta em "Anexar o que o órgão mandou". Tirada a que entrou depois de
   montar, o pacote volta a valer como estava. Enquanto ninguém a tira, ela vai ao órgão, como antes, e o motivo da trava
   diz qual é o PDF. Dispensar a nova montagem por causa dela foi rejeitado: a tela a listaria sem ela estar na carta.
+  A que a resposta do faturamento guardou na obra própria não vai (exceção acima) e não aparece para ser tirada.

@@ -402,7 +402,10 @@ def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
 def documentos_de_fora(conn, medicao_id: int) -> list[dict]:
     """Os PDFs lidos como nota de empresa que nao e' do contrato (nem a propria, nem o consorcio, nem consorciada dele): nunca
     viram nota fiscal, e o vinculo e a correcao de cadastro nao os alcancam. Vao ao orgao como os outros enquanto ninguem os
-    tira (`tirar_documento_de_fora`). Fora de `ESTADOS_DA_NOTA` a medicao ja' foi ao orgao: o PDF fica como registro."""
+    tira (`tirar_documento_de_fora`); o que a resposta do faturamento guardou na obra propria ja' nao vai, e nao aparece.
+    Fora de `ESTADOS_DA_NOTA` a medicao ja' foi ao orgao: o PDF fica como registro."""
+    from app import respostas_orgao    # import local: respostas_orgao importa este modulo
+    guardadas = respostas_orgao.guardadas_de_outra_empresa(conn, medicao_id)
     return [dict(r) for r in conn.execute(f"""
         SELECT d.id AS documento_id, d.nome FROM medicao_documentos d
         JOIN medicoes m ON m.id=d.medicao_id JOIN contratos c ON c.id=m.contrato_id
@@ -413,7 +416,7 @@ def documentos_de_fora(conn, medicao_id: int) -> list[dict]:
           AND NOT EXISTS (SELECT 1 FROM entidades e WHERE e.cnpj=json_extract(d.leitura, '$.prestador_cnpj') AND (
                 e.coligada_rm IS NOT NULL OR e.papel='lotufo' OR e.id=c.entidade_id
                 OR EXISTS (SELECT 1 FROM entidade_consorciadas ec WHERE ec.consorcio_id=c.entidade_id AND ec.consorciada_id=e.id)))
-        ORDER BY d.id""", (medicao_id, *ESTADOS_DA_NOTA))]
+        ORDER BY d.id""", (medicao_id, *ESTADOS_DA_NOTA)) if r["documento_id"] not in guardadas]
 
 
 def passar_a_documento_do_orgao(conn, usuario: dict, medicao_id: int, documento_id: int, nome: str | None = None,

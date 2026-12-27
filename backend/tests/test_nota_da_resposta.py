@@ -944,6 +944,21 @@ def test_obra_propria_nota_de_outra_empresa_ja_guardada_nao_vai_ao_orgao(conn, p
                         (mid,)).fetchone()[0] == 2
 
 
+def test_nota_de_outra_empresa_que_ja_nao_vai_ao_orgao_nao_pede_para_ser_tirada(conn, propria, sim, monkeypatch):
+    """O passo Notas lista, com "Tirar das notas", o PDF de empresa fora do contrato que iria ao orgao. O que a resposta do
+    faturamento guardou nao vai, e listado ali parece que vai. O que a pessoa soltou por engano continua na lista."""
+    _, mid = propria
+    _envio_do_espelho(conn, mid)
+    textos = _resposta_com_a_de_outra(sim, monkeypatch, _nota_de_outra())
+    with monkeypatch.context() as antes:                    # a resposta lida antes de a regra existir
+        antes.setattr(respostas_orgao, "_de_outra_empresa", lambda *a: False)
+        respostas_orgao.ler(conn, U)
+    assert notas.documentos_de_fora(conn, mid) == []
+    textos[PDF + b"%solta"] = _nota_de_outra()
+    notas.anexar_pdf(conn, U, mid, PDF + b"%solta", "NF 555 solta.pdf")
+    assert [d["nome"] for d in notas.documentos_de_fora(conn, mid)] == ["NF 555 solta.pdf"]
+
+
 def test_obra_propria_nota_de_outra_empresa_lida_depois_nao_vai_ao_orgao(conn, propria, sim, monkeypatch):
     """O leitor aprende o leiaute depois: a releitura descobre o emissor, e a nota de outra empresa continua fora."""
     cid, mid = propria
