@@ -62,12 +62,12 @@ def garantia(conn, contrato_id: int, hoje: datetime.date | None = None) -> dict 
 
 
 def vencimentos(conn, hoje: datetime.date, ate_dias: int) -> list[dict]:
-    """[{contrato_id, entidade_id (a contratada), data}] do fim da garantia dos contratos ativos, de hoje ate' `ate_dias`
-    a' frente, para os Vencimentos da Inicio: sai da data, e nao do aviso, que so' nasce a `LIMIAR_ATENCAO` dias. A
-    vencida fica fora: e' pendencia de cadastro (issue #649), como nos avisos."""
+    """[{contrato_id, entidade_id (a contratada), data}] do fim da garantia dos contratos ativos e suspensos, os mesmos de
+    `avisos`, de hoje ate' `ate_dias` a' frente, para os Vencimentos da Inicio: sai da data, e nao do aviso, que so' nasce a
+    `LIMIAR_ATENCAO` dias. A vencida fica fora: e' pendencia de cadastro (issue #649), como nos avisos."""
     from app import contratos
     out = []
-    for r in conn.execute("SELECT id, entidade_id FROM contratos WHERE estado='ativo' ORDER BY id").fetchall():
+    for r in conn.execute("SELECT id, entidade_id FROM contratos WHERE estado IN ('ativo','suspenso') ORDER BY id").fetchall():
         g = garantia(conn, r["id"], hoje)
         if g and not g["baixada"] and 0 <= g["dias"] <= ate_dias:
             out.append({"contrato_id": r["id"], "entidade_id": contratos.entidade_de(r), "data": g["vigencia_fim"][:10]})
