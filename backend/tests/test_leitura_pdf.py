@@ -1008,8 +1008,8 @@ def _vivos(pids) -> list[int]:
 
 
 def test_servidor_morto_a_forca_leva_os_leitores_junto():
-    """O deploy troca os arquivos com o Python parado, e o servidor que nao para e' morto: programa nenhum fica, nem os
-    dois leitores a' espera, nem o leitor no meio de um PDF, nem o programa que abriu na hora."""
+    """No deploy a tarefa que para nao leva o servidor, que e' morto pela porta: programa nenhum fica, nem os dois leitores
+    a' espera, nem o leitor no meio de um PDF, nem o programa que abriu na hora."""
     import time
     servidor = subprocess.Popen([sys.executable, "-c", """
 import multiprocessing, threading, time
@@ -1040,6 +1040,23 @@ time.sleep(60)
     while _vivos(pids) and time.monotonic() < fim:
         time.sleep(0.05)
     assert _vivos(pids) == []
+
+
+def test_servidor_no_ar_le_com_o_codigo_da_versao_anterior_no_disco(tmp_path):
+    """O deploy troca os arquivos com o servidor no ar e so' depois reinicia: na volta de versao, o programa que o servidor
+    novo abre importa o codigo anterior. O que ele chama e' o que os dois tem: `_trabalho`, com os mesmos argumentos."""
+    modulo = tmp_path / "app" / "leitura_pdf.py"
+    modulo.parent.mkdir()
+    (tmp_path / "app" / "__init__.py").touch()
+    modulo.write_text(pathlib.Path(leitura_pdf.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    r = subprocess.run([sys.executable, "-B", "-c", """
+import pathlib, sys
+from app import leitura_pdf as L
+pathlib.Path(L.__file__).write_text(sys.argv[1], encoding="utf-8")
+print(L.texto_de_pdf_com_limite(b"%PDF-1.4"))
+""", "def _trabalho(pdf, modo, envia, opcoes=None):\n    envia.send(('ok', f'versao anterior leu {modo}'))\n    envia.close()\n"],
+                       capture_output=True, text=True, cwd=tmp_path, timeout=60)
+    assert r.stdout.strip() == "versao anterior leu texto", r.stderr
 
 
 def test_so_o_servidor_no_ar_liga_os_leitores(tmp_path, monkeypatch):

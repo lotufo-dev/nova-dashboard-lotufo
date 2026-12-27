@@ -668,7 +668,11 @@ def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
 
     `modo == "dormir"` e' GANCHO DE TESTE: dorme mais que qualquer limite, para o teste
     do estouro nao depender de um PDF que demore de verdade.
+
+    O nome e os argumentos sao contrato entre versoes: o deploy troca os arquivos com o servidor no ar, e ate' o reinicio
+    o filho que ele abre importa o codigo que estiver no disco -- na volta de versao, o anterior.
     """
+    _sair_com_o_servidor()
     try:
         if modo == "texto":
             valor = texto_de_pdf(pdf)
@@ -730,18 +734,13 @@ def _matar(proc, ate: float | None = None) -> None:
 
 
 def _sair_com_o_servidor() -> None:
-    """No filho: o servidor morto a' forca o leva junto, a' espera ou no meio de um PDF. O deploy troca os arquivos com o
-    Python parado, e um programa esquecido os seguraria -- para sempre, se o PDF for o que nunca termina."""
+    """No filho: o servidor morto a' forca o leva junto, a' espera ou no meio de um PDF. No deploy parar a tarefa nao mata o
+    servidor, que e' morto pela porta (`LiberarPorta`, deploy.ps1); um programa esquecido ficaria na maquina, com os
+    arquivos do Python presos -- para sempre, se o PDF for o que nunca termina."""
     def vigiar():
         multiprocessing.parent_process().join()
         os._exit(1)
     threading.Thread(target=vigiar, daemon=True).start()
-
-
-def _ler_na_hora(pdf: bytes, modo: str, envia, opcoes) -> None:
-    """Corpo do programa aberto com a pessoa esperando."""
-    _sair_com_o_servidor()
-    _trabalho(pdf, modo, envia, opcoes)
 
 
 def _esperar_pdf(pedido, resposta) -> None:
@@ -975,7 +974,7 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
             ctx = multiprocessing.get_context("spawn")
             recebe, envia = ctx.Pipe(duplex=False)
             try:
-                proc = ctx.Process(target=_ler_na_hora, args=(pdf, modo, envia, opcoes), daemon=True)
+                proc = ctx.Process(target=_trabalho, args=(pdf, modo, envia, opcoes), daemon=True)
                 proc.start()
             except BaseException:
                 # `spawn` falhando (sem memoria, sem handle) deixava as DUAS pontas do cano
