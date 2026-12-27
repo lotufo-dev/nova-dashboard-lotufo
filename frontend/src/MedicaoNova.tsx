@@ -1512,7 +1512,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   const sair = () => { const d = destinoDaSaida(contratoId, origem); ir(d.rota, d.busca && Object.keys(d.busca).length ? { busca: d.busca } : {}); };
   const cancelar = () => (sujo ? setDescartar(true) : sair());
   const consorcio = cab && cab.percentual_lotufo_bp < 10000 ? (
-    <Dica texto={`Participação da Lotufo no consórcio: ${(cab.percentual_lotufo_bp / 100).toLocaleString("pt-BR")}%`} posicao="baixo" alinhar="inicio">
+    <Dica texto={`Participação da Lotufo no consórcio: ${(cab.percentual_lotufo_bp / 100).toLocaleString("pt-BR")}%`} posicao="baixo" alinhar="fim">
       <span className="k-selo k-selo--neutro" tabIndex={0}>Consórcio · valores integrais</span>
     </Dica>
   ) : null;

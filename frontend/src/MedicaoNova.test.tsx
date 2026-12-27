@@ -592,6 +592,14 @@ describe("Nova medição no kit (#925)", () => {
     expect(apiForm).not.toHaveBeenCalled();
   });
 
+  it("obra em consórcio: a dica da participação abre para dentro da página, pelo fim do selo no canto direito", async () => {
+    responder({ cab: { ...CAB, percentual_lotufo_bp: 5000 } });
+    await abrir();
+    await formularioPronto();
+    const dica = screen.getByText("Participação da Lotufo no consórcio: 50%").closest(".k-dica")!;
+    expect([dica.classList.contains("k-dica--fim"), dica.classList.contains("k-dica--inicio")]).toEqual([true, false]);
+  });
+
   it("diretoria: acesso restrito, sem formulário", async () => {
     responder();
     const { container } = await abrir({ perfil: "diretoria" });
