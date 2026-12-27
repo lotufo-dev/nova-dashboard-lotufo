@@ -888,17 +888,17 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         # O e-mail e' opcional: so' entra o endereco que aparece em documento ou mensagem do proprio orgao. Sem ele o
         # fiscal vale como A/C da carta (nome, cargo, portaria) e nao e' destinatario; ai' e' o nome que o identifica.
         email = str(f.get("email") or "").strip().lower() or None
-        nome = str(f.get("nome") or "").strip()
-        if email is None and not nome:
+        nome_fiscal = str(f.get("nome") or "").strip()
+        if email is None and not nome_fiscal:
             falha(f"fiscais[{i}]", "sem email, o nome é obrigatório")
             continue
         if f.get("tratamento") is not None and f["tratamento"] not in TRATAMENTOS:
             falha(f"fiscais[{i}].tratamento", f"use {' ou '.join(TRATAMENTOS)}")
-        if not nome:
+        if not nome_fiscal:
             avisos.append(f"Contrato {c['nome_curto']}: fiscal {email} sem nome")
-        if email is None and any(x["email"] is None and x["nome"].strip() == nome and x["desde"] == desde
+        if email is None and any(x["email"] is None and x["nome"].strip() == nome_fiscal and x["desde"] == desde
                                  for x in c["fiscais"]):
-            falha(f"fiscais[{i}]", f"fiscal {nome} sem email repetido na mesma data")
+            falha(f"fiscais[{i}]", f"fiscal {nome_fiscal} sem email repetido na mesma data")
             continue
         c["fiscais"].append({"nome": str(f.get("nome") or ""), "email": email,
                              "desde": desde, "cargo": f.get("cargo"), "tratamento": f.get("tratamento"),

@@ -17,6 +17,9 @@ CONTRATO = {"nome_curto": "MT-402", "numero_instrumento": "019/2024/00/00-SINFRA
                               "delta_valor": "3.236.067,18", "objeto": "Carga inicial"}]}
 
 
+FISCAL = {"nome": "Fiscal de Exemplo", "email": "fiscal@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+
+
 def _escrever(raiz, orgaos=None, entidades=None, contratos=None):
     (raiz / "contratos").mkdir(parents=True, exist_ok=True)
     (raiz / "orgaos.yaml").write_text(yaml.safe_dump(orgaos or [ORGAO], allow_unicode=True), "utf-8")
@@ -326,7 +329,7 @@ def test_assunto_do_espelho_com_campo_que_o_envio_nao_preenche_e_recusado(tmp_pa
 
 def test_numero_de_documento_sem_aspas_e_guardado_como_texto_com_aviso(tmp_path):
     """Sem aspas, `012` chega do YAML como 10: o validar mostra o que leu e pede as aspas."""
-    raiz = _escrever(tmp_path, contratos=[{**CONTRATO, "cno": 123, "numero_processo": 456, "centro_custo_rm": 9.001, "instrumentos": [
+    raiz = _escrever(tmp_path, contratos=[{**CONTRATO, "cno": 123, "numero_processo": 456, "centro_custo_rm": 9.001, "fiscais": [FISCAL], "instrumentos": [
         {"chave": "par-1", "tipo": "paralisacao", "data": "2026-05-04", "numero": "012"}]}])
     arq = raiz / "contratos" / "mt-402.yaml"
     arq.write_text(arq.read_text("utf-8").replace("numero: '012'", "numero: 012"), "utf-8")
@@ -342,7 +345,7 @@ def test_campo_que_o_sistema_nao_conhece_avisa_e_diz_qual_parece(tmp_path):
     """Uma letra errada no nome do campo apagava o fim da execucao, e o aviso de prazo sumia junto. So' avisa: recusar
     pararia o cadastro que ja' tem um campo sem uso."""
     obra = {**{k: v for k, v in CONTRATO.items() if k != "execucao_fim"}, "execucao_fin": "2026-08-28", "observacao": "x",
-            "instrumentos": [
+            "fiscais": [FISCAL], "instrumentos": [
                 {"chave": "ap-1", "tipo": "apostilamento_prazo", "data": "2026-05-04", "nova_execucao": "2027-03-29",
                  "nova_vigencia_fim": "2027-06-27"},
                 {"chave": "end-1", "tipo": "endosso_garantia", "data": "2026-05-10", "referente": "ap-1", "marco": "provisorio"}]}
