@@ -421,6 +421,22 @@ def test_gerar_de_novo_sem_nada_mudar_mantem_a_assinada(conn, usuario, consorcio
     assert frc.situacao(conn, mid)["assinada"] is False
 
 
+@pytest.mark.parametrize("imagem, outra", [("qr", "logo"), ("logo", "qr")])
+def test_gerar_de_novo_com_a_imagem_do_consorcio_trocada_gera_a_nova(conn, usuario, _texto, imagem, outra):  # noqa: F811
+    """O QR (ou o logo) trocado no cadastro nao muda nenhuma celula da planilha: "Gerar novamente" dizia que nada mudou, e a FRC
+    assinada seguia com a imagem de antes."""
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(CADASTRO_EXEMPLO), ensaio=False)
+    _, mid = _medicao14(conn, usuario)
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")
+    assert frc.gerar(conn, usuario, mid, n)["mantida"] is True
+    dados = json.loads(conn.execute("SELECT dados FROM frc_consorcios").fetchone()[0])
+    conn.execute("UPDATE frc_consorcios SET dados=?", (json.dumps({**dados, imagem: dados[outra]}),)); conn.commit()
+    assert frc.gerar(conn, usuario, mid, n)["mantida"] is False
+    assert frc.situacao(conn, mid)["assinada"] is False
+
+
 # Issue #873: a consorciada Beta emite outra nota de Varzea Grande no lugar da primeira (mesmos valores, outro numero).
 NOTA_TROCADA = ("beta", 20260000304, "Várzea Grande", 200000001, 8800000, 4000000, 2400000)
 HOJE_873 = __import__("datetime").date(2026, 10, 9)
