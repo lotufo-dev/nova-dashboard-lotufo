@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
+import type { EnvioDeArquivo, FimDoEnvio } from "./arquivosKit";
 import CaixaAviso from "./CaixaAviso";
 import CampoCompetencia from "./CampoCompetencia";
 import CampoReajuste, { type ValorReajuste } from "./CampoReajuste";
@@ -10,6 +11,7 @@ import { fmtData, fmtDataPura } from "./tempo";
 import "./planilhaCarta.css";
 import Falha from "./Falha";
 import { Carregando } from "./pecasKit";
+import { mesmoArquivo, mesmoTexto } from "./pedidoConferido";
 
 // Planilha/carta da medicao (issue #289; spec 2026-10-20 §2.1, "Quem clica", passos 1 e 2). O cartao "Nova
 // planilha/carta" e' o primeiro passo da medicao: nº e periodo sugeridos, valor pedido, oficio e planilha arrastados,
@@ -311,8 +313,31 @@ export type Versao = { id: number; versao: number; periodo_inicio: string; perio
   /** o conteudo da carta assinada da versao; null na obra sem o passo da planilha, onde a carta vai com a nota (#953);
    *  null tambem na versao recebida na resposta do orgao, que veio so' com a planilha (#954) */
   sha256?: string | null;
+  /** o conteudo da planilha da versao */
+  sha256_planilha?: string | null;
   /** #954: o que o sistema sabe da versao e quando (instante ISO) */
   fato?: "enviada" | "recebida" | "anexada"; fato_em?: string };
+
+/** Registra a revisao (a versao seguinte), da Planilha e carta ou da Analise. `oficio` nulo: a carta dela e' montada no sistema. */
+export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vigente: Versao, r: {
+  motivo: string; inicio: string; fim: string; valor: string; oficio: File | null; planilha: File;
+}, fim?: FimDoEnvio<unknown>): Promise<unknown> {
+  const fd = new FormData();
+  fd.append("motivo", r.motivo.trim());
+  fd.append("periodo_inicio", r.inicio);
+  fd.append("periodo_fim", r.fim);
+  fd.append("valor", r.valor);
+  if (r.oficio) fd.append("oficio", r.oficio);
+  fd.append("planilha", r.planilha);
+  return envio.enviar<unknown>(`/api/medicoes/${medicaoId}/planilhas`, fd, async () => {
+    for (const v of (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas) {
+      if (v.versao > vigente.versao && mesmoTexto(r.motivo, v.motivo) && v.periodo_inicio === r.inicio && v.periodo_fim === r.fim
+        && v.valor_pedido_centavos === centavosDoTexto(r.valor) && await mesmoArquivo(r.planilha, { sha256: v.sha256_planilha ?? null })
+        && await mesmoArquivo(r.oficio, { sha256: v.sha256 ?? null })) return v;
+    }
+    return null;
+  }, { formulario: true, ...fim });
+}
 
 const FATO: Record<NonNullable<Versao["fato"]>, string> = {
   enviada: "Enviada pelo sistema", recebida: "Recebida na resposta do e-mail", anexada: "Anexada à mão",

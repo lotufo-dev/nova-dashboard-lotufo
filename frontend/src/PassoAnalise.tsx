@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { api, apiForm } from "./api";
 import { Baixar, BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
@@ -14,11 +14,10 @@ import {
   Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
-import { useMensagem } from "./mensagemFlutuante";
 import { Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
-import { usePedidoConferido } from "./pedidoConferido";
+import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
 import { diaMes } from "./Passos";
-import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
+import { centavosDoTexto, type DetalhePlanilha, registrarRevisao, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import {
   CLASSIFICACOES, doFaturamento, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
   type RespostaOrgao,
@@ -35,12 +34,14 @@ import { PedidoDaResposta } from "./RespostaAoPedido";
 // "Preparar PDF para assinatura" (as ancoras do DocuSign, em toda obra). Feito (aberto depois): "Feito em", o boletim
 // registrado, a diferenca e o processo em leitura. Diretoria: tudo em leitura, sem formulario.
 
+/** #1079: o nº igual ao do SIGA, sem espacos e sem diferenca de caixa (a mesma comparacao do servidor, siga.normalizar_numero). */
+const mesmoNumero = (a: string | null | undefined, b: string | null | undefined) =>
+  !!a && !!b && a.replace(/\s+/g, "").toUpperCase() === b.replace(/\s+/g, "").toUpperCase();
+
 /** O processo do SIGA desta medicao: o ligado a ela (o do nº da planilha, se houver), senao o avulso (sem medicao)
  *  com o mesmo nº. O ligado a outra medicao nunca aparece aqui. */
 export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero: string | null): ProcessoSiga | null {
-  // #1079: o nº igual ao do SIGA, sem espacos e sem diferenca de caixa (a mesma comparacao do servidor, siga.normalizar_numero)
-  const norma = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, "").toUpperCase();
-  const igual = (p: ProcessoSiga) => !!numero && !!p.numero && norma(p.numero) === norma(numero);
+  const igual = (p: ProcessoSiga) => mesmoNumero(p.numero, numero);
   const daMedicao = processos.filter(p => p.medicao_id === medicaoId);
   return daMedicao.find(igual) ?? daMedicao[0] ?? processos.find(p => p.medicao_id === null && igual(p)) ?? null;
 }
@@ -52,23 +53,22 @@ const ehLink = (t: string) => /^https?:\/\//i.test(t);
  *  poe o processo em acompanhamento); o nº, para POST /api/medicoes/{id}/planilhas/numero-siga. O erro fica no campo. */
 function CampoProcesso({ medicaoId, inicial, aoSalvar }: { medicaoId: number; inicial: string; aoSalvar: () => void }) {
   const id = useId();
-  const mostrar = useMensagem();
+  const conferir = usePedidoConferido(), { agir, erro, ocupado, limpar } = useAgirLocal();
   const [valor, setValor] = useState(inicial);
-  const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState("");
   const [tentou, setTentou] = useState(false);
   const falta = tentou && !valor.trim() ? "Informe o nº do processo ou o link do SIGA." : undefined;
   async function salvar() {
-    setTentou(true); setErro("");
+    setTentou(true);
     const t = valor.trim();
-    if (!t) { document.getElementById(id)?.focus(); return; }
-    setOcupado(true);
-    try {
-      if (ehLink(t)) await api(`/api/siga/medicoes/${medicaoId}/link`, { method: "POST", body: JSON.stringify({ link: t }) });
-      else await api(`/api/medicoes/${medicaoId}/planilhas/numero-siga`, { method: "POST", body: JSON.stringify({ numero: t }) });
-      mostrar({ titulo: "Processo salvo." });
-      aoSalvar();
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
+    if (!t) { limpar(); document.getElementById(id)?.focus(); return; }
+    const link = ehLink(t);
+    const entrou = async () => (link
+      ? (await api<PainelSiga>("/api/siga")).processos.find(p => p.medicao_id === medicaoId && !!p.codigo && t.includes(p.codigo))
+      : mesmoNumero((await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilha_siga?.numero, t));
+    await agir(fim => conferir<unknown>(() => api(link ? `/api/siga/medicoes/${medicaoId}/link` : `/api/medicoes/${medicaoId}/planilhas/numero-siga`,
+      { method: "POST", body: JSON.stringify(link ? { link: t } : { numero: t }) }), entrou,
+    { leva: t, formulario: true, recado: () => ({ naoDeu: "O processo não foi salvo", se: "se o processo foi salvo", onde: t }), ...fim }),
+    "Processo salvo.", { depois: aoSalvar });
   }
   const mensagem = falta ?? (erro || undefined);
   return (
@@ -77,7 +77,7 @@ function CampoProcesso({ medicaoId, inicial, aoSalvar }: { medicaoId: number; in
         <Campo rotulo="Processo ou link do SIGA" id={id} erro={mensagem}>
           <input id={id} name="processo_siga" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={500}
             placeholder="nº do processo ou https://…" value={valor} aria-invalid={mensagem ? true : undefined}
-            aria-describedby={mensagem ? `${id}-erro` : undefined} onChange={ev => { setValor(ev.target.value); setErro(""); }} />
+            aria-describedby={mensagem ? `${id}-erro` : undefined} onChange={ev => { setValor(ev.target.value); limpar(); }} />
         </Campo>
         <Botao type="submit" ocupado={ocupado}>Salvar</Botao>
       </div>
@@ -140,20 +140,25 @@ function BlocoProcesso({ medicaoId, siga, falhou, tentando, numero, podeLigar, a
 /** "Usar como versão" (#954): a planilha da resposta que o leitor nao leu vira a proxima versao, com o total da
  *  medicao que a pessoa confere (o servidor recusa o que nao pode: depois do boletim, a mesma planilha de uma versao). */
 function JanelaUsarVersao({ medicaoId, planilha, aoFechar, aoUsada }: {
-  medicaoId: number; planilha: PlanilhaDaResposta; aoFechar: () => void; aoUsada: () => void;
+  medicaoId: number; planilha: PlanilhaDaResposta; aoFechar: () => void; aoUsada: (aberto: boolean) => void;
 }) {
   const p = useId();
-  const { agir, erro, ocupado } = useAgirLocal();
+  const conferir = usePedidoConferido(), { agir, erro, ocupado } = useAgirLocal();
   const [valor, setValor] = useState("");
   const [tentou, setTentou] = useState(false);
   const falta = !valor ? "Informe o total da medição nesta planilha." : undefined;
   async function usar() {
     setTentou(true);
     if (falta) { document.getElementById(`${p}-valor`)?.focus(); return; }
-    const ok = await agir(() => api<{ versao: number }>(
-      `/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}/usar`,
-      { method: "POST", body: JSON.stringify({ valor }) }), r => `${rotuloVersao((r as { versao: number }).versao)} registrada.`);
-    if (ok) aoUsada();
+    const lista = `/api/medicoes/${medicaoId}/respostas-orgao`, leva = JSON.stringify({ valor });
+    const entrou = async () => {
+      const usada = (await api<RespostaOrgao[]>(lista)).flatMap(r => r.planilhas ?? []).find(x => x.id === planilha.id)?.versao;
+      const v = usada && (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas.find(x => x.versao === usada);
+      return v && v.valor_pedido_centavos === centavosDoTexto(valor) ? v : null;
+    };
+    await agir(fim => conferir<{ versao: number }>(() => api(`${lista}/planilhas/${planilha.id}/usar`, { method: "POST", body: leva }), entrou,
+      { leva, formulario: true, recado: () => ({ naoDeu: "A planilha não foi registrada como versão", se: "se a planilha foi registrada como versão", onde: planilha.nome }), ...fim }),
+    r => `${rotuloVersao((r as { versao: number }).versao)} registrada.`, { depois: aoUsada });
   }
   return (
     <Janela titulo="Usar como versão" largura="media" formulario presa={ocupado} aoFechar={aoFechar} texto={planilha.nome}
@@ -207,12 +212,10 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
     fd.append("classificacao", c);
     setClicada(c);
     const lista = `/api/medicoes/${medicaoId}/respostas-orgao`;
-    await agir(() => conferir<unknown>(() => apiForm(`${lista}/${r.id}/classificacao`, fd),
-      async () => (await api<RespostaOrgao[]>(lista)).find(x => x.id === r.id && x.classificacao === c)),
-    `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`, {
-      depois: async () => { await aoMudar?.(); setTrocando(false); },
-      recado: { naoDeu: "Não foi possível classificar a resposta do órgão", se: "se a classificação da resposta do órgão foi salva", onde: r.assunto || r.remetente },
-    });
+    await agir(fim => conferir<unknown>(() => apiForm(`${lista}/${r.id}/classificacao`, fd),
+      async () => (await api<RespostaOrgao[]>(lista)).find(x => x.id === r.id && x.classificacao === c), {
+        leva: c, recado: () => ({ naoDeu: "Não foi possível classificar a resposta do órgão", se: "se a classificação da resposta do órgão foi salva", onde: r.assunto || r.remetente }), ...fim,
+      }), `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`, { depois: async () => { await aoMudar?.(); setTrocando(false); } });
   }
   if (escolhida && !trocando) {
     return (
@@ -240,7 +243,7 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
 
 /** "Outros" (#957, P13): o que o orgao disse, em texto livre, e/ou o documento de resposta (PDF ou .xlsx). */
 function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
-  medicaoId: number; resposta: RespostaOrgao; aoFechar: () => void; aoSalvo: () => void;
+  medicaoId: number; resposta: RespostaOrgao; aoFechar: () => void; aoSalvo: (aberto: boolean) => void;
 }) {
   const p = useId();
   const { agir, erro, ocupado } = useAgirLocal();
@@ -257,11 +260,14 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
     if (texto.trim()) fd.append("texto", texto.trim());
     if (arquivo) fd.append("arquivo", arquivo);
     const lista = `/api/medicoes/${medicaoId}/respostas-orgao`;
-    // a resposta do servidor se perdeu: "Outros" com este texto e, se foi um documento, com um a mais, e' ela
-    const entrou = async () => (await api<RespostaOrgao[]>(lista)).find(x => x.id === resposta.id && x.classificacao === "outros"
-      && (x.classificacao_texto ?? "") === texto.trim() && (!arquivo || (x.arquivos ?? []).length > (resposta.arquivos ?? []).length));
-    const ok = await agir(() => envio.enviar<unknown>(`${lista}/${resposta.id}/classificacao`, fd, entrou), "Resposta classificada: Outros.");
-    if (ok) aoSalvo();
+    const entrou = async () => {
+      const x = (await api<RespostaOrgao[]>(lista)).find(y => y.id === resposta.id && y.classificacao === "outros" && mesmoTexto(texto, y.classificacao_texto));
+      if (!x || !arquivo) return x;
+      for (const a of x.arquivos ?? []) if (!resposta.arquivos?.some(y => y.id === a.id) && await mesmoArquivo(arquivo, a)) return x;
+      return null;
+    };
+    await agir(fim => envio.enviar<unknown>(`${lista}/${resposta.id}/classificacao`, fd, entrou, { formulario: true, ...fim }),
+      "Resposta classificada: Outros.", { depois: aoSalvo });
   }
   return (
     <Janela titulo="Outros" largura="media" formulario presa={ocupado} aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
@@ -361,7 +367,7 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
         </ol>
       </Bloco>
       {outros && aoClassificada && <JanelaOutros medicaoId={medicaoId} resposta={outros} aoFechar={() => setOutros(null)}
-        aoSalvo={() => { setOutros(null); void aoClassificada(); }} />}
+        aoSalvo={aberto => { if (aberto) setOutros(null); void aoClassificada(); }} />}
     </div>
   );
 }
@@ -372,14 +378,14 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
  *  `cartaMontada` (#954, parte D): a obra tem o texto da carta cadastrado; a carta da revisao e' montada na Planilha e
  *  carta, e a caixa nao pede a assinada. */
 function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
-  medicaoId: number; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
+  medicaoId: number; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: (aberto: boolean) => void;
 }) {
   const p = useId();
   const { agir, erro, ocupado } = useAgirLocal();
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState(vigente.periodo_inicio);
-  const [fim, setFim] = useState(vigente.periodo_fim);
+  const [fimDoPeriodo, setFimDoPeriodo] = useState(vigente.periodo_fim);
   const [valor, setValor] = useState(digitosParaBrl(String(vigente.valor_pedido_centavos)));
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
@@ -394,17 +400,8 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
     setTentou(true);
     if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
     if (erros.oficio || !planilha) return;
-    const fd = new FormData();
-    fd.append("motivo", motivo.trim());
-    fd.append("periodo_inicio", inicio);
-    fd.append("periodo_fim", fim);
-    fd.append("valor", valor);
-    if (oficio && !cartaMontada) fd.append("oficio", oficio);
-    fd.append("planilha", planilha);
-    // a resposta se perdeu: a versao seguinte, com este motivo, e' ela
-    const entrou = async () => (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas.find(x => x.versao === vigente.versao + 1 && x.motivo === motivo.trim());
-    const ok = await agir(() => envio.enviar<unknown>(`/api/medicoes/${medicaoId}/planilhas`, fd, entrou), `${rotuloVersao(vigente.versao + 1)} registrada.`);
-    if (ok) aoRegistrada();
+    await agir(fim => registrarRevisao(envio, medicaoId, vigente, { motivo, inicio, fim: fimDoPeriodo, valor, oficio: cartaMontada ? null : oficio, planilha }, fim),
+      `${rotuloVersao(vigente.versao + 1)} registrada.`, { depois: aoRegistrada });
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
     <CampoRotulo rotulo={rotulo} obrigatorio erro={mostra(k)}>
@@ -433,7 +430,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
           </Campo>
           <Campo rotulo="até" id={`${p}-fim`}>
             <input id={`${p}-fim`} name="periodo_fim" type="date" className="k-campo__entrada" autoComplete="off" required
-              value={fim} onChange={ev => setFim(ev.target.value)} />
+              value={fimDoPeriodo} onChange={ev => setFimDoPeriodo(ev.target.value)} />
           </Campo>
           <Campo rotulo="Valor solicitado" id={`${p}-valor`}>
             <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
@@ -508,7 +505,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   const [ancoras, setAncoras] = useState(false);
   const [aceitando, setAceitando] = useState(false);
   const boletim = useAgirLocal();
-  const aceite = useAgirLocal(() => { setAceitando(false); aoMudar(); });
+  const aceite = useAgirLocal(aoMudar);
 
   const esperando = m.estado === "planilha_enviada";
   const ehFeito = feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado);
@@ -547,7 +544,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
         </Bloco>
         {edita && novo && (
           <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} titulo="Boletim novo" id="form-boletim"
-            focar aoCancelar={() => setNovo(false)} aoConcluir={() => { setNovo(false); aoMudar(); }} />
+            focar aoCancelar={() => setNovo(false)} aoConcluir={aberto => { if (aberto) setNovo(false); aoMudar(); }} />
         )}
         {processo}
         {/* #957: as respostas da nota chegam depois da Analise */}
@@ -575,7 +572,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
       {caixa === "revisao" && vigente ? (
         <CaixaRevisao medicaoId={m.id} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
           aoVoltar={() => setCaixa("boletim")}
-          aoRegistrada={() => { setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
+          aoRegistrada={aberto => { if (aberto) setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
       ) : edita ? (
         <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} id="form-boletim" focar={focarBoletim}
           sub="Registre assim que o órgão aprovar; a medição passa a Espelhos (responsável: Lotufo)"
@@ -585,7 +582,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
       ) : null}
       <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoUsar={setUsando} aoClassificada={classificada} />
       {usando && <JanelaUsarVersao medicaoId={m.id} planilha={usando} aoFechar={() => setUsando(null)}
-        aoUsada={() => { setUsando(null); void classificada(); }} />}
+        aoUsada={aberto => { if (aberto) setUsando(null); void classificada(); }} />}
       <Rodape lado={<Nota>Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.</Nota>}>
         <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>
       </Rodape>

@@ -6,6 +6,7 @@ import { api, apiForm } from "./api";
 import { Link } from "./Link";
 import { DA_PLANILHA, DO_ESPELHO, EXCECOES, type Metade } from "./medicao";
 import type { Medicao } from "./Medicoes";
+import type { FimDoPedido } from "./pedidoConferido";
 import Selo from "./Selo";
 import Falha from "./Falha";
 
@@ -16,9 +17,13 @@ import Falha from "./Falha";
 
 // `feito`: a frase de sucesso que a tela anuncia (role=status) quando a gravacao e' aceita.
 // `feito` pode depender da resposta da gravacao (issue #625: o boletim que foi tambem ao par)
-/** `opcoes.comemorar`: a confirmacao vem com a comemoracao curta (so' o fim do ciclo, o Recebido; #1012). */
-export type Agir = (fn: () => Promise<unknown>, feito?: string | ((resposta: unknown) => string),
-  opcoes?: { comemorar?: boolean }) => Promise<boolean>;
+/** O fim da gravacao, para quem a confere no servidor quando a resposta se perde (`usePedidoConferido`): o ato termina na hora ou
+ *  quando ele voltar. */
+export type FimDaGravacao = Required<Pick<FimDoPedido<unknown>, "feito" | "dizer">>;
+/** `opcoes.comemorar`: a confirmacao vem com a comemoracao curta (so' o fim do ciclo, o Recebido; #1012). `depois`: o que a tela
+ *  faz com o ato feito; segura o botao ate' acabar. `aberto` falso: quem clicou ja' tinha fechado o formulario. */
+export type Agir = (fn: (fim?: FimDaGravacao) => Promise<unknown>, feito?: string | ((resposta: unknown) => string),
+  opcoes?: { comemorar?: boolean; depois?: (aberto: boolean, resposta: unknown) => unknown }) => Promise<boolean>;
 
 // Valor para o campo de texto: "50.000,00" (sem "R$"), no formato que o parse_brl do servidor aceita.
 export function brlCampo(centavos: number | null): string {

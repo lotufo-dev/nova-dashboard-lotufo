@@ -307,20 +307,24 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     setAtos(n => n + 1);
     return Promise.all([carregar().catch(() => {}), protocolos.carregar(), envios.carregar()]);
   };
-  const agir: Agir = async (fn, mensagemFeito, opcoes) => {
+  const agir: Agir = async (fn, mensagemFeito, { comemorar, depois } = {}) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
-    try {
-      const resposta = await fn();
+    const terminar = async (resposta: unknown, aberto = true) => {
       gravou = true;
-      setAtos(n => n + 1);
-      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
-      await carregar();
-      await protocolos.carregar();
-      await envios.carregar();
-    } catch (e) {
-      if (gravou) setNaoRecarregou(true); else setErro(mensagemDeErro(e));
-    } finally { setSalvando(false); }
+      setErro(""); setAtos(n => n + 1);
+      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar });
+      try {
+        await carregar();
+        await protocolos.carregar();
+        await envios.carregar();
+      } catch { setNaoRecarregou(true); }
+      await depois?.(aberto, resposta);
+    };
+    try {
+      const resposta = await fn({ feito: terminar, dizer: setErro });
+      if (!gravou) await terminar(resposta);
+    } catch (e) { setErro(mensagemDeErro(e)); } finally { setSalvando(false); }
     return gravou;
   };
 

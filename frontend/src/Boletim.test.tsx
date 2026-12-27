@@ -1,11 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { demorar } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CaixaBoletim, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, useAgirLocal } from "./Boletim";
+import type { Agir } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 
 const { apiForm, api } = vi.hoisted(() => ({ apiForm: vi.fn(), api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiForm, api }));
@@ -188,23 +190,98 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(aoConcluir).not.toHaveBeenCalled();
   });
 
-  it("o boletim que entrou e ficou sem resposta vale como registrado, também com o aceite da diferença depois", async () => {
-    let gravado = false;
-    apiForm.mockImplementation(async (url: string, _fd: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void) => {
-      if (url.endsWith("/leitura")) return LIDA;
-      aoProgresso!({ enviados: 9, total: 9 }); gravado = true; throw new ApiErro(0, "Sem conexão com o servidor.");
+  describe("a resposta que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor."), MOTIVO = "glosa de itens não executados";
+    const SHA = "e16fa5d9b51928755db85b917f0297babaf22c7a47e97d9212adab56e61ba04e";       // do PDF
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    /** O servidor grava e, enquanto `cai` disser, a resposta se perde; `fora`: nem a leitura responde. */
+    function servidor(cai: (rota: string) => boolean = () => true) {
+      const s = { fora: false, boletins: [] as object[], aceita: null as object | null, pedidos: [] as string[], fora_ao_cair: false };
+      const gravar = (rota: string) => { s.pedidos.push(rota); if (cai(rota)) { s.fora = s.fora_ao_cair; throw QUEDA; } };
+      apiForm.mockImplementation(async (url: string, fd: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void) => {
+        if (url.endsWith("/leitura")) return LIDA;
+        aoProgresso!({ enviados: 9, total: 9 });
+        s.boletins.push({ id: 12 + s.boletins.length, tem_arquivo: true, sha256: SHA, valor_centavos: Number(String(fd.get("valor")).replace(/\D/g, "")),
+          atestado_em: fd.get("data"), numero_orgao: fd.get("numero_orgao"), meio: fd.get("meio") });
+        gravar("boletim");
+        return { id: 1, par: null };
+      });
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (s.fora) throw QUEDA;
+        if (url === "/api/medicoes/5") return { boletins: s.boletins, diferenca_aceita: s.aceita };
+        s.aceita = JSON.parse(op!.body as string);
+        gravar("diferença");
+        return { id: 3 };
+      });
+      return s;
+    }
+    async function responderA(diferenca: "Sim, aceitar" | RegExp) {
+      const r = montar();
+      soltarPdf(r.container);
+      await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+      fireEvent.click(screen.getByLabelText(diferenca));
+      if (diferenca === "Sim, aceitar") fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: MOTIVO } });
+      return r;
+    }
+    const recusa = () => screen.queryByRole("alert")?.textContent ?? "";
+    const segundo = () => act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+
+    it.each([false, true])("o boletim e o aceite entraram: o ato termina, sem gravar de novo (servidor fora depois da queda: %s)", async fora => {
+      const s = servidor();
+      s.fora_ao_cair = fora;
+      const { aoConcluir } = await responderA("Sim, aceitar");
+      await act(async () => registrar());
+      if (fora) {
+        expect(recusa()).toBe(SEM_RESPOSTA_DO_ENVIO);
+        s.fora = false;
+        await segundo();
+        await waitFor(() => expect(recusa()).toBe("O boletim foi registrado. Não foi possível confirmar se a diferença foi aceita. Sem conexão com o servidor."));
+        s.fora = false;
+        await segundo();
+      }
+      await waitFor(() => expect(aoConcluir.mock.calls.map(c => c[0])).toEqual([true]));
+      expect(await screen.findByText("Boletim registrado. Diferença aceita.")).toBeTruthy();
+      expect([s.pedidos, recusa(), (s.aceita as { justificativa: string }).justificativa]).toEqual([["boletim", "diferença"], "", MOTIVO]);
     });
-    api.mockImplementation(async (url: string) => (url !== "/api/medicoes/5" ? { id: 3 }
-      : { boletins: gravado ? [{ id: 12, tem_arquivo: true, valor_centavos: 1200001, atestado_em: "2026-08-10", numero_orgao: "7" }] : [] }));
-    const { container, aoConcluir } = montar();
-    soltarPdf(container);
-    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
-    fireEvent.click(screen.getByLabelText("Sim, aceitar"));
-    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "glosa de itens não executados" } });
-    registrar();
-    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
-    expect(await screen.findByText("Boletim registrado. Diferença aceita.")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+
+    it("corrigir o valor e registrar de novo leva o valor corrigido", async () => {
+      const s = servidor(() => s.boletins.length < 2);
+      s.fora_ao_cair = true;
+      const { aoConcluir } = await responderA(/Não aceitar agora/);
+      await act(async () => registrar());
+      s.fora = false;
+      fireEvent.change(campo(/Valor aprovado/), { target: { value: "11.000,01" } });
+      await act(async () => registrar());
+      await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
+      expect(s.boletins.map(b => (b as { valor_centavos: number }).valor_centavos)).toEqual([1200001, 1100001]);
+      expect(recusa()).toBe("");
+    });
+
+    it("a correção que o servidor recusa diz que a primeira tentativa entrou", async () => {
+      const s = servidor();
+      s.fora_ao_cair = true;
+      await responderA(/Não aceitar agora/);
+      await act(async () => registrar());
+      s.fora = false;
+      apiForm.mockRejectedValue(new ApiErro(422, "Medição cancelada: não recebe boletim"));
+      fireEvent.change(campo(/Valor aprovado/), { target: { value: "11.000,01" } });
+      await act(async () => registrar());
+      await waitFor(() => expect(recusa()).toContain(`Medição cancelada: não recebe boletim. ${JA_ENTROU}`));
+    });
+
+    it("quem fechou o formulário não leva o aceite junto: o boletim fica com a diferença não aceita", async () => {
+      const s = servidor();
+      s.fora_ao_cair = true;
+      const { rerender } = await responderA("Sim, aceitar");
+      await act(async () => registrar());
+      rerender(<ProvedorMensagens><p>Outro passo</p></ProvedorMensagens>);
+      s.fora = false;
+      await segundo();
+      expect(await screen.findByText('Boletim registrado. A diferença ficou "não aceita".')).toBeTruthy();
+      expect(s.pedidos).toEqual(["boletim"]);
+    });
   });
 
   it("registrado, o botão só volta com a página relida: o segundo clique não registra outro boletim", async () => {
@@ -297,7 +374,7 @@ describe("JanelaBoletim (Mais ações, obra sem o passo Análise)", () => {
 
   it("o mesmo formulário na janela, com o agir e o erro da página; gravado, fecha", async () => {
     apiForm.mockImplementation(async (url: string) => (url.endsWith("/leitura") ? { ...LIDA, campos: { ...LIDA.campos, valor_centavos: 1234567 } } : { id: 1 }));
-    const agir = vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
+    const agir = vi.fn<Agir>(async (fn, _feito, op) => { await op?.depois?.(true, await fn()); return true; });
     const aoFechar = vi.fn();
     const { rerender } = render(<JanelaBoletim m={M} titulo="7ª medição" obra="001/2026 · Obra Alfa" salvando={false} agir={agir}
       aoFechar={aoFechar} erro="" />);
@@ -332,7 +409,7 @@ describe("JanelaAceiteDiferenca (issue #288)", () => {
 
   it("o motivo de 10+ caracteres é obrigatório; aceita e fecha", async () => {
     api.mockResolvedValue({ id: 1 });
-    const agir = vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
+    const agir = vi.fn<Agir>(async (fn, _feito, op) => { await op?.depois?.(true, await fn()); return true; });
     const aoFechar = vi.fn();
     render(<JanelaAceiteDiferenca m={COM_BOLETIM} salvando={false} agir={agir} aoFechar={aoFechar} erro="" />);
     const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
@@ -346,6 +423,35 @@ describe("JanelaAceiteDiferenca (issue #288)", () => {
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/5/diferenca-aceita");
     expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados" });
+  });
+
+  // dizia "Sem conexão com o servidor", com a diferença aceita
+  it("a resposta que se perde: aceita no servidor, a janela fecha; sem ele, diz que não sabe", async () => {
+    const NoPassoFeito = ({ aoFechar }: { aoFechar: () => void }) => {
+      const l = useAgirLocal();
+      return <JanelaAceiteDiferenca m={COM_BOLETIM} salvando={l.ocupado} agir={l.agir} aoFechar={aoFechar} erro={l.erro} />;
+    };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let aceita: object | null = null, fora = true;
+      api.mockImplementation(async (_url: string, op?: RequestInit) => {
+        if (op) aceita = JSON.parse(op.body as string);
+        if (op || fora) throw new ApiErro(0, "Sem conexão com o servidor.");
+        return { diferenca_aceita: aceita };
+      });
+      const aoFechar = vi.fn();
+      render(<ProvedorMensagens><NoPassoFeito aoFechar={aoFechar} /></ProvedorMensagens>);
+      const janela = within(screen.getByRole("dialog", { name: "Aceitar a diferença" }));
+      fireEvent.change(janela.getByLabelText(/^Motivo/), { target: { value: "glosa de itens não executados" } });
+      await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Aceitar a diferença" })); });
+      expect(janela.getByRole("alert").textContent).toBe("Não foi possível confirmar se a diferença foi aceita. Sem conexão com o servidor.");
+      expect(aoFechar).not.toHaveBeenCalled();
+      fora = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+      expect(aoFechar).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Diferença aceita.")).toBeTruthy();
+      expect(api.mock.calls.filter(c => c[1])).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("enquanto grava, não dá para cancelar", () => {
