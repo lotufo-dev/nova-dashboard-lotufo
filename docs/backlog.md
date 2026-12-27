@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-27 Remover sem Desfazer (#1046): o link do OneDrive no Envio da nota (`EnvioNotaTa.tsx`), o documento que o órgão exige (`PassoPlanilha.tsx`) e o arquivo das cartas da medição (`CartasDaMedicao.tsx`) saem no primeiro clique e só voltam sendo anexados de novo. Falta a rota de desfazer no servidor, como a de `protocolos/{id}/pecas`.
 - 2026-12-26 Código invisível da montagem (`carta.marca_da_montagem`, `assinatura._MARCA`): ainda não foi visto num PDF devolvido pelo DocuSign de verdade. Conferir no primeiro assinado depois do deploy; se o DocuSign não o guardar, toda carta certa aparece como divergente (aviso, não trava), e a âncora `#ass-diretoria#` serve de testemunha para só acusar quando ela veio e o código não.
 - 2026-12-26 Tratamento do fiscal corrigido no cadastro (Senhor para Senhora): "Montar de novo" na mesma medição ainda traz o vocativo da carta anterior; a medição seguinte já sai certa (`cartas_medicao.estado`).
 - 2026-12-16 Processo de aditivo "só no SIGA" em Pedidos e cartas (#1082, `siga.aditivos_sem_carta`): sai da lista só quando uma carta registrada cita o código no nº do protocolo. O pedido de prazo enviado pelo sistema por e-mail, o do cadastro e o aditivo aberto pelo próprio órgão ficam na lista; falta ligar o processo ao pleito (ou dispensar com motivo). O encerrado no SIGA também continua.
