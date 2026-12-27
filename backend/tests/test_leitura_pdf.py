@@ -938,6 +938,28 @@ def test_leitor_que_morre_com_o_pdf_na_mao_vira_recusa_e_o_pdf_nao_vai_a_outro(p
     assert _na_hora(programas) == 0 and len(programas) == 2 + 1       # so' um leitor se perdeu
 
 
+@pytest.mark.parametrize("pronto", [True, False])
+def test_programa_que_ja_morreu_quando_o_servidor_olha_vira_recusa(monkeypatch, request, pronto):
+    """No Windows o cano que o outro lado ja' fechou faz o `poll` levantar BrokenPipeError (PeekNamedPipe), em vez de deixar
+    o fim do cano para o `recv`. Com o leitor ja' aberto a morte pode vir antes da olhada: e' a mesma recusa, nao um 500."""
+    import multiprocessing
+    if pronto:
+        request.getfixturevalue("leitores")
+    canos = multiprocessing.get_context("spawn").Pipe(duplex=False)
+    olhar = type(canos[0]).poll
+    for cano in canos:
+        cano.close()
+
+    def como_no_windows(cano, prazo=0.0):
+        if prazo != leitura_pdf.TEMPO_LIMITE_S:        # a chamada ao leitor e a espera de ele nascer
+            return olhar(cano, prazo)
+        olhar(cano, prazo)
+        raise BrokenPipeError(109, "The pipe has been ended")
+    monkeypatch.setattr(type(canos[0]), "poll", como_no_windows)
+    with pytest.raises(leitura_pdf.TextoInadequado, match="falhou"):
+        leitura_pdf.com_limite(b"%PDF-1.4", "morrer")
+
+
 def test_leituras_ao_mesmo_tempo_recebem_cada_uma_a_sua_resposta(monkeypatch, leitores):
     import threading
     from tests.conftest import _pdf_com_texto

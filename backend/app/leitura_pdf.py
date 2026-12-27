@@ -989,11 +989,11 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
             envia.close()      # so' o filho escreve (o pronto ja' recebeu o PDF): e' o que faz o `recv` ver o fim do cano
             if ate is not None:
                 limite = restante()       # depois do `spawn`: o tempo dele sai do prazo
-            if not recebe.poll(limite):
-                raise LeituraDemorou(_DEMOROU.format(s=int(limite)))
             try:
+                if not recebe.poll(limite):
+                    raise LeituraDemorou(_DEMOROU.format(s=int(limite)))
                 resposta = recebe.recv()
-            except EOFError:              # o filho morreu sem responder
+            except (EOFError, BrokenPipeError):       # o filho morreu sem responder (no Windows quem diz pode ser o `poll`)
                 resposta = None
             proc.join(2.0 if ate is None else min(2.0, restante()))
         finally:
