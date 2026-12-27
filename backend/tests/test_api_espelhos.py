@@ -1,9 +1,10 @@
 import hashlib
+import json
 import re
 import threading
 
 import pytest
-from app import auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes
+from app import auth, cadastro_aplicar, correio, db, dinheiro, espelhos, graph, medicoes
 from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
                                       marca_final_falha, sempre_travado)
 from tests.test_cadastro_aplicar import _cad_com_espelho
@@ -117,6 +118,33 @@ def test_aprovado_que_mudou_segura_o_envio_ate_a_confirmacao(client_admin, ambie
     r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 180003}})
     assert r.status_code == 200, r.text
     assert len(falso.enviados) == 1
+
+
+@pytest.mark.parametrize("sem_a_marca_final", [False, True])
+def test_o_envio_confirmado_com_o_valor_de_antes_fica_na_auditoria(client_admin, ambiente_api, monkeypatch, sem_a_marca_final):
+    """Com que valor o espelho saiu e qual aprovado a pessoa viu ao confirmar; tambem no envio cujo registro se conclui
+    depois. O envio sem diferenca nao diz nada disso."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    mid, valor = d["medicoes"][0]["id"], d["entradas"]["medicao"]
+    _aprovar(client_admin, mid, "1.900,01")
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    if sem_a_marca_final:
+        marca_final_falha(monkeypatch)
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 190001}})
+    assert r.status_code == (500 if sem_a_marca_final else 200), r.text
+    if sem_a_marca_final:
+        concluir_o_registro(client_admin, "espelhos", eid)
+    else:
+        _aprovar(client_admin, mid, dinheiro.format_brl(valor).removeprefix("R$ "))      # o aprovado volta ao do espelho
+        c = db.get_conn()
+        c.execute("UPDATE envios SET enviado_em=datetime(enviado_em,'-1 day')"); c.commit(); c.close()
+        assert client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True}).status_code == 200
+    c = db.get_conn()
+    primeiro, *resto = [json.loads(r[0]) for r in c.execute("SELECT depois FROM audit_log WHERE acao='espelho.enviar' ORDER BY id")]
+    c.close()
+    assert primeiro["aprovado_mudou"] == [{"medicao_id": mid, "espelho_centavos": valor, "aprovado_centavos": 190001}]
+    assert ["aprovado_mudou" in x for x in resto] == ([] if sem_a_marca_final else [False])
 
 
 def test_dois_envios_com_o_aprovado_mudado_confirmado_so_um_sai(client_admin, ambiente_api, monkeypatch):

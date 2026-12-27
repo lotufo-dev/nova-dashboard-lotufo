@@ -914,6 +914,8 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
         mudou = aprovado_mudou(conn, agora)
         if any((aprovado_visto or {}).get(x["medicao_id"]) != x["aprovado_centavos"] for x in mudou):
             raise AprovadoMudou(mudou)
+        # com que valor o espelho saiu, e qual aprovado a pessoa viu ao confirmar: fica na auditoria do envio
+        marca = {"aprovado_mudou": [{k: x[k] for k in ("medicao_id", "espelho_centavos", "aprovado_centavos")} for x in mudou]}
         anexos = []
         for a in d["arquivos"]:
             rel = conn.execute("SELECT arquivo FROM medicao_documentos WHERE id=?",
@@ -923,14 +925,14 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
             raise ValueError("anexos acima do limite do e-mail; divida o envio")
         # Envia e SO' ENTAO registra (correio.enviar_e_registrar): falha de envio nao muda nada.
         envio_id = correio.enviar_e_registrar(conn, usuario, "espelho", para, copia, assunto, _html(corpo), anexos,
-                                              cco=cco, reserva=("espelhos", [espelho_id]))
+                                              cco=cco, reserva=("espelhos", [espelho_id]), marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, "espelhos", espelho_id)    # nada saiu: destrava e sobe o erro
         raise
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
-        marcar_enviado(conn, usuario["id"], envio_id, [espelho_id], {})
+        marcar_enviado(conn, usuario["id"], envio_id, [espelho_id], marca)
     return envio_id
 
 
@@ -950,7 +952,8 @@ def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: 
             notas.fechar_se_completa(conn, usuario_id, m["id"])
         conn.execute("UPDATE espelhos SET envio_id=? WHERE id=?", (envio_id, espelho_id))
         auditoria.registrar(conn, usuario_id, "espelho.enviar", "espelho", espelho_id, None,
-                            {"envio_id": envio_id, "medicoes": [m["id"] for m in d["medicoes"]]})
+                            {"envio_id": envio_id, "medicoes": [m["id"] for m in d["medicoes"]],
+                             **({"aprovado_mudou": marca["aprovado_mudou"]} if marca.get("aprovado_mudou") else {})})
 
 
 # --- envio ao faturamento feito por fora (issue #798) ----------------------------------------------------------
