@@ -52,12 +52,12 @@ export function useLeitura<T>(url: string | null, vigiar?: Vigiar) {
     const antes = vigiar ? lembrar<T>(url) : undefined;
     if (antes) setDados(antes); else setLendo(true);
     setErro("");      // a falha de outro endereco (a competencia anterior do Mes) nao fica na tela
-    const leitura = api<T>(url)
+    const ler = () => api<T>(url)
       .then(d => { if (vivo) { setDados(d); setErro(""); } })
       // a conferencia que falhou: o numero de antes sai, para a falha aparecer
       .catch(e => { if (vivo) { if (antes) setDados(null); setErro(mensagemDeErro(e)); } })
       .finally(() => { if (vivo) setLendo(false); });
-    if (antes) vigiar?.(leitura);
+    if (antes && vigiar) vigiar(ler); else void ler();
     return () => { vivo = false; };
   }, [url, vez, vigiar]);
   const tentar = useCallback(() => { setErro(""); setVez(v => v + 1); }, []);

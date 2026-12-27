@@ -12,6 +12,7 @@ import { esquecer, lembrar } from "./memoria";
 import { piscouEsqueleto } from "./memoriaTeste";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import { ir } from "./rota";
+import { medirAbertura, type Medida, SILENCIO_MS, zerarPedidos } from "./velocidade";
 
 // A memoria das listas (memoria.ts) com o api.ts de verdade: o fetch e' que e' simulado. Obras e valores inventados.
 
@@ -286,5 +287,29 @@ describe("a Fila com a memória", () => {
     await act(async () => { nova.soltar(responde(fila("Ponte Alfa"))); });
     expect(tabela()?.textContent).toContain("Ponte Alfa");
     expect(document.body.textContent).not.toContain("Hospital Beta");
+  });
+
+  it("o registro de velocidade (#1044) conta a volta até a lista aparecer, e à parte até o servidor responder", async () => {
+    const medir = async () => {
+      const lenta = segurar(), enviar = vi.fn<(m: Medida) => void>();
+      servidor({ [FILA]: lenta.rota });
+      abrir();
+      medirAbertura("medicoes/fila", "navegacao", enviar);
+      act(() => { vi.advanceTimersByTime(400); });
+      await act(async () => { lenta.soltar(responde(fila("Ponte Alfa", "Hospital Beta"))); await vi.advanceTimersByTimeAsync(SILENCIO_MS + 50); });
+      cleanup();
+      expect(enviar).toHaveBeenCalledTimes(1);
+      return enviar.mock.calls[0][0];
+    };
+    zerarPedidos();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame"] });
+    const primeira = await medir();
+    expect(primeira.abrir_ms).toBeGreaterThanOrEqual(400);
+    const volta = await medir();
+    expect(volta.abrir_ms).toBeLessThan(50);
+    expect(volta.dados_ms).toBeGreaterThanOrEqual(400);
+    // sem a resposta de antes, a volta e' uma abertura como outra qualquer
+    esquecer();
+    expect((await medir()).abrir_ms).toBeGreaterThanOrEqual(400);
   });
 });

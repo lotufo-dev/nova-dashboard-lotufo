@@ -525,9 +525,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     }
   }, []);
   useEffect(() => {
-    const deAntes = lembrar("/api/siga");
-    const leitura = carregar();
-    if (deAntes) vigiar(leitura);
+    if (lembrar("/api/siga")) vigiar(carregar); else void carregar();
   }, [carregar, vigiar]);
   const comRobo = dados !== null && roboAtivo(dados.robo);
   useEffect(() => {

@@ -56,8 +56,8 @@ export default function Documentos({ pagina, busca, ir, usuario }: { pagina: Pag
   const tentar = useCallback(() => {
     const deAntes = lembrar("/api/documentos");
     if (!deAntes) setLeitura(l => ({ estado: "lendo", painel: l.painel }));
-    const conferencia = carregar().catch(() => setLeitura(l => ({ estado: "erro", painel: l.painel })));
-    if (deAntes) vigiar(conferencia);
+    const ler = () => carregar().catch(() => setLeitura(l => ({ estado: "erro", painel: l.painel })));
+    if (deAntes) vigiar(ler); else void ler();
   }, [carregar, vigiar]);
   useEffect(() => { tentar(); }, [tentar]);
 

@@ -83,20 +83,20 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
     const caminho = rotaDoEmAberto(o);
     const deAntes = inicial<RespostaEmAberto>(caminho);
     setEmAberto({ obra: o, leitura: deAntes });
-    const leitura = api<RespostaEmAberto>(caminho)
+    const ler = () => api<RespostaEmAberto>(caminho)
       .then(dado => setEmAberto(a => {
         if (a?.obra !== o) return a;
         const l = lida(a.leitura, dado);
         return l === a.leitura ? a : { obra: o, leitura: l };
       }))
       .catch(erro => setEmAberto(a => (a && a.obra === o ? { obra: o, leitura: { estado: "erro", erro } } : a)));
-    if (deAntes.estado === "ok") vigiar(leitura);
+    if (deAntes.estado === "ok") vigiar(ler); else void ler();
   }, [vigiar]);
   const lerFechamento = useCallback(() => {
     const deAntes = inicial<RespostaFechamento>("/api/fechamento");
     setFech(deAntes);
-    const leitura = api<RespostaFechamento>("/api/fechamento").then(dado => setFech(l => lida(l, dado))).catch(erro => setFech({ estado: "erro", erro }));
-    if (deAntes.estado === "ok") vigiar(leitura);
+    const ler = () => api<RespostaFechamento>("/api/fechamento").then(dado => setFech(l => lida(l, dado))).catch(erro => setFech({ estado: "erro", erro }));
+    if (deAntes.estado === "ok") vigiar(ler); else void ler();
   }, [vigiar]);
 
   useEffect(() => {

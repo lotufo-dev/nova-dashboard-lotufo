@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { conferir } from "./velocidade";
 
 // A MEMORIA DAS LISTAS: a ultima resposta de cada tela de lista fica nesta aba. A tela abre com ela, faz ao servidor a
 // mesma pergunta de sempre e troca o que mudou; voltar a' lista deixa de passar pelo esqueleto. So' as listas (LISTAS): a
@@ -82,13 +83,14 @@ export function useConferindo(demorada = false): boolean {
   return ha;
 }
 
-export type Vigiar = (conferencia: Promise<unknown>) => void;
+/** Faz a conferencia (`ler`, que sai na hora) e a acompanha ate' o fim. */
+export type Vigiar = (ler: () => Promise<unknown>) => void;
 export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: Vigiar] {
   const blocos = useRef(new Set<HTMLElement>());
   const demoradas = useRef(0);
   const encerrar = useRef(new Set<() => void>());
   const bloco = useCallback((el: HTMLElement | null) => { if (el) blocos.current.add(el); }, []);
-  const vigiar = useCallback((conferencia: Promise<unknown>) => {
+  const vigiar = useCallback((ler: () => Promise<unknown>) => {
     const mudar = (n: 1 | -1) => {
       demoradas.current += n;
       for (const el of blocos.current) {
@@ -111,7 +113,7 @@ export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: 
       avisar();
     };
     encerrar.current.add(fim);
-    conferencia.then(fim, fim);
+    conferir(ler).then(fim, fim);
   }, []);
   useEffect(() => { const minhas = encerrar.current; return () => { for (const fim of [...minhas]) fim(); }; }, []);
   return [bloco, vigiar];

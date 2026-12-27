@@ -267,12 +267,12 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
 
   useEffect(() => {
     let vivo = true;
-    const deAntes = lembrar("/api/contratos") ?? lembrar("/api/diretoria");
     setErro("");
-    const obras = api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
+    const obras = () => api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
       .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } });
-    const farol = api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); });
-    if (deAntes) vigiar(Promise.all([obras, farol]));
+    const farol = () => api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); });
+    if (lembrar("/api/contratos")) vigiar(obras); else void obras();
+    if (lembrar("/api/diretoria")) vigiar(farol); else void farol();
     return () => { vivo = false; };
   }, [tentativa, vigiar]);
   useEffect(() => { document.title = "Obras · grupolotufo"; }, []);
