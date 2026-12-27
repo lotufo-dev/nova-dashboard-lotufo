@@ -564,6 +564,32 @@ describe("SigaPagina: Acompanhar processo", () => {
     expect(ir).toHaveBeenCalledWith({ tela: "siga-processo", id: 4 });
   });
 
+  it("a medição que já tem outro processo vem marcada, no fim, e pede a confirmação antes de acompanhar", async () => {
+    const m = (id: number, titulo: string, processos: { id: number; numero: string | null }[] = []) => ({ id, titulo, competencia: "2026-11", estado: "planilha_enviada", processos });
+    await abrir({ "/api/siga/obras/8/medicoes": [m(9, "9ª Medição", [{ id: 4, numero: "SEC-PRO-2026/00109" }]), m(10, "10ª Medição")], "/api/siga/processos-avulsos": { id: 60 } });
+    fireEvent.change(link(), { target: { value: "NOVO77777" } });
+    fireEvent.click(within(janela()).getByRole("radio", { name: "Medições" }));
+    fireEvent.click(within(janela()).getByRole("button", { name: /Escolha a obra/ }));
+    fireEvent.click(within(janela()).getByRole("option", { name: /Obra Beta/ }));
+    const lista = await within(janela()).findByRole("combobox", { name: /Medição/ }) as HTMLSelectElement;
+    expect([...lista.options].map(o => o.textContent)).toEqual(["Escolha a medição em aberto", "10ª Medição · nov/2026",
+      "9ª Medição · nov/2026 · já vinculada ao SEC-PRO-2026/00109"]);
+    fireEvent.change(lista, { target: { value: "9" } });
+    expect(within(janela()).getByText(/já está vinculada ao processo/).textContent)
+      .toBe("A 9ª Medição já está vinculada ao processo SEC-PRO-2026/00109. Ao acompanhar, ela fica vinculada aos dois processos.");
+    expect(acompanhar().disabled).toBe(true);
+    const caixa = () => within(janela()).getByRole("checkbox", { name: /Conferido/ }) as HTMLInputElement;
+    fireEvent.click(caixa());
+    expect(acompanhar().disabled).toBe(false);
+    // trocar de medicao desfaz a confirmacao
+    fireEvent.change(lista, { target: { value: "10" } });
+    expect(within(janela()).queryByRole("checkbox", { name: /Conferido/ })).toBeNull();
+    expect(acompanhar().disabled).toBe(false);
+    fireEvent.change(lista, { target: { value: "9" } });
+    expect(caixa().checked).toBe(false);
+    expect(acompanhar().disabled).toBe(true);
+  });
+
   it("obra sem medição em aberto: a janela diz e não deixa acompanhar", async () => {
     await abrir({ "/api/siga/obras/8/medicoes": [] });
     fireEvent.change(link(), { target: { value: "NOVO77777" } });

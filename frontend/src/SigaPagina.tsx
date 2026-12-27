@@ -3,6 +3,7 @@ import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
+import { ConfirmarOutroProcesso, outrosProcessos, rotuloDaMedicao, semProcessoAntes } from "./medicaoComOutroProcesso";
 import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
@@ -11,7 +12,7 @@ import {
   unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
 import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
-import { fmtData, fmtHora, fmtMesAno, hojeLocal, diaLocal } from "./tempo";
+import { fmtData, fmtHora, hojeLocal, diaLocal } from "./tempo";
 import "./ta-siga.css";
 
 // A tela SIGA no kit (04/12/2026, prototipo aprovado siga/final-kit): "onde esta' cada processo e qual esta' parado ha'
@@ -184,7 +185,9 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   const [link, setLink] = useState("");
   const [categoria, setCategoria] = useState<Categoria | "">("");
   const [obra, setObra] = useState<Escolha>(undefined);
-  const [medicao, setMedicao] = useState("");
+  const [medicao, trocarMedicao] = useState("");
+  const [confirma, setConfirma] = useState(false);
+  const setMedicao = (v: string) => { trocarMedicao(v); setConfirma(false); };
   const [complemento, setComplemento] = useState("");
   const [obras, setObras] = useState<ObraLista[] | null>(null);
   const [obrasErro, setObrasErro] = useState(false);
@@ -217,7 +220,9 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   const obraEscolhida = typeof obra === "number" ? obras?.find(o => o.id === obra) ?? null : null;
   const medicoesDaObra = medicoes && medicoes.obra === obra ? medicoes.lista : null;
   const semMedicao = categoria === "medicoes" && medicoesDaObra !== null && medicoesDaObra.length === 0;
-  const tituloMedicao = medicoesDaObra?.find(m => String(m.id) === medicao)?.titulo ?? null;
+  const escolhida = categoria === "medicoes" ? medicoesDaObra?.find(m => String(m.id) === medicao) ?? null : null;
+  const tituloMedicao = escolhida?.titulo ?? null;
+  const pedeConfirmacao = outrosProcessos(escolhida) !== null;
   const previa = previaDoNome(categoria, obraEscolhida ? nomeDaObra(obraEscolhida) : null, tituloMedicao, complemento);
 
   const falta: string[] = [];
@@ -226,6 +231,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   if (categoria && categoria !== "outros" && typeof obra !== "number") falta.push("a obra");
   if (categoria === "outros" && obra === undefined) falta.push("a obra (ou Sem obra)");
   if (categoria === "medicoes" && !semMedicao && !medicao) falta.push("a medição");
+  if (pedeConfirmacao && !confirma) falta.push("a confirmação da medição");
   if (categoria === "outros" && obra === null && !complemento.trim()) falta.push("o complemento");
   const desligado = falta.length > 0 || gravando || existente !== null || semMedicao;
 
@@ -365,12 +371,13 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
             <div className="k-campo__controle">
               <select id="sg-j-med" className="k-campo__entrada" value={medicao} onChange={ev => setMedicao(ev.target.value)}>
                 <option value="">Escolha a medição em aberto</option>
-                {medicoesDaObra.map(m => <option key={m.id} value={m.id}>{m.titulo}{m.competencia ? ` · ${fmtMesAno(m.competencia)}` : ""}</option>)}
+                {semProcessoAntes(medicoesDaObra).map(m => <option key={m.id} value={m.id}>{rotuloDaMedicao(m)}</option>)}
               </select>
               <IconeKit nome="baixo" className="k-campo__icone" />
             </div>
           </div>
         ))}
+        {pedeConfirmacao && escolhida && <ConfirmarOutroProcesso id="sg-j-confirma" m={escolhida} ato="Ao acompanhar" confirma={confirma} aoMudar={setConfirma} />}
         {categoria && categoria !== "medicoes" && (
           <div className={`k-campo${prefixo ? " sg-compl" : ""}`} style={prefixo ? { ["--sg-prefixo" as string]: `${prefixo.length}ch` } : undefined}>
             <label className="k-campo__rotulo" htmlFor="sg-j-compl">Complemento {complementoObrigatorio

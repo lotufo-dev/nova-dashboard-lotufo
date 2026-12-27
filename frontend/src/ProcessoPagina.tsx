@@ -5,6 +5,7 @@ import { ROTULO_DA_ACAO, type Acao } from "./filaMedicoes";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
+import { ConfirmarOutroProcesso, outrosProcessos, rotuloDaMedicao, semProcessoAntes } from "./medicaoComOutroProcesso";
 import { ROTULO_ESTADO } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
@@ -323,10 +324,8 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
   }, [categoria, obra, p.id]);
 
   const daObra = medicoes?.obra === obra ? medicoes.lista : [];
-  // as que ja' tem outro processo vao para o fim, com o numero dele
-  const ordenadas = [...daObra.filter(m => !m.processos.length), ...daObra.filter(m => m.processos.length)];
   const escolhida = daObra.find(m => String(m.id) === medicao) ?? null;
-  const outro = categoria === "medicoes" && escolhida?.processos.length ? escolhida.processos.map(x => x.numero ?? `nº ${x.id}`).join(", ") : null;
+  const outro = categoria === "medicoes" && outrosProcessos(escolhida) !== null;
   const obraEscolhida = obras.find(o => String(o.id) === obra) ?? null;
   const previa = previaDoNome(categoria, obraEscolhida ? nomeDaObra(obraEscolhida) : null, escolhida?.titulo ?? null, complemento)
     ?? (complemento.trim() || `${(p.nome ?? "").slice(0, 60)}…`);
@@ -378,10 +377,9 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
           {categoria === "medicoes"
             ? campoLista("processo-f-med", "Medição", medicao, v => { setMedicao(v); setConfirma(false); setErros(x => ({ ...x, medicao: undefined, confirma: undefined })); },
               <><option value="">{obra ? "Escolha a medição" : "Escolha a obra antes"}</option>
-                {ordenadas.map(m => {
+                {semProcessoAntes(daObra).map(m => {
                   const marca = proposta && m.id === proposta.id ? ` (proposta${m.estado === "recebida" ? ", já recebida" : ""})` : p.medicao_id === m.id ? " (vinculada)" : "";
-                  const ja = m.processos.length ? ` · já vinculada ao ${m.processos.map(x => x.numero ?? `nº ${x.id}`).join(", ")}` : "";
-                  return <option key={m.id} value={m.id}>{m.titulo}{m.competencia ? ` · ${fmtMesAno(m.competencia)}` : ""}{marca}{ja}</option>;
+                  return <option key={m.id} value={m.id}>{rotuloDaMedicao(m, marca)}</option>;
                 })}</>,
               { obrig: true, desab: !obra, erro: erros.medicao, largo: true, ajuda: "As medições abertas da obra, mais a proposta ou a já vinculada." })
             : (
@@ -393,22 +391,8 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
                   <span className="k-campo__contador">{complemento.length}/100</span></div>
               </div>
             )}
-          {outro && escolhida && (
-            <div className="k-form__largo k-pilha k-pilha--2">
-              <div className="k-aviso k-aviso--alerta k-aviso--linha"><IconeKit nome="alerta" className="k-aviso__icone" />
-                <p className="k-aviso__texto">A <b>{escolhida.titulo}</b> já está vinculada ao processo <b>{outro}</b>. Ao salvar, ela fica vinculada aos dois processos.</p></div>
-              <fieldset className="k-form__conjunto" data-estado={erros.confirma ? "erro" : undefined}>
-                <legend className="k-so-leitor">Confirmação</legend>
-                <div className="k-form__opcoes k-form__opcoes--coluna">
-                  <label className="k-marcar"><input className="k-marcar__caixa" type="checkbox" checked={confirma} disabled={salvando}
-                    aria-invalid={erros.confirma ? true : undefined} aria-describedby={erros.confirma ? "processo-f-confirma-m" : undefined}
-                    onChange={ev => { setConfirma(ev.target.checked); setErros(x => ({ ...x, confirma: undefined })); }} />
-                    <span className="k-marcar__texto">Conferido: este processo também pertence à {escolhida.titulo}</span></label>
-                </div>
-                {erros.confirma && <p className="k-campo__mensagem" id="processo-f-confirma-m"><IconeKit nome="info" className="k-icone--14" />{erros.confirma}</p>}
-              </fieldset>
-            </div>
-          )}
+          {outro && escolhida && <ConfirmarOutroProcesso id="processo-f-confirma" m={escolhida} ato="Ao salvar" confirma={confirma} desligado={salvando} erro={erros.confirma}
+            aoMudar={v => { setConfirma(v); setErros(x => ({ ...x, confirma: undefined })); }} />}
           <div className="k-form__largo processo-previa">
             <p className="k-texto">Nome: <b>{previa}</b></p>
             {p.nome && <p className="k-form__nota">No SIGA: {p.nome}</p>}
