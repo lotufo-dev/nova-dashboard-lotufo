@@ -1427,10 +1427,12 @@ def _soltar_a_nota_de_antes(conn, usuario: dict, de: int, para: int, coligada: i
             auditoria.registrar(conn, usuario["id"], "nota.confirmacao", "nota_fiscal", n["id"],
                                 {"documento_id": documento_id, "confirmacao": n["confirmacao"], "valor_pdf": n["valor_pdf_centavos"]},
                                 {"documento_id": None, "confirmacao": "so_rm", "origem": "o PDF é o de outra nota"})
-        esperada = {e["nota_id"] for e in esperadas(conn, de)}
-        if de != para or (n["idmov"] is not None and esperada and n["id"] not in esperada):
-            if not (outra and n["idmov"] is not None and n["id"] in esperada):
-                _tirar_da_metade(conn, usuario, n["id"], de, str(n["numero_int"]))
+        espera = {e["valor"] for e in esperadas(conn, de)}
+        fica = n["idmov"] is not None and outra and (not espera or n["valor_centavos"] in espera)
+        estado = conn.execute("SELECT estado FROM medicoes WHERE id=?", (de,)).fetchone()[0]
+        # na mesma medicao, ja' no orgao, o vinculo do outro lancamento nao impede acertar este PDF: fica, e os avisos dizem dele
+        if not fica and (de != para or (n["idmov"] is not None and estado in ESTADOS_DA_NOTA)):
+            _tirar_da_metade(conn, usuario, n["id"], de, str(n["numero_int"]))
     return antes, trocou
 
 

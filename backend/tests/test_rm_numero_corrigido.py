@@ -855,6 +855,56 @@ def test_numero_digitado_que_nao_e_de_nota_nenhuma_se_acerta_soltando_o_pdf_de_n
     assert notas.a_validar(conn, mid) == [] and [d["numero_nf"] for d in protocolo._docs_nota(conn, [mid])] == ["3106"]
 
 
+@pytest.mark.parametrize("outra", ["lida", "digitada"])
+@pytest.mark.parametrize("ordem", [(3106, 3107), (3107, 3106)])
+def test_na_medicao_protocolada_o_pdf_digitado_que_o_aviso_pede_de_novo_e_aceito(conn, tmp_path, espelho_consorcio, _texto, ordem, outra):  # noqa: F811
+    """O RM trouxe cada nota com o numero da outra, e os PDFs entraram nos lancamentos trocados, com a medicao ja' no orgao.
+    Corrigido o RM, o aviso manda anexar de novo o PDF de cada uma. O lancamento que solta o PDF da vizinha continua ligado, porque
+    a medicao espera o valor dele, mesmo que o PDF da outra ainda ocupe a vaga: nada se recusa."""
+    mid = espelho_consorcio
+    s = dict(zip((3106, 3107), _saidas_da_empresa(conn, mid)))
+
+    def por(numero):
+        if numero == 3107 and outra == "lida":
+            _anexar_da_saida(conn, mid, _texto, s[numero], numero)
+        else:
+            r = _soltar_escaneada(conn, mid, _texto, numero)
+            notas.registrar_manual(conn, USUARIO, mid, r["documento_id"], numero, "2026-07-15", s[numero]["valor"])
+    trocadas = _duas(conn, mid, 3107, 3106)
+    _rodada(conn, tmp_path, trocadas[:1], [])
+    _protocolar(conn, mid, "2026-07-20")
+    por(3106)
+    _rodada(conn, tmp_path, trocadas, [])
+    por(3107)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert len(_avisos(conn, mid)) == 2 and all("anexe de novo o PDF de cada uma" in x for x in _avisos(conn, mid))
+    for numero in ordem:
+        por(numero)
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert _avisos(conn, mid) == [] and medicoes.detalhe(conn, mid)["estado"] == "protocolada" and len(_de(conn, mid)) == 2
+
+
+@pytest.mark.parametrize("protocolada", [False, True], ids=["antes do envio", "protocolada"])
+def test_o_lancamento_de_valor_que_a_medicao_nao_espera_so_se_desliga_antes_do_envio(conn, tmp_path, espelho_consorcio, _texto, protocolada):  # noqa: F811
+    """O lancamento de outra nota, de outro valor, entrou com o numero da 3106 e pegou o PDF digitado dela. Com o RM corrigido, digitar
+    a 3106 de novo solta o PDF. O vinculo que ele deu ao outro lancamento se desfaz antes do envio; na protocolada fica, para a
+    pessoa conferir, e nao impede o acerto da 3106."""
+    mid = espelho_consorcio
+    s = _saidas_da_empresa(conn, mid)[0]
+    r = _soltar_escaneada(conn, mid, _texto, 3106)
+    _digitar(conn, r, 3106, s["valor"])
+    if protocolada:
+        _protocolar(conn, mid, "2026-07-20")
+
+    def outro(numero):
+        return _nf(9, 12345.67, coligada=1, numero=f"{numero:09d}", centro_custo="5.001.001", emissao=EMISSAO)
+    _rodada(conn, tmp_path, [outro(3106)], [])
+    _rodada(conn, tmp_path, [outro(3180), *_duas(conn, mid, 3106)], [])
+    notas.registrar_manual(conn, USUARIO, mid, r["documento_id"], 3106, "2026-07-15", s["valor"])
+    assert _ativas(conn, 3106) == [(7, "confirmada", True)] and _ativas(conn, 3180) == [(9, "so_rm", False)]
+    assert (9 in [i for i, _ in _de(conn, mid)]) == protocolada
+
+
 def test_pdfs_digitados_cada_um_com_todos_os_dados_do_outro_se_acertam_mesmo_confirmados_no_rm(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
     """Numero, data e valor certos, no PDF errado: nada diverge, nem do espelho nem do RM. Quem percebe solta o PDF de novo, a tela
     oferece o formulario, e o outro volta a' lista, pedindo os dados. No PDF que o sistema leu nao ha' o que informar."""
