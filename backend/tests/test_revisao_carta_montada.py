@@ -266,6 +266,50 @@ def test_pacote_do_portal_depois_de_descartar_a_revisao_e_o_que_foi_ao_orgao(cli
     assert not _estado(cl, mid)["pronta"]["desatualizada"]
 
 
+def test_pacote_do_portal_volta_com_a_planilha_de_reajuste_que_a_revisao_descartada_trocou(client_admin, tmp_path, monkeypatch):
+    """A revisao do engano trocou o PDF da planilha e a planilha de reajuste. Descartada, valem os que foram ao orgao."""
+    import io
+    import zipfile
+
+    from app import cadastro_aplicar
+    from tests import test_cartas_montadas as T
+    monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
+    cad = T._cadastro(T.PECAS, carta_medicao=_carta())
+    cad["geral"]["cartas"] = {**T.CARTAS, "diretoria": T.DIRETORIA}
+    cad["orgaos"][0]["regras"]["canal"] = "portal"
+    c = db.get_conn()
+    cadastro_aplicar.aplicar(c, 1, cad)
+    cid = c.execute("SELECT id FROM contratos WHERE nome_curto='Obra SINFRA'").fetchone()["id"]
+    c.commit()
+    cl = client_admin
+    mid = _medicao(cl, cid)
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, estado, competencia) SELECT contrato_id, numero, 'reajuste', 'prevista', competencia "
+              "FROM medicoes WHERE id=?", (mid,))
+    c.commit(); c.close()
+
+    def anexar(tipo, arquivo):
+        r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": tipo}, files={"arquivo": arquivo})
+        assert r.status_code in (200, 201), r.text
+    pacote = lambda: {n: z.read(n) for z in [zipfile.ZipFile(io.BytesIO(cl.get(f"/api/medicoes/{mid}/envio-planilha/pacote").content))]
+                      for n in z.namelist()}
+    anexar("planilha_pdf", _pdf(f"planilha UM {T.DIRETORIA}", "planilha.pdf"))
+    anexar("reajuste_xlsx", T._xlsx("versao 1"))
+    anexar("reajuste_pdf", _pdf("reajuste", "reajuste.pdf"))
+    assert _montar(cl, mid).status_code == 200
+    assert _montar(cl, mid, papel="reajuste", numero="405").status_code == 200
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "Portal"}).status_code == 201
+    foi = pacote()
+    assert len(foi) == 4
+    assert _revisar(cl, mid).status_code == 201
+    anexar("planilha_pdf", _pdf(f"planilha DOIS {T.DIRETORIA}", "planilha2.pdf"))
+    anexar("reajuste_xlsx", T._xlsx("versao 2"))
+    _descartar(cl, mid, 2)
+    assert pacote() == foi
+    estado = _estado(cl, mid)
+    assert [k["montada"]["desatualizada"] for k in estado["cartas"]] == [False, False]
+    assert {a["tipo"]: a["atual"]["nome"] for a in estado["arquivos"]}["planilha_pdf"] == "planilha.pdf"
+
+
 def test_assinada_da_carta_ja_enviada_nao_entra_na_revisao(api):
     cl, aplicar = api
     mid, _ = _enviada_pelo_sistema(cl, aplicar)

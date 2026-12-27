@@ -532,11 +532,20 @@ def _no_meio(rotulo: str) -> str:
 
 
 def arquivos_da_planilha(conn, medicao_id: int) -> dict[str, dict]:
-    """O arquivo vigente de cada tipo (o ultimo anexado e nao trocado)."""
+    """O arquivo vigente de cada tipo (o ultimo anexado e nao trocado). Na versao que repete a enviada, no lugar da revisao
+    descartada, os que foram com a enviada: os anexados ate' ela, tambem o que a descartada trocou ou tirou."""
+    from app import medicao_planilhas
+    vigente = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone()[0]
+    enviada = medicao_planilhas.a_que_o_orgao_tem(conn, medicao_id, vigente)
+    onde, params = "AND a.removido_em IS NULL", ()
+    if enviada != vigente:
+        onde = ("AND COALESCE(p.versao, 0)<=? AND (a.removido_em IS NULL OR a.removido_em>=(SELECT x.criado_em FROM medicao_planilhas x "
+                "WHERE x.medicao_id=a.medicao_id AND x.versao=?))")
+        params = (enviada, enviada + 1)
     return {r["tipo"]: dict(r) for r in conn.execute(
         "SELECT a.id, a.tipo, a.planilha_id, a.nome, a.arquivo, a.sha256, a.tamanho, a.criado_em, u.nome AS usuario "
-        "FROM medicao_planilha_arquivos a LEFT JOIN usuarios u ON u.id=a.usuario_id "
-        "WHERE a.medicao_id=? AND a.removido_em IS NULL ORDER BY a.id", (medicao_id,))}
+        "FROM medicao_planilha_arquivos a LEFT JOIN usuarios u ON u.id=a.usuario_id LEFT JOIN medicao_planilhas p ON p.id=a.planilha_id "
+        f"WHERE a.medicao_id=? {onde} ORDER BY a.id", (medicao_id, *params))}
 
 
 def arquivos_pedidos(conn, m: dict, c: dict) -> list[str]:
