@@ -366,9 +366,10 @@ describe("Espelho", () => {
     api.mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
     const envio = envioPendente();
     montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
-    const anexar = await screen.findByRole("button", { name: "Anexar o que o órgão mandou (PDF)" });
+    const anexar = await screen.findByRole("button", { name: "Anexar o que o órgão mandou (PDF)" }), campo = screen.getByLabelText(/Anexar evidência do órgão/);
+    expect(campo.nextElementSibling!.className).toBe("k-so-leitor");       // sem arquivo, nada ocupa lugar embaixo do espelho
     fireEvent.click(anexar);
-    fireEvent.change(screen.getByLabelText(/Anexar evidência do órgão/), { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(campo, { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
     expect([anexar.textContent, anexar.getAttribute("aria-busy")]).toEqual(["Enviando…", "true"]);
     expect(anexar.querySelector(".k-girador")).not.toBeNull();
     await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
