@@ -132,9 +132,12 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [tentarDesfazer, setTentarDesfazer] = useState<TentarDesfazer | null>(null);       // o Desfazer sem resposta do servidor
   const naTela = useRef(false);
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
-  /** O recado do Desfazer com o passo ja' fechado; `false`: a pagina tambem saiu da tela. */
+  // quantos registros desta medicao foram desfeitos de fora do passo aberto: ele le de novo
+  const [desfeitos, setDesfeitos] = useState(0);
+  /** O recado do Desfazer com o passo que o ofereceu ja' fechado. Vazio, deu certo: quem voltou a' aba dele ve o passo ler
+   *  de novo. `false`: a pagina tambem saiu da tela. */
   const recadoDoDesfazer = (frase: string, tentar?: TentarDesfazer) => {
-    if (naTela.current) { setErro(frase); setTentarDesfazer(tentar ?? null); }
+    if (naTela.current) { setErro(frase); setTentarDesfazer(tentar ?? null); if (!frase) setDesfeitos(n => n + 1); }
     return naTela.current;
   };
   // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
@@ -319,7 +322,6 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
   // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
-  const [desfeitos, setDesfeitos] = useState(0);
   useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
