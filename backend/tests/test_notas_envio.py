@@ -4172,3 +4172,34 @@ def test_nao_se_libera_o_envio_que_ainda_esta_saindo(api, monkeypatch, tmp_path)
         t.join(30)
     assert respostas[0].status_code == 200, respostas[0].text
     assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
+
+
+def test_nota_de_fornecedor_que_vai_no_email_avisa_no_passo_e_na_confirmacao(api, tmp_path, monkeypatch):
+    """A nota de um fornecedor solta em Notas vai no e-mail da SINFRA e dentro da carta da MT-PAR: o passo a mostra antes de
+    montar, a janela pede a confirmacao, e tirada em Notas o aviso some. Nao trava."""
+    cl, c, ids = api
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: _nota_de_fora(7788))
+    doc = {}
+    for mid in (ids["mtpar_exec"], ids["sinfra_exec"]):
+        r = cl.post(f"/api/medicoes/{mid}/notas", files={
+            "arquivo": ("NFS 7788.pdf", _pdf(f"NFS-e 7788 DO FORNECEDOR {mid}"), "application/pdf")}).json()
+        assert r["nota_id"] is None
+        doc[mid] = r["documento_id"]
+    envios = {tuple(x["medicao_ids"]): x for x in cl.get("/api/notas/a-enviar").json()["envios"]}
+    envio = envios[(ids["mtpar_exec"],)]                                        # antes de comecar a carta
+    assert (envio["situacao"], envio["aviso"]) == ("pronto", "Nota de empresa fora do contrato")
+    assert next(i for i in envio["itens"] if i["chave"] == "notas")["estado"] == "aviso"
+    assert [(n["arquivo"], n["de_fora"]) for n in envio["notas"]][-1] == ("NFS 7788.pdf", True)
+    assert [n["de_fora"] for n in envio["notas"]].count(True) == 1
+    mid = ids["sinfra_exec"]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [mid]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    aviso, = [x["mensagem"] for x in d["pendencias_itens"] if x["codigo"] == "nota_de_fora"]
+    assert aviso == ("23ª Medição: a nota NFS 7788.pdf é de uma empresa que não é deste contrato e vai ao órgão. Se foi anexada "
+                     "por engano, use Tirar das notas no passo Notas")
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CONFIRMAR_PENDENCIAS"
+    assert cl.post(f"/api/medicoes/{mid}/notas/documentos/{doc[mid]}/tirar").status_code < 300
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert "nota_de_fora" not in {x["codigo"] for x in d["pendencias_itens"]}
+    assert not any("7788" in a["nome"] for a in d["previa"]["anexos"])

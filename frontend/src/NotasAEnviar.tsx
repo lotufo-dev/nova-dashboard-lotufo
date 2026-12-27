@@ -31,7 +31,8 @@ export type ItemEnvio = {
   sem_leitura?: { arquivo: string; natureza: string; medicao_id: number; outra_empresa?: boolean }[];
 };
 // `numero` nulo: o PDF anexado que a leitura nao entendeu e que nao esta' ligado a nenhuma nota; vale o nome do arquivo
-export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null };
+// `de_fora`: a nota de uma empresa que nao e' do contrato (a do fornecedor, solta em Notas), que vai no e-mail
+export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null; de_fora?: boolean };
 
 /** Como a nota aparece numa linha: "NF 2322"; sem o numero, o nome do arquivo anexado (nunca "NF" sozinho). */
 export const rotuloDaNota = (n: { numero: string | null; arquivo?: string | null }) =>

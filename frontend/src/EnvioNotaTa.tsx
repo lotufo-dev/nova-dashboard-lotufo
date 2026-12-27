@@ -20,7 +20,7 @@ import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
 import { useNaVista } from "./naVista";
-import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
+import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, rotuloDaNota, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, fmtHora, hojeLocal } from "./tempo";
@@ -64,7 +64,7 @@ type Pendencia = { codigo: string; mensagem: string };
 // A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
 // avisos da carta assinada (o que a conferencia apontou, a que ainda roda e a que nao terminou: nada disso trava), o que
 // so' pede atencao e, no resto, o que falta.
-const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa", "fiscal_sem_email"];
+const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa", "fiscal_sem_email", "nota_de_fora"];
 const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
 const RELER_MS = 3000;
 // releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)
@@ -1048,6 +1048,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       )}
       {(det?.anexadas ?? []).length > 0 && (
         <Aviso tom="alerta" linha papel="status"><strong>Certidão anexada depois da montagem:</strong> {det!.anexadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
+      )}
+      {/* a nota do fornecedor solta em Notas: antes de montar a carta, que a leva dentro, e nao so' na janela */}
+      {envio.notas.some(n => n.de_fora) && (
+        <Aviso tom="alerta" linha papel="status" acoes={podeEditar ? <Botao pequeno onClick={aoIrNotas}>Ver em Notas</Botao> : undefined}>
+          <strong>Nota de empresa fora do contrato:</strong> {envio.notas.filter(n => n.de_fora).map(n => n.arquivo ?? rotuloDaNota(n)).join(", ")} vai ao órgão. Se foi anexada por engano, use Tirar das notas.
+        </Aviso>
       )}
       {/* o fiscal trocado no cadastro depois da montagem: o aviso fica ao lado do "Montar novamente", nao so' na janela */}
       {itensPendencia.filter(x => x.codigo === "carta_ac").map(x => (

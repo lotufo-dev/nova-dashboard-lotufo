@@ -85,6 +85,20 @@ describe("Envio da nota no kit", () => {
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
+  it("a nota de empresa fora do contrato aparece em alerta antes de montar a carta, com o caminho para Notas, e na confirmação", async () => {
+    const LINHA = "23ª Medição: a nota NFS 7788.pdf é de uma empresa que não é deste contrato e vai ao órgão.";
+    const envio = { ...PRONTO, itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "aviso", sem_pdf: [], sem_leitura: [] }],
+      notas: [...PRONTO.notas, { numero: "7788", natureza: "execucao", arquivo: "NFS 7788.pdf", valor_centavos: null, de_fora: true }] } as typeof PRONTO;
+    responder(det({ envio, pendencias: [LINHA], pendencias_itens: [{ codigo: "nota_de_fora", mensagem: LINHA }] }));
+    const { aoIrNotas } = montar({ envios: [envio] });
+    const aviso = (await screen.findByText("Nota de empresa fora do contrato:")).closest<HTMLElement>("[role=status]")!;
+    expect(aviso.textContent).toContain("NFS 7788.pdf vai ao órgão. Se foi anexada por engano, use Tirar das notas.");
+    fireEvent.click(within(aviso).getByRole("button", { name: "Ver em Notas" }));
+    expect(aoIrNotas).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(within(within(confirmacao()).getByRole("group", { name: "Atenção" })).getByText(LINHA)).toBeTruthy();
+  });
+
   it("o PDF de nota sem leitura leva ao passo Notas por Informar dados, não por Anexar", async () => {
     const envio = { ...ENVIO, itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "falta", sem_pdf: [],
       sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] } as typeof ENVIO;

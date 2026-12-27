@@ -228,10 +228,13 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         if not d["numero_nf"]:
             d["numero_nf"] = _sem_zeros(r["numero"]) if r else None
         d["valor_nota"] = r["valor_centavos"] if r else None
+    de_fora = {x["documento_id"] for x in protocolo.notas_de_fora(conn, ms)}
     notas = [{"numero": d["numero_nf"], "natureza": tipo_de[d["medicao_id"]], "municipio": d["municipio"],
               "arquivo": d["nome"], "consorciada": d["consorciada"], "medicao_id": d["medicao_id"],
-              "valor_centavos": d["valor_nota"]} for d in nfs]
+              "valor_centavos": d["valor_nota"], "de_fora": d["id"] in de_fora} for d in nfs]
     itens, curtos = [], []
+    if de_fora:                 # vai no e-mail: avisa, e a pessoa confirma vendo
+        curtos.append("Nota de empresa fora do contrato")
     sem_nota = [m for m in ms if not any(d["medicao_id"] == m["id"] for d in nfs)]
     por_natureza = {}
     for d in nfs:
@@ -252,7 +255,8 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         detalhe = "; ".join(x for x in (detalhe, "PDF sem leitura: " + ", ".join(x["nome"] for x in sem_leitura)) if x)
         curtos.append("PDF de nota sem leitura")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
-                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam or sem_o_pdf or sem_leitura else "ok",
+                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam or sem_o_pdf or sem_leitura
+                  else "aviso" if de_fora else "ok",
                   "sem_leitura": [{"arquivo": x["nome"], "natureza": tipo_de[x["medicao_id"]], "medicao_id": x["medicao_id"],
                                    "outra_empresa": x["outra_empresa"]} for x in sem_leitura],
                   "sem_pdf": [*(x for m in sem_nota for x in _notas_sem_pdf(conn, m)), *esperam,
