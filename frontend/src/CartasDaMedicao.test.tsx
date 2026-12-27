@@ -99,6 +99,9 @@ describe("Cartas da medição (#953)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Anexar carta da medição assinada" }));
     fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } });
     act(() => andar({ enviados: 8 * 1024, total: 10 * 1024 }));
+    // parado sem `disabled`, que tiraria o foco de quem acabou de escolher o arquivo
+    const anexar = screen.getByRole("button", { name: "Anexar carta da medição assinada" }) as HTMLButtonElement;
+    expect([anexar.disabled, anexar.getAttribute("aria-disabled")]).toEqual([false, "true"]);
     await demorar();
     expect(document.querySelector(".k-anexo-arquivo")!.textContent).toMatch(/^assinada\.pdfEnviando… 80% de 10\sKB$/);
     expect(trazidos).toEqual([document.querySelector(".k-anexo-arquivo")]);       // a ficha nasce embaixo do bloco
