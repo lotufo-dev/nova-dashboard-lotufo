@@ -783,6 +783,21 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("pelo teclado, tirar o PDF das notas não perde o lugar: o foco fica no bloco das notas, e não no corpo da página", async () => {
+    let fora = [{ documento_id: 13, nome: "NFS 7788.pdf" }];
+    api.mockImplementation((_url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") { fora = []; return Promise.resolve({ ok: true }); }
+      return Promise.resolve({ ...DADOS, documentos_de_fora: fora });
+    });
+    montar(<Notas medicao={medicao} podeEditar feito aoMudar={() => {}} />);
+    const botao = await screen.findByRole("button", { name: "Tirar NFS 7788.pdf das notas" });
+    const bloco = botao.closest("section")!;
+    botao.focus();
+    fireEvent.click(botao);
+    await waitFor(() => expect(botao.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(bloco));
+  });
+
   it("o Desfazer da mensagem devolve o PDF às notas; a recusa do servidor aparece na mensagem", async () => {
     const FORA = { documento_id: 13, nome: "NFS 7788.pdf" };
     let fora = [FORA], recusar = true;

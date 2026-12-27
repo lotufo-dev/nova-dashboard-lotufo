@@ -3,6 +3,7 @@ import { brl } from "./formato";
 import { api, mensagemDeErro } from "./api";
 import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
+import { guardandoOFoco } from "./foco";
 import { notaAindaVai, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -701,7 +702,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
               </span>
               {podeEditar && (
                 <span className="k-lista__acao">
-                  <BotaoLink disabled={ocupado} aria-label={`Tirar ${d.nome} das notas`} onClick={() => void tirar(d)}>Tirar das notas</BotaoLink>
+                  <BotaoLink disabled={ocupado} aria-label={`Tirar ${d.nome} das notas`} onClick={guardandoOFoco(() => void tirar(d))}>Tirar das notas</BotaoLink>
                 </span>
               )}
             </li>
