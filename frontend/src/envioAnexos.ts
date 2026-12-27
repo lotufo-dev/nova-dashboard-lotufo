@@ -161,7 +161,7 @@ function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extr
     if (t === "regularidade") {
       const mes = i.estado === "ok" ? mesDe(i.detalhe) : mesDe(i.competencia);
       linhas.push({ chave: i.chave, texto: mes ? `${i.rotulo} de ${mes}` : i.rotulo,
-        apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : null, estado: i.estado === "ok" ? "ok" : "falta",
+        apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : i.vai ? `vai a de ${mesDe(i.vai)}` : null, estado: i.estado === "ok" ? "ok" : "falta",
         acao: i.estado !== "ok" && i.entidade_id ? { tipo: "regularidade", entidadeId: i.entidade_id } : undefined });
     } else if (!["notas", "consorcio", "frc", "certidoes"].includes(t)) {
       linhas.push(linhaGenerica(i));

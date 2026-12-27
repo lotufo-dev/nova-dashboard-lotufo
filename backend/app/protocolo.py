@@ -1435,7 +1435,11 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
         ck = checklist.pronto_para_protocolar(conn, c["id"], p["natureza"])
         for i in ck["itens"]:
             # issue #956: as certidoes do envio vem da escolha (`pendencias_certidoes`); aqui fica a regularidade
-            if i["situacao"] == "pendente" and (i["chave"] == "regularidade" or not _com_certidoes(e)):
+            if i["situacao"] == "pendente" and i["chave"] == "regularidade" and i["competencia"] and "regularidade" in e.soltos:
+                # a folha de um mes anterior vai no e-mail: alerta, como a certidao vencida, e nao falta
+                out.append({"codigo": CERTIDAO_VENCIDA, "mensagem": f"{i['entidade']}: {i['tipo']} de {documentos._mes_br(i['competencia'])} "
+                                                                    f"no lugar da de {documentos._mes_br(i['esperada'])}"})
+            elif i["situacao"] == "pendente" and (i["chave"] == "regularidade" or not _com_certidoes(e)):
                 out.append({"codigo": "certidao", "mensagem": f"{i['entidade']}: {i['tipo']} sem validade hoje"})
         if _com_certidoes(e):
             out += pendencias_certidoes(conn, p, hoje)

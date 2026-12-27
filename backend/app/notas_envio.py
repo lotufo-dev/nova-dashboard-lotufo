@@ -331,15 +331,16 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         eid = ex["regularidade"]
         ent = dict(conn.execute("SELECT * FROM entidades WHERE id=?", (eid,)).fetchone())
         s = documentos.situacao_regularidade(conn, eid, hoje)
-        mes = f"{s['esperada'][5:7]}/{s['esperada'][:4]}"
+        mes = documentos._mes_br(s["esperada"])
         item = {"chave": f"regularidade:{ent['chave'] or eid}", "rotulo": "Regularidade mensal",
                 "entidade_id": eid, "competencia": s["esperada"]}
         if s["situacao"] == "ok":
             item.update(detalhe=f"{s['competencia'][5:7]}/{s['competencia'][:4]}", estado="ok")
         else:
-            item.update(detalhe=f"O DP ainda não enviou o arquivo de {mes}", estado="falta",
-                        acao="anexar_regularidade")
-            curtos.append("Falta a regularidade")
+            vai = s["competencia"]       # a ultima anexada, de um mes anterior: e' ela que vai no e-mail
+            item.update(detalhe=f"O DP ainda não enviou o arquivo de {mes}" + (f": vai o de {documentos._mes_br(vai)}" if vai else ""),
+                        estado="falta", acao="anexar_regularidade", vai=vai)
+            curtos.append(f"Regularidade de {documentos._mes_br(vai)} no lugar da de {mes}" if vai else "Falta a regularidade")
         itens.append(item)
     return itens, notas, curtos
 

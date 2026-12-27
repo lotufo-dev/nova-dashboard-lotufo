@@ -223,6 +223,26 @@ def test_montar_de_novo_liberado_quando_o_termo_e_o_unico_bloqueio_e_a_vencida_n
 
 # --- regras do envio (D1-D7) -----------------------------------------------------------------------
 
+def test_folha_do_dp_de_mes_anterior_vai_em_alerta_e_nao_como_falta(api, tmp_path, monkeypatch):
+    """So' passou o tempo: o sistema pede a folha de 08/2026, e a ultima anexada, a de 07/2026, e' a que vai."""
+    cl, c, ids = api
+    depois = D(2026, 10, 12)
+    monkeypatch.setattr(tempo, "hoje_local", lambda: depois)
+    lista = notas_envio.a_enviar(c, depois)
+    sinfra, = _por_contrato(lista, ids["sinfra"])
+    assert "Regularidade de 07/2026 no lugar da de 08/2026" in sinfra["aviso"]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    aviso = "Lotufo: Regularidade mensal de 07/2026 no lugar da de 08/2026"
+    assert "Regularidade mensal - Lotufo - 07-2026.pdf" in [a["nome"] for a in d["previa"]["anexos"]]
+    assert aviso in d["vencidas"] and {"codigo": "certidao_vencida", "mensagem": aviso} in d["pendencias_itens"]
+    assert not [x for x in d["pendencias"] if "Regularidade mensal sem validade" in x]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"]))
+    assert r.status_code == 200, r.text
+    assert aviso in _confirmacoes(c)[0][1]
+
+
 def test_sinfra_corpo_pelos_anexos_regularidade_com_nome_novo_e_sem_cno(svc):
     c, ids = svc
     pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"], ids["sinfra_reaj"]])

@@ -22,6 +22,7 @@ export type ItemEnvio = {
   chave: string; rotulo: string; detalhe?: string | null; estado: "ok" | "aviso" | "falta" | "vencida";
   acao?: string | null; entidade_id?: number | null; competencia?: string | null; medicao_id?: number | null;
   frc_gerada?: number | null;   // issue #148: numero da FRC gerada (sem assinatura) vigente, no item da FRC
+  vai?: string | null;          // na regularidade que falta: o mes da folha anterior, que vai no lugar da pedida
   bloqueia?: boolean;           // o item trava o envio sem ser certidao vencida (FRC assinada recusada, notas_envio._itens)
   // no item "notas": as notas das medicoes do envio que ainda nao tem o PDF anexado (as ja' ligadas a' medicao, com o
   // numero; sem nota ligada, uma linha sem numero). `cancelada`: a impressao diz que a nota foi cancelada, e falta a nova
