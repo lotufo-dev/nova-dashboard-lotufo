@@ -131,10 +131,12 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
                     vivos.remove(j)
                 if not saiu or (j not in acima[i] and (campo == VALOR or not _retifica(grupo, acima, i, j))):
                     conflitos.append({"campo": campo, "novo": i, "outro": j, "origem": origem,
-                                      "acima": j in acima[i]})
+                                      "acima": j in acima[i], "ficou": not saiu})
             if campo not in sai[i]:
                 vivos.append(i)
-    return sai, [c for c in conflitos if c["campo"] not in sai[c["novo"]]]
+    # o valor de reajuste que `novo` nao tirou pode ter saido depois, pela correcao direta (gravada ou datada mais tarde)
+    return sai, [c for c in conflitos if c["campo"] not in sai[c["novo"]]
+                 and not (c["ficou"] and c["campo"] in sai[c["outro"]])]
 
 
 def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:

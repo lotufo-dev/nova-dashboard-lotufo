@@ -1793,3 +1793,17 @@ def test_aviso_de_valores_que_somam_fica_enquanto_dois_valores_contam(tmp_path):
     (aviso,) = avisos(ta, repetido, valor)              # contam os dois: 500,01 e 5.000,01
     assert "ta-03-valor" in aviso and "ta-03-b" in aviso and "anule o que sobra" in aviso
     assert avisos(ta, repetido, valor, zero) == []
+
+
+def test_correcao_da_correcao_de_reajuste_com_a_data_certa_nao_diz_que_os_dois_contam(tmp_path):
+    """O 2º termo de reajuste foi corrigido com a data do dia do lancamento e, depois, com a data certa, como o aviso de
+    datas manda: so' a ultima correcao conta, e o validar nao diz o contrario."""
+    ta = {"chave": "ta-02", "tipo": "aditivo_valor", "data": "2026-05-18", "numero": "TA 2", "delta_valor": "5.000,01",
+          "natureza": "reajuste", "data_base": "2023-04"}
+    ret = {**ta, "chave": "ta-02-ret", "corrige": "ta-02", "data": "2026-11-20", "delta_valor": "500,01"}
+    ret2 = {**ret, "chave": "ta-02-ret2", "corrige": "ta-02-ret", "data": "2026-05-18"}
+
+    def contam(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "os dois contam" in a]
+    assert contam(ta, ret, ret2) == []
