@@ -53,11 +53,19 @@ paths:
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no
   último, toma o lugar do antigo, e o endereço do cadastro que nunca foi num envio da etapa se junta (`docs/adr/0002`,
-  emenda de 16/12/2026).
+  emenda de 16/12/2026). O endereço que devolveu a planilha/carta não volta em nenhum e-mail da obra: no lugar dele entra o
+  do reenvio (`destinatarios.sem_os_devolvidos`).
 - **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
-  07/12/2026). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
+  07/12/2026). A folha do DP de mês anterior, que vai no lugar da pedida, entra no mesmo alerta. Link de arquivo grande só dos
+  hosts de `DASH_SHAREPOINT_HOSTS`; ele só chega ao órgão pelo texto, então o que a pessoa apagou do corpo o servidor põe de
+  volta, e o texto que saiu fica na auditoria do envio. O nº da medição no que sai (nota, FRC, carta, assunto e nome dos
+  arquivos) é o do órgão (`medicoes.no_orgao`), e o "Rev" conta só as versões que ele já recebeu.
+- **O anexo se abre antes de entrar** (`arquivos.anexo_que_abre`): o PDF, a planilha ou o zip que não abre é recusado com o
+  nome do arquivo. O PDF que só passa dos tetos da leitura abriu, e segue.
+- **O envio confere o que a tela mostrou**: anexos, certidões, links, pendências e quem a prévia sugeriu no Para e no Cc
+  (`destinatarios.mudou_desde_a_previa`). Mudou, recusa com `ANEXOS_MUDARAM` e a prévia se lê de novo.
 - **Carta da nota** (MT-PAR, SES, prefeituras; `docs/adr/0033`): sai com a âncora da diretoria e o assinado é
   conferido em segundo plano (`conferencia_cartas`, alvo `PROTOCOLO`); o envio não espera, e a janela lista a
   conferência em "Carta assinada". Só recusa na hora o que depende do arquivo (FRC, notas, termo). Na MT-PAR com
