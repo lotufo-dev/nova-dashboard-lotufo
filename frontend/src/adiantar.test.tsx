@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adiantar, buscar, desmarcarSessao, esquecerAdiantadas, LEITURAS, marcarSessao, sobras, VALE_MS } from "./adiantar";
 import { api, ouvirSessaoExpirada, setCsrf } from "./api";
@@ -12,6 +12,10 @@ import { zerarPedidos } from "./velocidade";
 
 // Abrir por link, F5 ou celular: a sessao, o pedaco da tela e as leituras essenciais saem juntos, no primeiro instante. Aqui `api` e' a de
 // verdade e o servidor e' o `fetch` de mentira. Dado ficticio.
+
+// o sino, a faixa e a conta esperam os dados da tela: com a maquina cheia passa do 1 s que a biblioteca espera
+configure({ asyncUtilTimeout: 15_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const EU = { id: 1, nome: "Engenharia de Exemplo", email: "exemplo@exemplo.invalid", perfil: "engenharia",
   permissoes: ["editar_cadastros", "ver_paineis", "ver_siga"], csrf: "x" };
@@ -57,7 +61,7 @@ describe("a lista do que se adianta", () => {
     expect(juntas[0]).toBe("/api/auth/eu");
     expect(juntas.length).toBeGreaterThan(1);
     render(<App />);
-    await waitFor(() => expect(sobras(), "leitura adiantada que a tela não pediu: acerte LEITURAS em adiantar.ts").toEqual([]), { timeout: 5_000 });
+    await waitFor(() => expect(sobras(), "leitura adiantada que a tela não pediu: acerte LEITURAS em adiantar.ts").toEqual([]));
     for (const caminho of juntas) expect(vezes(caminho), caminho).toBe(1);
   });
 

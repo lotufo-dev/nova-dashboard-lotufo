@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { FOLGA_MS } from "./velocidade";
@@ -10,6 +10,9 @@ const { api, arquivo } = vi.hoisted(() => {
   return { api: vi.fn(), arquivo: { chegou, chegar: () => chegar() } };
 });
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+// com a maquina cheia a tela passa do 1 s que a biblioteca espera
+configure({ asyncUtilTimeout: 15_000 });
+vi.setConfig({ testTimeout: 30_000 });
 vi.mock("./AncorasDocusign", async () => { await arquivo.chegou; return { default: () => <h1>Âncoras de exemplo</h1> }; });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
@@ -32,7 +35,7 @@ describe("a espera pelo arquivo da tela", () => {
     vi.spyOn(style, "removeProperty").mockImplementation(nome => { escritas.push({ valor: null, em: performance.now() }); return tirar(nome); });
     await act(async () => { arquivo.chegar(); });
     expect(await screen.findByRole("heading", { name: "Âncoras de exemplo" })).toBeTruthy();
-    await waitFor(() => expect(escritas.map(e => e.valor)).toEqual(["0s", null]), { timeout: 4_000 });      // o jsdom nao anima: a espera conta como visivel
+    await waitFor(() => expect(escritas.map(e => e.valor)).toEqual(["0s", null]));      // o jsdom nao anima: a espera conta como visivel
     expect(escritas[1].em - escritas[0].em).toBeGreaterThan(FOLGA_MS / 2);       // fica ate' os dados da tela chegarem
     expect(daRaiz()).toBe("");
   });

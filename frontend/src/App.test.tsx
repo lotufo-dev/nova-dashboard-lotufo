@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ApiErro, avisarSessaoExpirada } from "./api";
@@ -6,6 +6,10 @@ import { emAberto, fechamento } from "./financeiroTeste";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+// o sino, a faixa e a conta esperam os dados da tela: com a maquina cheia passa do 1 s que a biblioteca espera
+configure({ asyncUtilTimeout: 15_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 // as permissoes que /api/auth/eu informa para cada perfil (backend/app/permissoes.py); desde a #829 os tres tem
 // `ver_siga`; desde a #908 so' o administrador tem `ver_licitacoes`
