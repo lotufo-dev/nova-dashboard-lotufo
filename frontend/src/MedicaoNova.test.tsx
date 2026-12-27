@@ -579,6 +579,19 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("planilha.pdf")).toBeTruthy();
   });
 
+  it("a confirmação abre com o cursor em Voltar, e o Enter segurado nem registra nem a fecha", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    preencher();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const voltar = within(screen.getByRole("dialog")).getByRole("button", { name: "Voltar" });
+    expect(document.activeElement).toBe(voltar);
+    expect(fireEvent.keyDown(voltar, { key: "Enter", repeat: true })).toBe(false);      // o navegador nao clica
+    expect(fireEvent.keyDown(voltar, { key: "Enter" })).toBe(true);
+    expect(apiForm).not.toHaveBeenCalled();
+  });
+
   it("diretoria: acesso restrito, sem formulário", async () => {
     responder();
     const { container } = await abrir({ perfil: "diretoria" });
@@ -1135,6 +1148,7 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     const janela = screen.getByRole("dialog");
     expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Espelho da 13ª medição");
     expect(texto(janela)).toContain("Medição 13 de execução");
+    expect(document.activeElement).toBe(within(janela).getByRole("button", { name: "Voltar" }));
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
     const gerado = api.mock.calls.find(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")!;
     expect(JSON.parse(gerado[1].body).motivo).toBe("Órgão pediu o espelho antes da planilha");

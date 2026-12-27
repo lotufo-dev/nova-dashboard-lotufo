@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
 import { BarraDoEnvio, textoDoProgresso } from "./arquivosKit";
 import CampoValor from "./CampoValor";
@@ -981,6 +981,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   );
 }
 
+/** O Enter que abriu a janela e continua apertado nao clica no botao em que o cursor nasce (Voltar): a pessoa le antes. */
+const semRepetir = (ev: KeyboardEvent) => { if (ev.repeat) ev.preventDefault(); };
+
 /** A confirmacao do Registrar (#952, sem motivo): os valores, o que vai e o que falta; "Confirmar" grava. */
 function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
   numero: string; tipo: TipoPlanilha; competencia: string; pedido: number | null; reajuste: number | null; dataBase?: string | null; envio: string | null;
@@ -993,8 +996,8 @@ function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase
   return (
     <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
       pe={<>
-        <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoVoltar}>Voltar</button>
-        <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
+        <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={registrando} onClick={aoVoltar}>Voltar</button>
+        <button type="button" className="k-botao k-botao--cheio" aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
           onClick={() => { if (!registrando) aoConfirmar(); }}>{registrando ? "Registrando…" : "Confirmar"}</button>
       </>}>
       <div className="k-pilha k-pilha--4">
@@ -1263,9 +1266,9 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
       {previa && (
         <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" aoFechar={() => { if (!ocupado) setPrevia(null); }}
           pe={<>
-            <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
+            <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
             {jaExiste.length === 0 && (
-              <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={ocupado === "gerar" || undefined}
+              <button type="button" className="k-botao k-botao--cheio" aria-busy={ocupado === "gerar" || undefined}
                 aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
                 {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
               </button>
