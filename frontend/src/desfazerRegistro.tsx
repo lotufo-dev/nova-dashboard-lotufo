@@ -45,14 +45,18 @@ export function useAoDesfazerDeFora(reler: (medicaoId: number | null) => void) {
   }, []);
 }
 
+const chaveDe = (o: Desfazer) => `desfazer-${o.oQue}-${o.onde}`;
+const desfazendo = (o: Desfazer): Mensagem => ({ titulo: "Desfazendo…", texto: o.onde, tom: "info", permanente: true, chave: chaveDe(o) });
+
 export function desfazerRegistro(o: Desfazer): Promise<void> {
+  o.mostrar(desfazendo(o));       // a mensagem com o botao saiu no clique, e o servidor pode demorar
   return tentar(o, false);
 }
 
 /** `semResposta`: um pedido anterior ficou sem resposta, e o servidor pode ter desfeito. Ai' a recusa ("ja' foi desfeito")
  *  tambem se confere, e passado o prazo so' se confere, sem pedir de novo. */
 async function tentar(o: Desfazer, semResposta: boolean): Promise<void> {
-  const chave = `desfazer-${o.oQue}-${o.onde}`;
+  const chave = chaveDe(o);
   let motivo = "O prazo para desfazer passou.", recusou = true;
   if (!semResposta || Date.now() < o.ate) {
     let erro: unknown = null;
@@ -76,11 +80,11 @@ async function tentar(o: Desfazer, semResposta: boolean): Promise<void> {
     const naoSei = `Não dá para saber se ${o.oQue} foi ${o.oQue.startsWith("a ") ? "desfeita" : "desfeito"}`;
     const dita = frase ?? `O servidor não respondeu. ${naoSei}.`;
     const outra = outraChance ? { frase: dita, ate: frase === null ? Infinity : o.ate, agora: () => tentar(o, true) } : undefined;
-    if (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita)) return;
+    if (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita)) { o.mostrar({ titulo: "", chave, sai: true }); return; }
     o.mostrar({ titulo: frase === null ? naoSei : `Não foi possível desfazer ${o.oQue}`,
       texto: `${o.onde}. ${frase === null ? "O servidor não respondeu." : motivo}`, tom: "alerta", permanente: true, chave,
       acao: outra && { rotulo: "Tentar novamente", aoClicar: () => {
-        o.mostrar({ titulo: "Desfazendo…", texto: o.onde, tom: "info", permanente: true, chave });
+        o.mostrar(desfazendo(o));
         void outra.agora();
       } } });
   }

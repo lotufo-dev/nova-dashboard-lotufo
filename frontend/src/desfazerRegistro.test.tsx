@@ -106,6 +106,22 @@ describe("Desfazer sem resposta do servidor", () => {
   const comPagina = (passo: boolean, pedir: () => Promise<unknown>, reler = vi.fn()) => (
     <ProvedorMensagens><Reler aoReler={reler} />{passo && <Passo pedir={pedir} aoDesfazer={() => {}} />}</ProvedorMensagens>
   );
+  it("o primeiro clique já diz que está desfazendo; o resultado toma o lugar, e a falha que aparece no passo tira a mensagem", async () => {
+    let responder: (v?: unknown) => void = () => {}, falhar: (e: Error) => void = () => {};
+    const pedir = () => new Promise((sim, nao) => { responder = sim; falhar = nao; });
+    const { container } = render(comPagina(true, pedir));
+    const mensagens = () => [...document.querySelectorAll(".k-toast")].map(t => t.textContent);
+    await clicar("Desfazer");
+    expect(mensagens()).toEqual([expect.stringContaining("Desfazendo…Obra de Exemplo, 3ª medição")]);
+    await act(async () => { responder(); });
+    expect(mensagens()).toEqual([expect.stringContaining("Registro do envio desfeito.")]);
+    fireEvent.click(screen.getByRole("button", { name: "Fechar a mensagem" }));
+    await clicar("Desfazer");
+    await act(async () => { falhar(new ApiErro(409, "O prazo para desfazer passou.")); });
+    expect(mensagens()).toEqual([]);
+    expect(container.querySelector("[role=alert]")!.textContent).toContain("O prazo para desfazer passou.");
+  });
+
   it("com a pessoa em outra página, a falha fica no canto com a obra e a medição, e o botão tenta de novo", async () => {
     let falhar: (e: Error) => void = () => {};
     const reler = vi.fn();

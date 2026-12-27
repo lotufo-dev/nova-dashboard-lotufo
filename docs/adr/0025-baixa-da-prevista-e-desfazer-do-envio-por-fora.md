@@ -67,6 +67,8 @@ A falha do desfazer aparece no passo, e não na mensagem flutuante, enquanto o p
 pessoa já foi para outra página, ela aparece numa mensagem no canto, que diz de qual obra e medição (ou de qual anexo e
 ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026).
 
+O clique já diz "Desfazendo…" no canto, até a resposta chegar.
+
 O desfazer aceito com o passo já fechado só faz a página daquela medição ler de novo, sem apagar o que se digita nela. A
 página de outra medição fica como está: a pessoa pode estar preenchendo a medição certa (26/12/2026).
 
