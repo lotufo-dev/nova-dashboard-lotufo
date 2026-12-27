@@ -582,6 +582,66 @@ describe("Espelho", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
+  // o servidor gerava, a resposta se perdia, e o passo dizia "Sem conexão com o servidor"; no clique seguinte (ou no pedido que o
+  // próprio navegador repete), dizia que o espelho não tinha sido gerado, porque a própria pessoa o gerou
+  describe("gerar com a resposta que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor."), USADAS = { medicao: 60000001, reajuste: 0 };
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function gerarCom(aoGerar: (s: { fora: boolean; espelhos: object[] }) => never) {
+      const s = { fora: false, espelhos: [] as object[], pedidos: 0 }, aoMudar = vi.fn(), aoRecusar = vi.fn();
+      api.mockImplementation(async (caminho: string, opts?: RequestInit) => {
+        if (s.fora) throw QUEDA;
+        if (caminho.endsWith("/previa")) return { ...PREVIA, entradas: USADAS };
+        if (opts?.method === "POST") { s.pedidos += 1; aoGerar(s); }
+        return { regra: REGRA, espelhos: s.espelhos };
+      });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} aoRecusar={aoRecusar} medicao={MEDICAO} />);
+      await abrirFormulario();
+      preencher("10", "2026-05");
+      fireEvent.change(screen.getByLabelText("Valor da medição"), { target: { value: "600.000,01" } });
+      fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+      const gerar = await screen.findByRole("button", { name: "Gerar espelho" });
+      await act(async () => { fireEvent.click(gerar); });
+      return { s, aoMudar, aoRecusar };
+    }
+    const NOVO = { ...ESPELHO, competencia: "2026-05", entradas: USADAS };
+
+    it("o servidor diz na hora que ele foi gerado; com o servidor fora, quando ele volta", async () => {
+      for (const fora of [false, true]) {
+        const { s, aoMudar } = await gerarCom(x => { x.espelhos = [NOVO]; x.fora = fora; throw QUEDA; });
+        if (fora) {
+          expect(screen.getByRole("alert").textContent).toBe("Não foi possível confirmar se o espelho nº 10 foi gerado. Sem conexão com o servidor.");
+          expect(aoMudar).not.toHaveBeenCalled();
+          s.fora = false;
+          await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+        }
+        expect(await screen.findByText("Espelho nº 10 gerado.")).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Gerar espelho" })).toBeNull();
+        expect([s.pedidos, aoMudar.mock.calls.length]).toEqual([1, 1]);
+        cleanup();
+      }
+    });
+
+    it("a recusa do pedido repetido, com o espelho já gerado por este clique: ele foi gerado, e nada é recusado", async () => {
+      const { aoRecusar } = await gerarCom(x => { x.espelhos = [NOVO];
+        throw new ApiErro(409, "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27.", { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 }); });
+      expect(await screen.findByText("Espelho nº 10 gerado.")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(aoRecusar).not.toHaveBeenCalled();
+    });
+
+    it("o do colega, com outros valores, não passa por este: a recusa fica, com o digitado", async () => {
+      const { aoRecusar } = await gerarCom(x => { x.espelhos = [{ ...NOVO, entradas: { medicao: 55000003, reajuste: 0 } }];
+        throw new ApiErro(409, "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27.", { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 }); });
+      expect((await screen.findByRole("alert")).textContent).toContain("O espelho não foi gerado");
+      expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("600.000,01");
+      expect(aoRecusar).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("versão já enviada: reenvio só com a confirmação marcada (S8)", async () => {
     const enviado = { ...ESPELHO, envio: { id: 9, remetente: "eng@exemplo.com.br", para: ["fat@exemplo.com.br"], copia: [], assunto: "A",
       enviado_em: "2026-10-10 13:00:00" } };
