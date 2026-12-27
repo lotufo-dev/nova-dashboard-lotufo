@@ -469,8 +469,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const topo = useRef<HTMLDivElement>(null);
   const muda = (p: Partial<Estado>) => setS(x => ({ ...x, ...p }));
   const envioNaObra = (cab.passos_medicao ?? [1]).includes(1);
+  // o nº do endereco e' de uma serie: trocado o Tipo, ele sai, com o mes que veio junto (a prevista dessa serie). O mes que
+  // veio sozinho e' o que a pessoa escolheu na Fila, e vale para qualquer Tipo
   const inicialNumero = trocouTipo ? undefined : inicial.numero;
-  const inicialComp = trocouTipo ? undefined : inicial.competencia;
+  const inicialComp = trocouTipo && inicial.numero !== undefined ? undefined : inicial.competencia;
 
   // a sugestao do tipo (e da competencia que veio da Fila ou da janela Iniciar processo)
   useEffect(() => {

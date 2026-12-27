@@ -83,6 +83,21 @@ describe("Nova medição: número, competência e série vindos da busca (#151)"
     expect([valor("Tipo"), valor("Competência")]).toEqual(["projeto", "12/2026"]);
   });
 
+  it("trocar o Tipo mantém o mês escolhido na Fila; o mês que veio com o nº é da série dele e sai com ele", async () => {
+    montar({ competencia: "2026-12" }, "ativa", "projeto");
+    await waitFor(() => expect(valor("Nº da medição")).toBe("4"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "execucao" } });
+    await waitFor(() => expect(valor("Nº da medição")).toBe("13"));
+    expect(sugestoes()[1]).toBe("/api/contratos/4/planilhas/sugestao?tipo=execucao&competencia=2026-12");
+    expect(valor("Competência")).toBe("12/2026");
+    cleanup(); api.mockClear();
+    montar({ numero: "3", competencia: "2026-09", tipo: "projeto" });
+    await waitFor(() => expect(valor("Nº da medição")).toBe("3"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "execucao" } });
+    await waitFor(() => expect(valor("Nº da medição")).toBe("13"));
+    expect(valor("Competência")).toBe("11/2026");
+  });
+
   it("lançamento manual: trocar o Tipo troca o nº sugerido, e o digitado fica", async () => {
     montar({}, null);
     await waitFor(() => expect(valor("Nº")).toBe("13"));
