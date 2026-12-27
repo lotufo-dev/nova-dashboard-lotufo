@@ -10,6 +10,8 @@ paths:
   - "backend/app/protocolo.py"
   - "backend/app/destinatarios.py"
   - "backend/app/oficios.py"
+  - "backend/app/pleitos.py"
+  - "backend/app/api_pleitos.py"
   - "backend/app/carta.py"
   - "backend/app/cobranca_certidoes.py"
   - "backend/app/respostas_orgao.py"
@@ -24,6 +26,7 @@ paths:
   - "frontend/src/AvisoEnvioRetido.tsx"
   - "frontend/src/NotasAEnviar.tsx"
   - "frontend/src/FluxoOficio.tsx"
+  - "frontend/src/CorrigirOficio.tsx"
 ---
 
 # Envio e leitura de e-mail
@@ -60,6 +63,10 @@ paths:
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
   07/12/2026). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
+- **Ofício** (`pleitos.py`, `FluxoOficio.tsx`): sai igual à prévia. O envio leva os anexos (nome, tamanho e conteúdo) e as
+  pendências que a pessoa viu, e o servidor recusa se algum mudou, antes e depois da reserva; a prévia aberta se atualiza
+  no lugar, com o e-mail escrito, e pede a justificativa outra vez. Montar e corrigir dizem a carta montada e a assinada que
+  a página mostrava: com outra no servidor, 409 com quem mudou e quando.
 - **Carta da nota** (MT-PAR, SES, prefeituras; `docs/adr/0033`): sai com a âncora da diretoria e o assinado é
   conferido em segundo plano (`conferencia_cartas`, alvo `PROTOCOLO`); o envio não espera, e a janela lista a
   conferência em "Carta assinada". Só recusa na hora o que depende do arquivo (FRC, notas, termo). Na MT-PAR com
