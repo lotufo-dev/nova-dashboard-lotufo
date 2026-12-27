@@ -229,11 +229,15 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // a releitura traz o texto de agora, menos por cima do que se escreveu e nao se montou: ai' o de la' aparece ao lado
   const lido = useRef({ id: p.id, texto: textoLido });
   const [outroTexto, setOutroTexto] = useState(false);
+  const montadoAqui = useRef<string | null>(null);       // o texto que esta tela montou: a releitura que o traz nao e' de outra
   useEffect(() => {
     const antes = lido.current;
     lido.current = { id: p.id, texto: textoLido };
     if (antes.id === p.id && antes.texto === textoLido) return;
-    if (antes.id === p.id && ![antes.texto.trim(), textoLido.trim()].includes(corpoDeAgora.current.trim())) { setOutroTexto(true); return; }
+    if (antes.id === p.id && ![antes.texto.trim(), textoLido.trim()].includes(corpoDeAgora.current.trim())) {
+      setOutroTexto(textoLido.trim() !== montadoAqui.current);
+      return;
+    }
     setCorpo(textoLido); setOutroTexto(false);
   }, [p.id, textoLido]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
@@ -354,7 +358,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
   const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
-    try { await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null, assinada_vista: p.assinado_sha256 ?? null }) }); } catch (e) {
+    montadoAqui.current = corpo.trim();
+    try {
+      const r = await api<Partial<Pleito>>(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null, assinada_vista: p.assinado_sha256 ?? null }) });
+      if (r?.corpo_carta) montadoAqui.current = r.corpo_carta.trim();       // a caixa vazia sai com o texto padrao
+    } catch (e) {
       if (cartaMudou(e)) aoMudar();        // outra pessoa montou ou anexou a assinada: o cartao traz a carta dela
       throw e;
     }
@@ -424,6 +432,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     setCorpo(padrao);
     avisar({ titulo: "Texto padrão na caixa.", texto: "Confira e monte a carta.", desfazer: () => setCorpo(antes) });
   }
+  function usarOMontado() {
+    const antes = corpo;
+    setCorpo(textoLido); setOutroTexto(false);
+    avisar({ titulo: "Texto montado na caixa.", desfazer: () => { setCorpo(antes); setOutroTexto(true); } });
+  }
   const itens = itensDoPleito(p);
   const falta = naoMontada ? [naoMontada, ...p.pendencias] : p.pendencias;
   const rotuloDoPdf = `Baixar para assinar${p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}`;
@@ -490,7 +503,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             )}
             {outroTexto && mudou && p.nome_documento && (<>
               <Aviso tom="alerta" titulo="A carta foi montada em outra tela com outro texto"
-                acoes={<Botao pequeno onClick={() => { setCorpo(textoLido); setOutroTexto(false); }}>Usar o texto montado</Botao>}>
+                acoes={<Botao pequeno onClick={usarOMontado}>Usar o texto montado</Botao>}>
                 O seu continua na caixa. Montar agora troca o de lá pelo seu.
               </Aviso>
               <details className="ob-recolhe"><summary>Ver o texto montado</summary><p className="k-texto" style={{ whiteSpace: "pre-wrap" }}>{textoLido}</p></details>

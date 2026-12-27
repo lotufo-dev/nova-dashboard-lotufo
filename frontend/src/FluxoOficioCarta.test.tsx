@@ -300,6 +300,21 @@ describe("Duas pessoas no mesmo ofício", () => {
     expect(JSON.parse(api.mock.calls[1][1].body)).toMatchObject({ carta_vista: LIDO.montado_sha256, assinada_vista: "9".repeat(64) });
   });
 
+  it("quem monta e segue escrevendo antes de a página se reler não lê que foi outra tela; a colega que monta depois aparece", async () => {
+    api.mockResolvedValue({});
+    const { rerender } = render(cartao(LIDO, () => {}));
+    escrever("Pedimos 90 dias a mais. Meu parágrafo.");
+    fireEvent.click(botao("Montar carta"));
+    await screen.findByText("Carta montada.");
+    escrever("Pedimos 90 dias a mais. Meu parágrafo. E mais um.");
+    rerender(cartao({ ...LIDO, corpo_carta: "Pedimos 90 dias a mais. Meu parágrafo.", montado_sha256: "3".repeat(64) }, () => {}));
+    expect(screen.queryByText(/montada em outra tela/)).toBeNull();
+    expect(texto().value).toBe("Pedimos 90 dias a mais. Meu parágrafo. E mais um.");
+    expect(screen.getByText(/ainda não está no PDF/)).toBeTruthy();
+    rerender(cartao(DA_COLEGA, () => {}));
+    expect(screen.getByText(/montada em outra tela/)).toBeTruthy();
+  });
+
   it("“Usar o texto montado” troca a caixa pelo da colega; sem nada digitado, a releitura já o traz", () => {
     const { rerender } = render(cartao(LIDO, () => {}));
     escrever("Pedimos 90 dias a mais. Meu parágrafo.");
@@ -307,6 +322,9 @@ describe("Duas pessoas no mesmo ofício", () => {
     fireEvent.click(botao("Usar o texto montado"));
     expect(texto().value).toBe(DA_COLEGA.corpo_carta);
     expect(screen.queryByRole("button", { name: "Usar o texto montado" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Desfazer/ }));          // o que a pessoa escreveu tem volta
+    expect(texto().value).toBe("Pedimos 90 dias a mais. Meu parágrafo.");
+    fireEvent.click(botao("Usar o texto montado"));
     cleanup();
     const outra = render(cartao(LIDO, () => {}));
     outra.rerender(cartao(DA_COLEGA, () => {}));
