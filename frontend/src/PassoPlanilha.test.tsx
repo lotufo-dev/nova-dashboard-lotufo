@@ -621,8 +621,9 @@ describe("Passo Planilha e carta: a vez", () => {
     await janela.findByLabelText("Assunto");
     fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
     expect(await janela.findByText(/O e-mail SAIU/)).toBeTruthy();
-    expect(await screen.findByText("Este e-mail já saiu em 02/09 às 10:00.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Concluir registro" })).toBeTruthy();
+    // no passo, atras da janela, e na propria janela
+    await waitFor(() => expect(screen.getAllByText("Este e-mail já saiu em 02/09 às 10:00.")).toHaveLength(2));
+    expect(screen.getAllByRole("button", { name: "Concluir registro" })).toHaveLength(2);
   });
 
   it.each([["a sessão acabou", 401], ["a rede caiu", 0], ["o servidor reiniciou", 502]])("o e-mail escrito fica na janela quando o envio e a releitura falham: %s", async (_, status) => {
@@ -942,6 +943,35 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
     expect(screen.queryByText("Complemento enviado ao órgão.")).toBeNull();
   });
 
+  it("o complemento retido se encerra de dentro da janela quando o e-mail consta nos Enviados, e ela fecha", async () => {
+    let atual = enviadaPeloSistema({ disponivel: true, documentos: ["laudo.pdf"] });
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (url === "/api/medicoes/5/envio-planilha/complemento/previa") return PREVIA_COMPLEMENTO;
+      if (url === "/api/medicoes/5/envio-planilha/complemento" && opts?.method === "POST") {
+        atual = { ...atual, envio_planilha: { ...atual.envio_planilha, reserva: { id: 4, tabela: "medicao_complemento_envios",
+          envio_reservado_em: "2026-09-04 10:00:00", reservado_por: "Engenharia", saida: "encerrar" } } };
+        throw new ApiErro(500, "Não deu para confirmar se o e-mail saiu");
+      }
+      if (url === "/api/envios/liberar") {
+        atual = enviadaPeloSistema({ disponivel: false, documentos: [] });
+        return { ok: true, concluido: "Envio encerrado: o e-mail consta nos Enviados. Não envie de novo." };
+      }
+      return [];
+    });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar complemento" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar complemento ao órgão" }));
+    await janela.findByLabelText("Assunto");
+    fireEvent.click(janela.getByRole("button", { name: "Enviar complemento" }));
+    fireEvent.click(await janela.findByRole("button", { name: "Liberar o envio" }));
+    fireEvent.click(screen.getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" }));
+    expect(await screen.findByText(/^Envio encerrado: o e-mail consta nos Enviados/)).toBeTruthy();
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/envios/liberar")![1].body)).toMatchObject({
+      tabela: "medicao_complemento_envios", id: 4, consta_nos_enviados: true });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("sem documento novo, ou para quem só consulta, não há Enviar complemento", async () => {
     servidor(() => enviadaPeloSistema({ disponivel: false, documentos: [] }));
     passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
@@ -978,7 +1008,7 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     { planilha_id: 31, versao: 1, numero_oficio: "CT-301-LT-2026", enviado_em: "2026-09-03 13:00:00", usuario: "Engenharia", origem: "sistema" }] });
 
   /** Abre a janela com o e-mail montado e clica em enviar; o envio responde ou cai quando o teste manda. */
-  async function enviando(det: { atual: DetalhePlanilha } = { atual: detalhe() }) {
+  async function enviando(det: { atual: DetalhePlanilha } = { atual: detalhe() }, aoMudar = () => {}) {
     const envio = { ok: (_r: unknown) => {}, erro: (_e: Error) => {} };
     api.mockImplementation((url: string, opts?: RequestInit) => {
       if (url === "/api/medicoes/5") return Promise.resolve(det.atual);
@@ -986,7 +1016,7 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
       if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") return new Promise((ok, erro) => { envio.ok = ok; envio.erro = erro; });
       return Promise.resolve([]);
     });
-    const tela = passo();
+    const tela = passo({ aoMudar });
     fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
     const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
     fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
@@ -1036,7 +1066,57 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     const { envio } = await enviando(det);
     det.atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } });
     await act(async () => { envio.erro(new ApiErro(500, "Não deu para confirmar se o e-mail saiu")); });
-    expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    expect(await screen.findAllByText("Envio iniciado e não concluído por Engenharia.")).toHaveLength(2);     // no passo e na janela
+  });
+
+  const RETIDO = { id: 3, tabela: "medicao_planilha_envios" as const, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" as const };
+  /** O envio não se confirma e o passo relido traz o envio retido; `liberacao`: a resposta do servidor a quem o resolve. */
+  async function retidoNaJanela(liberacao: () => unknown, reserva: DetalhePlanilha["envio_planilha"]["reserva"] = RETIDO) {
+    const det = { atual: detalhe() };
+    const aoMudar = vi.fn();
+    const { envio, janela } = await enviando(det, aoMudar);
+    const responder = api.getMockImplementation()!;
+    api.mockImplementation((url: string, opts?: RequestInit) => (url === "/api/envios/liberar" ? Promise.resolve(liberacao()) : responder(url, opts)));
+    fireEvent.change(within(janela).getByLabelText("Assunto"), { target: { value: "Assunto que a pessoa escreveu" } });
+    det.atual = detalhe({}, { reserva });
+    const trazidos = vigiarAVista();
+    await act(async () => { envio.erro(new ApiErro(500, "Não deu para confirmar se o e-mail saiu")); });
+    return { det, janela, aoMudar, trazidos };
+  }
+
+  it("o envio retido se libera de dentro da janela, junto da mensagem: o e-mail escrito fica e pode sair de novo", async () => {
+    const { det, janela, trazidos } = await retidoNaJanela(() => { det.atual = detalhe(); return { ok: true }; });
+    const abrir = await within(janela).findByRole("button", { name: "Liberar o envio" });
+    expect(trazidos.some(t => t.contains(abrir))).toBe(true);
+    fireEvent.click(abrir);
+    const liberar = within(screen.getByRole("dialog", { name: "Liberar o envio retido" }));
+    fireEvent.change(liberar.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+    fireEvent.click(liberar.getByRole("checkbox"));
+    fireEvent.click(liberar.getByRole("button", { name: "Liberar envio" }));
+    await waitFor(() => expect(within(janela).queryByText(/não concluído por Engenharia/)).toBeNull());
+    expect(within(janela).queryByRole("alert")).toBeNull();
+    expect((within(janela).getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Assunto que a pessoa escreveu");
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    const envios = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/5/envio-planilha");
+    await waitFor(() => expect(envios()).toHaveLength(2));
+    expect(JSON.parse(envios()[1][1].body).assunto).toBe("Assunto que a pessoa escreveu");
+  });
+
+  it("concluído o registro de dentro da janela, ela fecha e a página se lê de novo: não há mais o que enviar", async () => {
+    const { det, janela, aoMudar } = await retidoNaJanela(() => { det.atual = SAIU(); return { ok: true, concluido: "O registro do envio foi concluído." }; },
+      { ...RETIDO, ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." });
+    fireEvent.click(await within(janela).findByRole("button", { name: "Concluir registro" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Concluir o registro do envio" })).getByRole("button", { name: "Concluir registro" }));
+    expect(await screen.findByText("O registro do envio foi concluído.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+  });
+
+  it("o envio retido de uma versão anterior não aparece na janela: esta versão ainda tem de sair", async () => {
+    const { janela } = await retidoNaJanela(() => ({ ok: true }), { ...RETIDO, saida: "encerrar" });
+    expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();      // so' no passo
+    expect(within(janela).queryByRole("button", { name: "Liberar o envio" })).toBeNull();
   });
 
   it("quem saiu da página fica sabendo da recusa, na mensagem", async () => {
