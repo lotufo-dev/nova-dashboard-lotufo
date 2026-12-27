@@ -2644,7 +2644,7 @@ def test_comprovante_que_nao_e_pdf_ou_passa_do_limite_e_recusado_em_portugues(ap
     pid = _enviar_sinfra(cl, ids)
     r = cl.post(f"/api/protocolos/{pid}/numero-orgao", data={"numero": "X-1"},
                 files={"comprovante": ("c.png", b"\x89PNG\r\n", "image/png")})
-    assert r.status_code == 415 and r.json()["detail"].startswith("Envie um PDF")
+    assert r.status_code == 415 and r.json()["detail"] == "Somente PDF: c.png"
     r = cl.post(f"/api/protocolos/{pid}/numero-orgao", data={"numero": "X-1"},
                 files={"comprovante": ("c.pdf", b"nao e pdf", "application/pdf")})
     assert r.status_code == 415 and "não é um PDF" in r.json()["detail"]

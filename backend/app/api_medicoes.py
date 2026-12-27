@@ -452,6 +452,8 @@ def _pdf_validado(arquivo: UploadFile, teto_bytes: int = arquivos.TETO_BYTES) ->
             raise HTTPException(e.status_code, f"{nome}: a conferência do PDF passou de "
                                 f"{int(leitura_pdf.TEMPO_PACOTE_S)} s e foi interrompida. O servidor pode estar "
                                 "ocupado: tente de novo em alguns minutos") from e
+        if e.detail.endswith(nome):            # a recusa do tipo ja' diz qual arquivo
+            raise
         raise HTTPException(e.status_code, f"{nome}: {e.detail}") from e
     return dados
 
@@ -464,8 +466,8 @@ def _anexos_validados(oficio: UploadFile | None, planilha: UploadFile) -> list[t
     if (planilha.filename or "").lower().endswith(".pdf"):
         da_planilha = (_pdf_validado(planilha, TETO_PLANILHA), "pdf")   # gate Sol S5: o teto da planilha, nao 10 MB
     else:
-        da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx")),
-                       "xlsx")
+        da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx",
+                                                          aceita="planilha .xlsx ou PDF")), "xlsx")
     return [(_pdf_validado(oficio), "pdf") if oficio is not None else None, da_planilha]
 
 
@@ -475,7 +477,7 @@ def peca_validada(arquivo: UploadFile) -> tuple[str, bytes, str]:
     nome = (arquivo.filename or "peca")[-200:]
     if nome.lower().endswith(".xlsx"):
         return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, aceita="PDF ou .xlsx")), "pdf"
 
 
 def _gravar_e_registrar(conn: sqlite3.Connection, validados: list[tuple[bytes, str]], registrar):

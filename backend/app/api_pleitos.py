@@ -283,7 +283,7 @@ def anexo(pid: ID, tipo: Literal[pleitos.TIPOS_ANEXO] = Form(...),
     if nome.lower().endswith(".xlsx"):
         dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
     else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, aceita="PDF ou .xlsx")), "pdf"
     try:
         pleitos.adicionar_anexo(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: os anexos sao os que vao nele

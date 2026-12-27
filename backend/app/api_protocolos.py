@@ -135,7 +135,7 @@ def peca(pid: ID, tipo: TipoPeca = Form(...), arquivo: UploadFile = File(...),
     elif nome.lower().endswith(".zip"):     # so' documento complementar (protocolo.adicionar_peca confere)
         dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, tipo="zip")), "zip"
     else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, aceita="PDF, .xlsx ou .zip")), "pdf"
     try:
         protocolo.adicionar_peca(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536: a tela oferece "Liberar envio" pelo `codigo`

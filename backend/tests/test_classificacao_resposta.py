@@ -74,7 +74,8 @@ def test_outros_guarda_texto_e_documento_e_o_documento_se_baixa(api, tmp_path):
     outra = _planilha(cl, cid, numero=2)
     assert cl.get(f"/api/medicoes/{outra}/respostas-orgao/arquivos/{a['id']}").status_code == 404
     # arquivo que nao e' PDF nem planilha e' recusado antes de gravar
-    assert _classificar(cl, mid, rid, "outros", arquivo=("x.exe", b"MZ", "application/octet-stream")).status_code == 415
+    r = _classificar(cl, mid, rid, "outros", arquivo=("x.exe", b"MZ", "application/octet-stream"))
+    assert (r.status_code, r.json()["detail"]) == (415, "Somente PDF ou .xlsx: x.exe")
 
 
 def test_pedido_aberto_poe_a_medicao_com_a_lotufo_ate_o_proximo_envio(api, tmp_path):

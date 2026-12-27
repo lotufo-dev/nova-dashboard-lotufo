@@ -72,7 +72,14 @@ def caminho_seguro(relativo: str) -> Path:
     return alvo
 
 
-def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: str = "pdf"):
+def _tipo_errado(arquivo: UploadFile, serve: str, ext: str) -> HTTPException:
+    """A recusa do tipo em palavras da pessoa: o que serve ali e o nome do arquivo, como a tela diz antes de mandar."""
+    nome = (arquivo.filename or "")[-200:]
+    frase = f"O navegador não reconheceu o arquivo como {serve}" if nome.lower().endswith(ext) else f"Somente {serve}"
+    return HTTPException(415, f"{frase}: {nome}" if nome else frase)
+
+
+def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: str = "pdf", aceita: str | None = None):
     """Itera o upload em blocos de 64 KB, recusando ANTES de consumir.
 
     O content-type e os magic bytes barram o arquivo errado no primeiro bloco, e o
@@ -80,22 +87,22 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
     o conteudo inteiro chega a ser consumido.
 
     `teto_bytes` e `tipo` (bloco 5): o pacote de protocolo assinado vai a 40 MB, e a planilha
-    editavel da SINFRA e' `.xlsx` (zip: assinatura "PK\\x03\\x04").
+    editavel da SINFRA e' `.xlsx` (zip: assinatura "PK\\x03\\x04"). `aceita`: tudo o que a rota recebe ("PDF ou .xlsx"),
+    para a recusa do tipo, quando ela escolhe o `tipo` pelo nome do arquivo.
     """
     # split(';'): "application/pdf; charset=binary" e' content-type valido.
     ct = (arquivo.content_type or "").split(";")[0].strip().lower()
     if tipo == "xlsx":
         if ct not in (MIME_XLSX, "application/octet-stream"):
-            raise HTTPException(415, f"Envie uma planilha .xlsx; recebido: {arquivo.content_type!r}")
+            raise _tipo_errado(arquivo, aceita or "planilha .xlsx", ".xlsx")
         magico, erro = MAGIC_XLSX, "O arquivo não é uma planilha .xlsx"
     elif tipo == "zip":
         if ct not in MIMES_ZIP:
-            raise HTTPException(415, f"Envie um arquivo .zip; recebido: {arquivo.content_type!r}")
+            raise _tipo_errado(arquivo, aceita or ".zip", ".zip")
         magico, erro = MAGIC_XLSX, "O arquivo não é um .zip"
     else:
         if ct != MIME:
-            raise HTTPException(415, f"Envie um PDF ({MIME}); "
-                                     f"recebido: {arquivo.content_type!r}")
+            raise _tipo_errado(arquivo, aceita or "PDF", ".pdf")
         magico, erro = MAGIC, ("O arquivo não é um PDF (assinatura '%PDF-' ausente) "
                                "— renomear a extensão não converte o arquivo")
     origem = arquivo.file
