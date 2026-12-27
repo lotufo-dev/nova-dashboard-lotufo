@@ -743,6 +743,28 @@ def test_carta_que_pede_outros_dias_avisa_antes_de_sair(api):
     assert avisos(f"{texto}\n\nForam 18 dias parados.") == [] == avisos(texto)
 
 
+@pytest.mark.parametrize("vigencia", ["2027-01-18", "2027-02-17"])       # a folga igual aos dias pedidos e aos escritos
+def test_dias_da_folga_da_vigencia_nao_se_confundem_com_os_pedidos(api, vigencia):
+    """A carta diz "mantida a folga de 90 dias": esse 90 nao responde pelo pedido, nem faz a carta certa parecer velha."""
+    cl, cid, _ = api
+    c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim=?", (vigencia,)); c.commit(); c.close()
+    p = _prazo(cl, cid)
+    pid = p["id"]
+
+    def avisos(corpo):
+        r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo})
+        return [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] in ("dias_do_texto", "carta_dado_velho")]
+    assert avisos(p["corpo_padrao"]) == []
+    aviso = ["A carta fala em 120 dias, e o pedido está com 90 dias: corrija o pedido ou o texto"]
+    for escrito in ("120", "120 (cento e vinte)", "cento e vinte (120)"):
+        assert avisos(p["corpo_padrao"].replace("Pedimos 90 dias", f"Pedimos {escrito} dias")) == aviso, escrito
+    agora = _corrigir(cl, pid, {"numero_oficio": "070", "dias": 120, "justificativa": p["justificativa"]}).json()["corpo_padrao"]
+    assert "mantida a folga de" in agora
+    for escrito in ("120", "120 (cento e vinte)", "cento e vinte (120)"):
+        assert avisos(agora.replace("Pedimos 120 dias", f"Pedimos {escrito} dias")) == [], escrito
+    assert len(avisos(agora.replace("Pedimos 120 dias", "Pedimos 90 dias"))) == 1
+
+
 def test_numero_do_oficio_se_confere_enquanto_se_digita(api):
     cl, cid, _ = api
     pid = _prazo_montado(cl, cid)

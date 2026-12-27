@@ -9,6 +9,7 @@ Pleito enviado antes do sistema entra pelo cadastro (`pleitos_anteriores`, orige
 import datetime
 import json
 import re
+from collections import Counter
 from html import escape
 
 from app import nome_obra
@@ -765,8 +766,14 @@ def _fatos(conn, p: dict, hoje: datetime.date) -> dict:
     return {k: campos[k] for k, _, _ in _FATOS if campos.get(k)}
 
 
-def _cita(corpo: str, valor: str) -> bool:
+# "90 dias", "90 (noventa) dias" e "noventa (90) dias"
+_DIAS = re.compile(r"(?<![0-9.,/])([0-9]{1,4})(?:\)|\s*\([^)]{1,80}\))?\s*dias?\b", re.IGNORECASE)
+
+
+def _cita(corpo: str, campo: str, valor: str) -> bool:
     """O texto traz o valor inteiro: "45" nao e' o de "145" nem o de "45/2026"."""
+    if campo == "dias":
+        return valor.split()[0] in _DIAS.findall(corpo)
     return re.search(rf"(?<![0-9]){re.escape(valor)}(?![0-9]|[/.,][0-9])", corpo) is not None
 
 
@@ -784,29 +791,27 @@ def _dado_velho(conn, p: dict, hoje: datetime.date) -> str | None:
         agora["dias_sem_resposta"] = guardados[0]["dias_sem_resposta"]
     for campo, nome, curto in _FATOS:
         novo = agora.get(campo)
-        if novo and _cita(corpo, novo):
+        if novo and _cita(corpo, campo, novo):
             continue
-        velho = next((f[campo] for f in guardados if f.get(campo) and f[campo] != novo and _cita(corpo, f[campo])), None)
+        velho = next((f[campo] for f in guardados if f.get(campo) and f[campo] != novo and _cita(corpo, campo, f[campo])), None)
         if velho:
             quais.append(f"{nome} {velho}" + (f" (agora {novo})" if novo else "") if curto else nome)
     return DADO_VELHO.format(quais="; ".join(quais)) if quais else None
 
 
-_DIAS = re.compile(r"(?<![0-9.,/])([0-9]{1,4})\s*(?:\([^)]{1,80}\)\s*)?dias?\b", re.IGNORECASE)
-
-
 def _dias_do_texto(conn, p: dict, hoje: datetime.date) -> str | None:
     """A carta que pede outros dias que nao os do pedido: a pessoa trocou o numero so' no texto, e a lista da obra seguiria
-    com o antigo. So' acusa quando o texto deixou de dizer os do pedido e diz um numero que o texto padrao nao tem."""
+    com o antigo. Conta as vezes, porque o mesmo numero pode estar noutra frase (a folga de 90 dias da vigencia, a justificativa):
+    acusa quando os do pedido aparecem menos que no texto padrao e outro numero aparece mais."""
     if p["tipo"] != "prazo" or not p["corpo_carta"]:
         return None
     try:
-        padrao = _DIAS.findall(corpo_padrao(conn, p["id"], hoje))
+        padrao = Counter(_DIAS.findall(corpo_padrao(conn, p["id"], hoje)))
     except ValueError:
         return None
-    na_carta, pedidos = _DIAS.findall(p["corpo_carta"]), str(p["dias"])
-    outros = [d for d in na_carta if d not in padrao]
-    if pedidos not in padrao or pedidos in na_carta or not outros:
+    na_carta, pedidos = Counter(_DIAS.findall(p["corpo_carta"])), str(p["dias"])
+    outros = list(na_carta - padrao)
+    if na_carta[pedidos] >= padrao[pedidos] or not outros:
         return None
     return (f"A carta fala em {texto.contar(int(outros[0]), 'dia', 'dias')}, e o pedido está com "
             f"{texto.contar(p['dias'], 'dia', 'dias')}: corrija o pedido ou o texto")
