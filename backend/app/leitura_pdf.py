@@ -13,12 +13,16 @@ limite. Nada sai da maquina e nada e' pago por uso.
 import base64
 import binascii
 import bisect
+import collections
+import hashlib
 import io
+import logging
 import multiprocessing
 import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import zlib
@@ -26,6 +30,7 @@ from pathlib import Path
 
 import pypdf
 
+log = logging.getLogger("app.leitura_pdf")
 
 MANUAL = "preencha manualmente"
 TETO_CARACTERES = 60_000
@@ -85,6 +90,27 @@ TETO_STREAM_PACOTE = 64 * 1024 * 1024
 TETO_STREAMS_PACOTE = 512 * 1024 * 1024
 TETO_CARACTERES_PAGINA = 20_000
 
+# O mesmo PDF nao se le duas vezes: quem le para mostrar ("Anexar PDF", o boletim) le de novo para gravar, e cada leitura
+# abre um programa (a certidao abria quatro; a folha mensal, cinco). O que se leu fica `GUARDA_S` segundos na memoria do
+# servidor, pelo conteudo do arquivo (sha256), pelo modo e pelas opcoes: gravar continua valendo pelos bytes que chegaram
+# no pedido, nunca pelo que a tela mostrou. So' texto e numero de paginas que deram certo; recusa, estouro de prazo, OCR,
+# montagem, ancoras e conferencia de carta se refazem sempre. O teto e' de tamanho, e nao de quantidade: o pacote de 400
+# paginas chega a 8 MB de texto.
+GUARDA_S = 600.0
+GUARDA_TETO_BYTES = 20 * 1024 * 1024
+MODOS_GUARDADOS = frozenset({"texto", "paginas", "paginas_pacote", "primeiras_paginas", "paginas_texto"})
+_GUARDA_POR_ITEM = 1024      # a chave e as contas de cada leitura: mil contagens de paginas tambem ocupam memoria
+
+# Leitor ja' aberto: quase todo o tempo de uma leitura (~2 s na producao) e' abrir o programa e importar o pypdf, com a
+# pessoa esperando. Com o servidor no ar, dois programas ficam a' espera; cada um le UM PDF e sai, e outro nasce por tras
+# no lugar. O que protege o servidor e' o de sempre (`com_limite`): programa separado, prazo contado da entrega do PDF,
+# as mesmas duas vagas e a mesma morte ao estourar. So' os modos de texto e de numero de paginas; OCR, montagem, ancoras
+# e conferencia de carta seguem abrindo o seu programa. `DASH_SEM_LEITOR_PRONTO=1` desliga (main.py).
+LEITORES_PRONTOS = 2
+MODOS_DO_PRONTO = MODOS_GUARDADOS | {"dormir", "morrer"}      # os dois ultimos sao os ganchos de teste de `_trabalho`
+_NASCER_S = 60.0       # para ficar pronto; quem nao fica e' morto, e a proxima tentativa espera outro tanto
+_CHAMADA_S = 5.0       # para responder que esta' vivo antes de receber o PDF: o que ficou horas parado acorda devagar
+
 
 class TextoInadequado(ValueError):
     """PDF sem texto legivel (digitalizado, imagem) ou texto acima do teto."""
@@ -97,6 +123,10 @@ class PaginasDemais(TextoInadequado):
 class LeituraDemorou(TextoInadequado):
     """A leitura passou do prazo (`_DEMOROU`): quem guarda um documento obrigatorio troca o "preencha manualmente"
     por "tente de novo" (#1021)."""
+
+
+class FilaCheia(TextoInadequado):
+    """Nenhuma vaga dentro da espera (`_LOTADO`): e' fila, nao e' o arquivo. Quem pediu pode tentar de novo sozinho."""
 
 
 # --- leitura do PDF (unica implementacao do projeto; o upload tambem usa) -------------
@@ -571,6 +601,61 @@ def textos_por_pagina(pdf: bytes, teto_paginas: int) -> list[str]:
     return [_texto_da_pagina(p) for p in paginas]
 
 
+# --- as leituras dos ultimos minutos --------------------------------------------------
+
+class _LeiturasGuardadas:
+    """O que se leu nos ultimos `GUARDA_S` segundos, somando ate' `GUARDA_TETO_BYTES`: para caber uma leitura nova sai a
+    mais antiga, e a que sozinha passa do teto nem entra. Com trava: cada pedido roda na sua linha de trabalho."""
+
+    def __init__(self):
+        self._trava = threading.Lock()
+        self._itens: dict[tuple, tuple[float, int, object]] = {}    # chave -> (quando, bytes, valor), da mais antiga
+        self.bytes = 0
+
+    def pegar(self, chave: tuple) -> tuple | None:
+        """`(valor,)`, ou None se a leitura nao esta' guardada. A lista sai copiada: quem a muda nao muda a guardada."""
+        with self._trava:
+            self._tirar_vencidas()
+            item = self._itens.get(chave)
+        if item is None:
+            return None
+        return (list(item[2]) if isinstance(item[2], tuple) else item[2],)
+
+    def guardar(self, chave: tuple, valor) -> None:
+        valor = tuple(valor) if isinstance(valor, list) else valor
+        partes = valor if isinstance(valor, tuple) else (valor,)
+        tamanho = _GUARDA_POR_ITEM + sys.getsizeof(partes) + sum(sys.getsizeof(p) for p in partes)
+        if tamanho > GUARDA_TETO_BYTES:
+            return
+        with self._trava:
+            self._tirar_vencidas()
+            self._tirar(chave)           # duas leituras do mesmo PDF ao mesmo tempo: fica uma
+            while self.bytes + tamanho > GUARDA_TETO_BYTES:
+                self._tirar(next(iter(self._itens)))
+            self._itens[chave] = (time.monotonic(), tamanho, valor)
+            self.bytes += tamanho
+
+    def esquecer(self) -> None:
+        with self._trava:
+            self._itens.clear()
+            self.bytes = 0
+
+    def _tirar_vencidas(self) -> None:
+        while self._itens:
+            chave = next(iter(self._itens))
+            if time.monotonic() - self._itens[chave][0] < GUARDA_S:
+                return
+            self._tirar(chave)
+
+    def _tirar(self, chave: tuple) -> None:
+        item = self._itens.pop(chave, None)
+        if item is not None:
+            self.bytes -= item[1]
+
+
+_GUARDADAS = _LeiturasGuardadas()
+
+
 # --- leitura em subprocesso com limite de tempo ---------------------------------------
 
 def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
@@ -583,7 +668,11 @@ def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
 
     `modo == "dormir"` e' GANCHO DE TESTE: dorme mais que qualquer limite, para o teste
     do estouro nao depender de um PDF que demore de verdade.
+
+    O nome e os argumentos sao contrato entre versoes: o deploy troca os arquivos com o servidor no ar, e ate' o reinicio
+    o filho que ele abre importa o codigo que estiver no disco -- na volta de versao, o anterior.
     """
+    _sair_com_o_servidor()
     try:
         if modo == "texto":
             valor = texto_de_pdf(pdf)
@@ -644,6 +733,177 @@ def _matar(proc, ate: float | None = None) -> None:
             proc.join()
 
 
+def _sair_com_o_servidor() -> None:
+    """No filho: o servidor morto a' forca o leva junto, a' espera ou no meio de um PDF. No deploy parar a tarefa nao mata o
+    servidor, que e' morto pela porta (`LiberarPorta`, deploy.ps1); um programa esquecido ficaria na maquina, com os
+    arquivos do Python presos -- para sempre, se o PDF for o que nunca termina."""
+    def vigiar():
+        multiprocessing.parent_process().join()
+        os._exit(1)
+    threading.Thread(target=vigiar, daemon=True).start()
+
+
+def _esperar_pdf(pedido, resposta) -> None:
+    """Corpo do leitor que nasce antes do pedido. Quando chega aqui ja' importou este modulo, que e' o que demora: avisa,
+    responde a' chamada, le UM PDF como `_trabalho` e sai."""
+    _sair_com_o_servidor()
+    try:
+        resposta.send("pronto")
+        pedido.recv()                                  # a chamada
+        resposta.send("aqui")
+        pdf, modo, opcoes = pedido.recv()
+    except (EOFError, OSError, KeyboardInterrupt):     # o servidor parou, ou dispensou este leitor
+        return
+    _trabalho(pdf, modo, resposta, opcoes)
+    os._exit(0)      # ja' respondeu: sai sem desmontar o Python, que quem pediu espera o fim do programa
+
+
+class _LeitoresProntos:
+    """Os leitores a' espera de um PDF. A fila so' tem quem ja' avisou que esta' pronto; quem repoe e' uma linha de
+    trabalho so', por tras, um leitor de cada vez, e nenhum pedido espera por ela."""
+
+    def __init__(self):
+        self._trava = threading.Lock()
+        self._fila: collections.deque = collections.deque()      # (processo, recebe, envia)
+        self._falta = threading.Event()
+        self._parar: threading.Event | None = None               # o da linha que repoe; None: desligado
+        self._linha: threading.Thread | None = None
+
+    def __len__(self) -> int:
+        return len(self._fila)
+
+    def ligar(self) -> None:
+        with self._trava:
+            if self._parar is not None:
+                return
+            parar = threading.Event()
+            linha = threading.Thread(target=self._manter, args=(parar,), name="leitores-prontos", daemon=True)
+            self._falta.set()
+            try:
+                linha.start()
+            except RuntimeError:               # sem linha de trabalho livre: o servidor sobe do mesmo jeito
+                log.warning("leitores de PDF desligados: a linha que os repoe nao subiu", exc_info=True)
+                return
+            self._parar, self._linha = parar, linha
+
+    def desligar(self) -> None:
+        """Recolhe os que esperam e o que estiver nascendo, para nenhum passar do servidor."""
+        with self._trava:
+            parar, self._parar = self._parar, None
+            dispensados, self._fila = self._fila, collections.deque()
+        if parar is None:
+            return
+        parar.set()
+        self._falta.set()
+        for leitor in dispensados:
+            self._dispensar(leitor)
+        self._linha.join(5.0)
+
+    def entregar(self, pdf: bytes, modo: str, opcoes):
+        """Da' o PDF a um leitor pronto e devolve (processo, recebe, envia), ou None: quem chamou abre o programa na hora.
+        O leitor que morreu esperando e' trocado sem erro: ele responde a' chamada antes de receber o PDF, entao o que
+        falha aqui ainda nao abriu arquivo nenhum. O que esta' vivo e nao responde (parado pelo sistema) e' morto, e a
+        leitura nao gasta outra chamada: abre o programa."""
+        while True:
+            with self._trava:
+                leitor = self._fila.popleft() if self._fila else None
+            if leitor is None:
+                return None
+            self._falta.set()
+            _, recebe, envia = leitor
+            respondeu = True
+            try:
+                envia.send("chamada")
+                respondeu = recebe.poll(_CHAMADA_S)
+                if respondeu and recebe.recv() == "aqui":
+                    envia.send((pdf, modo, opcoes))
+                    return leitor
+            except (EOFError, OSError):
+                pass
+            except BaseException:              # sem memoria para mandar o PDF: o leitor nao fica solto
+                self._dispensar(leitor)
+                raise
+            self._dispensar(leitor)
+            if not respondeu:
+                return None
+
+    def _manter(self, parar: threading.Event) -> None:
+        while not parar.is_set():
+            self._falta.wait()
+            self._falta.clear()
+            while len(self._fila) < LEITORES_PRONTOS and not parar.is_set():
+                leitor = self._nascer(parar)
+                if leitor is None:
+                    parar.wait(_NASCER_S)      # sem insistir em laco: ate' la' cada leitura abre o seu programa
+                    continue
+                with self._trava:
+                    if self._parar is parar:
+                        self._fila.append(leitor)
+                        leitor = None
+                if leitor is not None:         # desligado enquanto este nascia
+                    self._dispensar(leitor)
+
+    def _nascer(self, parar: threading.Event):
+        """Um leitor que ja' avisou que esta' pronto, ou None (com aviso no log): sem leitor nada para, so' demora."""
+        canos = []
+        try:
+            ctx = multiprocessing.get_context("spawn")
+            pedido, envia = ctx.Pipe(duplex=False)
+            canos += [pedido, envia]
+            recebe, resposta = ctx.Pipe(duplex=False)
+            canos += [recebe, resposta]
+            proc = ctx.Process(target=_esperar_pdf, args=(pedido, resposta), daemon=True)
+            proc.start()
+        except Exception as e:                 # sem memoria ou sem handle: o mesmo que derruba a leitura de hoje
+            for cano in canos:
+                cano.close()
+            log.warning("leitor de PDF nao nasceu (%s: %s); as leituras abrem o programa na hora", type(e).__name__, e)
+            return None
+        pedido.close()
+        resposta.close()
+        leitor = (proc, recebe, envia)
+        ate = time.monotonic() + _NASCER_S
+        try:
+            while not parar.is_set() and time.monotonic() < ate:
+                if recebe.poll(0.2):           # em fatias: o servidor que para nao espera um leitor nascer
+                    if recebe.recv() == "pronto":
+                        return leitor
+                    break
+        except (EOFError, OSError):
+            pass
+        self._dispensar(leitor)
+        if not parar.is_set():
+            log.warning("leitor de PDF nao ficou pronto; as leituras abrem o programa na hora")
+        return None
+
+    @staticmethod
+    def _dispensar(leitor) -> None:
+        """Fecha os canos e recolhe o leitor que nao vai ler. Nao e' o `_matar`: ele nunca abriu um PDF, entao nao conta na
+        vaga e ninguem espera sem teto por ele. Nunca levanta: quem pediu a leitura nao paga pelo leitor que nao serviu."""
+        proc, recebe, envia = leitor
+        envia.close()
+        recebe.close()
+        try:
+            if proc.is_alive():
+                proc.kill()
+                proc.join(_TETO_RECOLHER_S)
+            proc.close()
+        except Exception:
+            log.warning("leitor de PDF dispensado nao foi recolhido", exc_info=True)
+
+
+_PRONTOS = _LeitoresProntos()
+
+
+def ligar_leitores() -> None:
+    """Os leitores nascem por tras. So' o servidor chama, depois da subida (main.py): nem os testes nem a linha de comando."""
+    _PRONTOS.ligar()
+
+
+def desligar_leitores() -> None:
+    _PRONTOS.desligar()
+
+
 def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, ate: float | None = None,
                vagas: threading.BoundedSemaphore | None = None):
     """Roda `_trabalho` num subprocesso e devolve o valor -- ou mata o filho no tempo.
@@ -662,8 +922,8 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     recusada pelo caminho completo, so' que dentro do processo descartavel.
 
     TETO DE CONCORRENCIA (ruling R30): `_VAGAS` limita a duas leituras simultaneas, e a
-    espera por vaga usa o MESMO orcamento de tempo. Quem nao consegue vaga recebe
-    `TextoInadequado` de fila (`_LOTADO`), que a rota ja mapeia para 422 -- no upload
+    espera por vaga usa o MESMO orcamento de tempo. Quem nao consegue vaga recebe a
+    `FilaCheia` (`_LOTADO`), um `TextoInadequado` que a rota ja mapeia para 422 -- no upload
     vira 415, aceito: o codigo diz "nao deu para ler agora" nos dois casos e a frase
     manda tentar de novo.
 
@@ -688,40 +948,52 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     respondeu tambem cabe nele: o filho que nunca responde nao passa de `ate`, salvo quando o `spawn` comeu a folga
     e o `kill` ainda precisa de ate' `_TETO_RECOLHER_S` para recolher o filho antes de soltar a vaga. Sem tempo para
     o filho depois da vaga, nem o cria.
+
+    O mesmo PDF lido do mesmo jeito ha' menos de `GUARDA_S` segundos volta da memoria (`_GUARDADAS`), sem vaga nem filho.
+    Com um leitor ja' aberto (`_PRONTOS`), o filho e' ele, e o `limite` conta da entrega do PDF; sem nenhum, o filho nasce
+    na hora. Da entrega (ou do `spawn`) em diante o trecho e' um so': o prazo, a morte ao estourar e a vaga sao os mesmos.
     """
+    chave = (hashlib.sha256(pdf).digest(), modo, opcoes) if pdf and modo in MODOS_GUARDADOS else None
+    guardada = _GUARDADAS.pegar(chave) if chave else None
+    if guardada is not None:
+        return guardada[0]
     limite = TEMPO_LIMITE_S if limite is None else limite    # lido na chamada: o teste o troca
     espera = TEMPO_LIMITE_S if ate is None else max(0.0, ate - time.monotonic())
     vagas = _VAGAS if vagas is None else vagas      # ferramenta pesada (ancoras, #626) traz a vaga propria
     if not vagas.acquire(timeout=espera):
-        raise TextoInadequado(_LOTADO)
+        raise FilaCheia(_LOTADO)
     def restante() -> float:
         return max(0.0, ate - time.monotonic() - _FOLGA_MATAR_S)
     try:
         if ate is not None and restante() <= 0.0:
             raise LeituraDemorou(_DEMOROU.format(s=int(max(0.0, ate - time.monotonic()))))
-        ctx = multiprocessing.get_context("spawn")
-        recebe, envia = ctx.Pipe(duplex=False)
-        try:
-            proc = ctx.Process(target=_trabalho, args=(pdf, modo, envia, opcoes), daemon=True)
-            proc.start()
-        except BaseException:
-            # `spawn` falhando (sem memoria, sem handle) deixava as DUAS pontas do cano
-            # abertas ate' o coletor passar -- vazamento de handle por tentativa, no
-            # exato momento em que o sistema ja esta sem eles.
-            recebe.close()
-            envia.close()
-            raise
+        pronto = _PRONTOS.entregar(pdf, modo, opcoes) if ate is None and modo in MODOS_DO_PRONTO else None
+        if pronto is not None:
+            proc, recebe, envia = pronto
+        else:
+            ctx = multiprocessing.get_context("spawn")
+            recebe, envia = ctx.Pipe(duplex=False)
+            try:
+                proc = ctx.Process(target=_trabalho, args=(pdf, modo, envia, opcoes), daemon=True)
+                proc.start()
+            except BaseException:
+                # `spawn` falhando (sem memoria, sem handle) deixava as DUAS pontas do cano
+                # abertas ate' o coletor passar -- vazamento de handle por tentativa, no
+                # exato momento em que o sistema ja esta sem eles.
+                recebe.close()
+                envia.close()
+                raise
         # Daqui em diante, qualquer saida (estouro, `recv` com OSError/MemoryError, o que for) mata e recolhe o filho
         # ANTES de a vaga ser solta: filho vivo fora da vaga furava o teto de duas leituras.
         try:
-            envia.close()      # so' o filho escreve: e' o que faz o `recv` ver o fim do cano
+            envia.close()      # so' o filho escreve (o pronto ja' recebeu o PDF): e' o que faz o `recv` ver o fim do cano
             if ate is not None:
                 limite = restante()       # depois do `spawn`: o tempo dele sai do prazo
-            if not recebe.poll(limite):
-                raise LeituraDemorou(_DEMOROU.format(s=int(limite)))
             try:
+                if not recebe.poll(limite):
+                    raise LeituraDemorou(_DEMOROU.format(s=int(limite)))
                 resposta = recebe.recv()
-            except EOFError:              # o filho morreu sem responder
+            except (EOFError, BrokenPipeError):       # o filho morreu sem responder (no Windows quem diz pode ser o `poll`)
                 resposta = None
             proc.join(2.0 if ate is None else min(2.0, restante()))
         finally:
@@ -738,6 +1010,8 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     if resposta is None:
         raise TextoInadequado(_FALHOU)
     if resposta[0] == "ok":
+        if chave:
+            _GUARDADAS.guardar(chave, resposta[1])
         return resposta[1]
     _, nome, mensagem = resposta
     if nome == "TextoInadequado":
