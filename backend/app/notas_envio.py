@@ -209,10 +209,11 @@ def _esperam_a_nova(conn, m: dict) -> list[dict]:
 
 
 def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
-           oferecidas: list[dict] | None = None) -> tuple[list[dict], list[dict], list[str]]:
+           oferecidas: list[dict] | None = None, por_fora: bool = False) -> tuple[list[dict], list[dict], list[str]]:
     """(itens, notas, avisos curtos). Estados: ok | aviso (<15 dias) | falta | vencida (vai com alerta, issue #956).
     `oferecidas` (segunda revisao da PR #984, achado 12): a escolha das certidoes do envio aberto; com ela, a certidao
-    segue o que vai (a vencida desmarcada vira "fora do envio", nao "vencida")."""
+    segue o que vai (a vencida desmarcada vira "fora do envio", nao "vencida"). `por_fora`: o sistema nao viu esse e-mail e
+    nao diz qual folha do DP foi nele."""
     e = protocolo._etapa(familia, _etapa(familia))
     # issue #873: a mesma lista do envio (protocolo._docs_nota), para o passo contar so' a nota que vai ao orgao
     docs = protocolo._docs_nota(conn, [m["id"] for m in ms])
@@ -347,7 +348,7 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         if s["situacao"] == "ok":
             item.update(detalhe=f"{s['competencia'][5:7]}/{s['competencia'][:4]}", estado="ok")
         else:
-            vai = s["competencia"]       # a ultima anexada, de um mes anterior: e' ela que vai no e-mail
+            vai = None if por_fora else s["competencia"]       # a ultima anexada, de um mes anterior: e' ela que vai no e-mail
             item.update(detalhe=f"O DP ainda não enviou o arquivo de {mes}" + (f": vai o de {documentos._mes_br(vai)}" if vai else ""),
                         estado="falta", acao="anexar_regularidade", vai=vai)
             curtos.append(f"Regularidade de {documentos._mes_br(vai)} no lugar da de {mes}" if vai else "Falta a regularidade")
@@ -740,7 +741,7 @@ def faltas_externo(conn, ms: list[dict], hoje: datetime.date | None = None) -> l
         # nota que espera o "Validar" (issue #996) continua pedindo a confirmacao
         return protocolo.notas_a_validar(conn, ms)
     familia, _, _ = protocolo._orgao(conn, c)
-    itens = _itens(conn, c, familia, ms, hoje or tempo.hoje_local())[0]
+    itens = _itens(conn, c, familia, ms, hoje or tempo.hoje_local(), por_fora=True)[0]
     # issue #278 (revisor, rodada 1 da PR #435): o reajuste sem termo que cubra a competencia, como no envio pelo
     # sistema (MT-PAR e Prefeitura); com ele, a observacao faz as vezes da justificativa (`_conferir_observacao`)
     # issue #996: a nota que espera o "Validar" do passo Notas entra na lista do que falta (sem motivo escrito)

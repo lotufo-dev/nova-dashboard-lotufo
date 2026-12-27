@@ -243,6 +243,21 @@ def test_folha_do_dp_de_mes_anterior_vai_em_alerta_e_nao_como_falta(api, tmp_pat
     assert aviso in _confirmacoes(c)[0][1]
 
 
+def test_envio_por_fora_nao_diz_qual_folha_do_dp_foi(api, monkeypatch):
+    """O sistema nao viu o e-mail mandado por fora: a lista a confirmar e o historico dizem o que ele tem, e nao o que foi."""
+    cl, c, ids = api
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2026, 10, 12))
+    dados = {"medicao_ids": [ids["sinfra_exec"], ids["sinfra_reaj"]], "enviado_em": "2026-10-12",
+             "observacao": "Enviei pelo meu Outlook ao protocolo."}
+    faltas = cl.post("/api/notas/envio-externo", data=dados).json()["detail"]["pendencias"]
+    assert "Regularidade mensal: O DP ainda não enviou o arquivo de 08/2026" in faltas
+    r = cl.post("/api/notas/envio-externo", data={**dados, "confirmadas": faltas})
+    assert r.status_code < 300, r.text
+    gravado = [a[0] for a in c.execute("SELECT depois FROM audit_log WHERE acao IN ('notas.envio_externo', "
+                                       "'protocolo.envio_confirmado')")]
+    assert gravado and any("08/2026" in g for g in gravado) and not any("07/2026" in g for g in gravado)
+
+
 def test_sinfra_corpo_pelos_anexos_regularidade_com_nome_novo_e_sem_cno(svc):
     c, ids = svc
     pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"], ids["sinfra_reaj"]])
