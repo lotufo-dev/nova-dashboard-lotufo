@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { empilhar, FAGULHAS, MAXIMO_NA_PILHA, ProvedorMensagens, useAvisarQuemSaiu, useDesfazer, useMensagem, type Mensagem } from "./mensagemFlutuante";
+import { desfazerAte, empilhar, FAGULHAS, MAXIMO_NA_PILHA, ProvedorMensagens, useAvisarQuemSaiu, useDesfazer, useMensagem, useReleitura, type Mensagem } from "./mensagemFlutuante";
 import { Janela } from "./pecasKit";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -116,11 +116,23 @@ describe("mensagem flutuante", () => {
     expect(desfazer).toHaveBeenCalledTimes(1);
   });
 
-  it(`passando de ${MAXIMO_NA_PILHA}, sai a mais antiga sem Desfazer`, () => {
+  it(`passando de ${MAXIMO_NA_PILHA}, sai a mais antiga das que somem sozinhas: nem o Desfazer pendente nem a que espera ser lida`, () => {
     expect(empilhar([{ id: 1, titulo: "a", desfazer: () => {} }, { id: 2, titulo: "b" }, { id: 3, titulo: "c" }], { id: 4, titulo: "d" })
       .map(m => m.id)).toEqual([1, 3, 4]);
-    const tres = [1, 2, 3].map(id => ({ id, titulo: String(id), desfazer: () => {} }));
-    expect(empilhar(tres, { id: 4, titulo: "d" }).map(m => m.id)).toEqual([1, 2, 3, 4]);   // Desfazer pendente nao sai
+    expect(empilhar([{ id: 1, titulo: "a", permanente: true }, { id: 2, titulo: "b" }, { id: 3, titulo: "c" }], { id: 4, titulo: "d" })
+      .map(m => m.id)).toEqual([1, 3, 4]);
+    const tres = [{ id: 1, titulo: "1", permanente: true }, ...[2, 3].map(id => ({ id, titulo: String(id), desfazer: () => {} }))];
+    expect(empilhar(tres, { id: 4, titulo: "d" }).map(m => m.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("a recusa que ninguém leu continua na tela depois de três arquivos baixados", () => {
+    render(<ProvedorMensagens>
+      <Disparo rotulo="Recusa" mensagem={{ titulo: "Não foi possível enviar a nota", tom: "alerta", permanente: true }} />
+      <Disparo rotulo="Baixado" mensagem={{ titulo: "Baixado: boletim.pdf" }} />
+    </ProvedorMensagens>);
+    for (const nome of ["Recusa", "Baixado", "Baixado", "Baixado"]) fireEvent.click(screen.getByRole("button", { name: nome }));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar a nota");
+    expect(screen.getAllByRole("status")).toHaveLength(2);
   });
 
   it("com um ato (“Tentar novamente”): o clique fecha a mensagem e o faz", () => {
@@ -292,6 +304,27 @@ describe("mensagem flutuante", () => {
     }
   });
 
+  it("com uma janela aberta, a pilha que cobriria os botões dela sobe para cima deles", () => {
+    vi.stubGlobal("innerHeight", 900);
+    const caixas: Record<string, Partial<DOMRect>> = {
+      "k-janela__pe": { top: 700, bottom: 770, left: 400, right: 1000 }, "k-toast-pilha": { top: 720, bottom: 876, left: 980, right: 1416 } };
+    const medida = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return (caixas[this.classList[0]] ?? {}) as DOMRect; });
+    const acima = () => document.querySelector<HTMLElement>(".k-toast-pilha")!.style.getPropertyValue("--k-toast-acima");
+    const tela = (janela: boolean) => <ProvedorMensagens><Disparo mensagem={{ titulo: "Baixado: frc.pdf" }} />{janela && <Janela titulo="Conferir" pe={<button type="button">Registrar</button>} aoFechar={() => {}}>x</Janela>}</ProvedorMensagens>;
+    try {
+      const { rerender } = render(tela(true));
+      expect(acima()).toBe("200px");
+      Object.assign(caixas["k-toast-pilha"], { left: 1010 });          // ao lado dos botoes, nao os cobre
+      fireEvent.click(screen.getByRole("button", { name: "Disparar", hidden: true }));
+      expect(acima()).toBe("");
+      Object.assign(caixas["k-toast-pilha"], { left: 980 });
+      fireEvent(window, new Event("resize"));
+      expect(acima()).toBe("200px");
+      rerender(tela(false));
+      expect(acima()).toBe("");
+    } finally { medida.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
   it("acima da faixa de instalação, quando ela existe; fora do provedor, não faz nada", () => {
     render(<ProvedorMensagens acimaDoRodape><span /></ProvedorMensagens>);
     expect(document.querySelector(".k-toast-pilha")!.className).toBe("k-toast-pilha k-toast-pilha--acima-do-rodape");
@@ -305,7 +338,7 @@ describe("mensagem flutuante", () => {
 const textoDe = (papel: "status" | "alert") => [".k-toast__titulo", ".k-toast__texto"].map(c => screen.getByRole(papel).querySelector(c)?.textContent);
 
 describe("a recusa de quem já saiu da tela", () => {
-  const ATO = { naoDeu: "Não foi possível montar a carta", confira: "Confira se a carta foi montada", onde: "Obra Exemplo, 4ª medição" };
+  const ATO = { naoDeu: "Não foi possível montar a carta", se: "se a carta foi montada", onde: "Obra Exemplo, 4ª medição" };
   /** A tela que faz o ato, e a pessoa que sai (ou fica) antes de o servidor responder. */
   async function recusar(e: unknown, sai: boolean) {
     let recusado!: () => boolean;
@@ -335,7 +368,38 @@ describe("a recusa de quem já saiu da tela", () => {
   });
 });
 
+describe("a releitura da tela depois de um ato", () => {
+  let releitura!: ReturnType<typeof useReleitura>;
+  function Aba() { releitura = useReleitura("Não foi possível atualizar os prazos"); return null; }
+  const tela = (aba: boolean) => <ProvedorMensagens>{aba && <Aba />}</ProvedorMensagens>;
+
+  it("a mensagem da que falhou sai quando outra dá certo, e quando a pessoa sai da tela", () => {
+    const deNovo = vi.fn();
+    const { rerender } = render(tela(true));
+    act(() => releitura.falhou(new ApiErro(0, "Sem conexão com o servidor."), deNovo));
+    expect(textoDe("alert")).toEqual(["Não foi possível atualizar os prazos", "Sem conexão com o servidor."]);
+    passar(60);
+    act(() => releitura.deuCerto());
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() => releitura.falhou(new ApiErro(0, "Sem conexão com o servidor."), deNovo));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(deNovo).toHaveBeenCalledTimes(1);
+    act(() => releitura.falhou(new ApiErro(0, "Sem conexão com o servidor."), deNovo));
+    rerender(tela(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() => releitura.falhou(new ApiErro(0, "Sem conexão com o servidor."), deNovo));        // a que ainda vinha quando ela saiu
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("o Desfazer de uma remoção", () => {
+  it("passado o prazo do servidor, contado do clique, não se oferece", () => {
+    const desfazer = () => {};
+    expect(desfazerAte(Date.now() + 1000, desfazer)).toEqual({ desfazer, prazoAbsoluto: Date.now() + 1000 });
+    expect(desfazerAte(Date.now(), desfazer)).toEqual({});
+  });
+
+
   /** O servidor que devolve o anexo, ou nao, conforme o teste. */
   function comServidor({ trazer, voltou = async () => false, soAqui }: { trazer: () => Promise<unknown>; voltou?: () => Promise<boolean>; soAqui?: boolean }) {
     function Tela() {
