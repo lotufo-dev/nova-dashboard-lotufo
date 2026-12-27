@@ -117,6 +117,21 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     await waitFor(() => expect(enviado()?.get("data")).toBe("2025-08-10"));
   });
 
+  // MT-PAR não envia planilha; e o envio com o ano errado não pode calar o aviso do boletim com o mesmo ano
+  it.each([null, "2025-08-03"])("boletim de antes do período medido mostra o mesmo aviso e deixa registrar: planilha enviada em %s", async (planilha_enviada_em) => {
+    abrir(LIDA, { ...M, competencia: "2026-07", periodo_inicio: "2026-06-26", planilha_enviada_em });
+    await waitFor(() => expect(campo(/Data do boletim/).value).toBe("2026-08-10"));
+    expect(screen.queryByText(/Não impede o registro/)).toBeNull();
+    // o período quebrado começa antes do mês da competência: o dia em que ele começa vale
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "2026-06-26" } });
+    expect(screen.queryByText(/Não impede o registro/)).toBeNull();
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "2025-08-10" } });
+    expect(screen.getByText("Boletim de 10/08/2025, antes do início do período em 26/06/2026. Não impede o registro.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    registrar();
+    await waitFor(() => expect(enviado()?.get("data")).toBe("2025-08-10"));
+  });
+
   it("Sim, aceitar: o motivo de 10+ caracteres é obrigatório; grava o boletim e depois a diferença", async () => {
     api.mockResolvedValue({ id: 3 });
     const { aoConcluir } = abrir(LIDA);

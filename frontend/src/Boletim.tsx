@@ -4,7 +4,7 @@ import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquiv
 import CampoValor from "./CampoValor";
 import { brl, fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
-import { EXCECOES, tituloMedicao } from "./medicao";
+import { EXCECOES, inicioDoPeriodo, tituloMedicao } from "./medicao";
 import { brlCampo, type Agir } from "./MedicaoAtos";
 import { JanelaAncoras, type BaseJanela } from "./MedicaoJanelas";
 import {
@@ -216,10 +216,12 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
       ? `Escreva o motivo, com ${MIN_MOTIVO_DIFERENCA} caracteres ou mais.` : undefined,
   };
   const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
-  // anterior ao envio da planilha/carta: provavel engano de data, mas avisa e segue (o envio e' que pode estar errado)
+  // anterior ao envio da planilha/carta ou ao periodo medido (a obra da MT-PAR nao tem o envio): provavel engano de data, mas
+  // avisa e segue (o envio e' que pode estar errado)
   const enviada = m.planilha_enviada_em?.slice(0, 10);
-  const avisoData = !erros.data && enviada && data < enviada
-    ? `Boletim de ${fmtDataPura(data)}, antes do envio da planilha em ${fmtDataPura(enviada)}. Não impede o registro.` : undefined;
+  const [antesDe, oQue] = enviada && data < enviada ? [enviada, "do envio da planilha"] : [inicioDoPeriodo(m), "do início do período"];
+  const avisoData = !erros.data && data < antesDe
+    ? `Boletim de ${fmtDataPura(data)}, antes ${oQue} em ${fmtDataPura(antesDe)}. Não impede o registro.` : undefined;
   const faltaCampo = !!(erros.pdf || erros.numero || erros.data || erros.valor);
   // o pe' diz o que ainda falta responder antes de registrar
   const faltas = [erros.pergunta ? "se a diferença é aceita" : null, erros.motivo ? "o motivo da diferença aceita" : null]
