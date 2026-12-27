@@ -139,12 +139,16 @@ def _trava_do_token(arquivo: Path) -> threading.Lock:
         return _TRAVAS_TOKEN.setdefault(str(arquivo.resolve()), threading.Lock())
 
 
-def gravar_token(arquivo: Path, refresh_token: str) -> None:
+def gravar_token(arquivo: Path, refresh_token: str, no_lugar_de: str | None = None) -> None:
     """Grava o refresh token por troca atomica. Desde a #957 o servidor le as respostas a cada 10 minutos, junto com a
     tela e os envios: duas renovacoes ao mesmo tempo nao podem misturar o arquivo. Por isso a trava por arquivo e o
-    temporario de nome unico (o de nome fixo era sobrescrito ou sumia no meio da troca da outra)."""
+    temporario de nome unico (o de nome fixo era sobrescrito ou sumia no meio da troca da outra).
+    `no_lugar_de`: a renovacao so' troca o token que ela mesma usou; se a pessoa conectou outra conta (ou desconectou)
+    no meio, fica o que ela fez."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     with _trava_do_token(arquivo):
+        if no_lugar_de is not None and (not arquivo.exists() or arquivo.read_text(encoding="utf-8").strip() != no_lugar_de):
+            return
         tmp = arquivo.with_name(f"{arquivo.name}.{uuid.uuid4().hex}.tmp")
         try:
             tmp.write_text(refresh_token.strip() + "\n", encoding="utf-8")
@@ -188,7 +192,7 @@ class Token:
         self._vence_em = time.time() + int(r.get("expires_in", 3600))
         if r.get("refresh_token"):
             try:
-                gravar_token(self.arquivo, r["refresh_token"])
+                gravar_token(self.arquivo, r["refresh_token"], no_lugar_de=refresh)
             except OSError as e:
                 # o acesso de agora ja' vale e o refresh antigo continua valido: a gravacao fica para a proxima
                 # renovacao (no Windows, o arquivo aberto por outra leitura ou pelo antivirus recusa a troca)
