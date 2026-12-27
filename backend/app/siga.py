@@ -255,10 +255,12 @@ def arquivado(situacao: str | None, movimentacoes: list[dict]) -> bool:
     andamentos = [m for m in _que_valem(movimentacoes) if not _marcacao_ou_anotacao(m["evento"])]
     if not andamentos:
         return False
-    ultimo = max(andamentos, key=lambda m: m["data"])
+    # todos os do ultimo segundo: a resposta nao depende da ordem da consulta, que muda da tela para a lista do robo
+    ultimo = max(m["data"] for m in andamentos)
+    nomes = [_titulo_do_evento(m["evento"]) for m in andamentos if m["data"] == ultimo]
     # o "Arquivamento Cancelado" com data propria tambem desfaz o arquivamento de antes dele
-    return _titulo_do_evento(ultimo["evento"]).startswith("arquiv") and not any(
-        m["data"] >= ultimo["data"] and re.match("arquiv.*cancelad", _titulo_do_evento(m["evento"])) for m in movimentacoes)
+    return any(n.startswith("arquiv") for n in nomes) and not any(n.startswith("desarquiv") for n in nomes) and not any(
+        m["data"] >= ultimo and re.match("arquiv.*cancelad", _titulo_do_evento(m["evento"])) for m in movimentacoes)
 
 
 def _local(carimbo_utc: str) -> str:

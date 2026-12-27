@@ -388,6 +388,16 @@ def test_so_a_leitura_mais_nova_e_inteira_tira_movimentacao_da_conta(conn):
     assert conn.execute("SELECT COUNT(*) FROM siga_movimentacoes WHERE retirada_em IS NOT NULL").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("no_mesmo_segundo,esperado", [
+    (["Arquivamento", "Assinatura"], True), (["Arquivamento", "Desarquivamento"], False),
+    (["Arquivamento", "Arquivamento Cancelado"], False), (["Assinatura", "Transferência"], False)])
+def test_arquivamento_no_mesmo_segundo_de_outro_andamento_nao_depende_da_ordem(no_mesmo_segundo, esperado):
+    """A tela e a lista do robo leem as movimentacoes em ordens diferentes: a resposta tem de ser a mesma."""
+    movs = [_mov("2026-10-20 08:15:00", e) for e in no_mesmo_segundo]
+    for ordem in (movs, movs[::-1]):
+        assert siga.arquivado(SITUACAO_COFIN, [*_PARADO, *ordem]) is esperado
+
+
 def test_data_de_movimentacao_invalida_e_recusada(conn):
     proc = _leitura()
     proc[0]["movimentacoes"][0]["data"] = "31/02/2026 08:00:00"
