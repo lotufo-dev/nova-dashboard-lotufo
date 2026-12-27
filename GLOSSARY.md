@@ -446,9 +446,9 @@ A nota que já chegou e espera o "Validar" também: passo Notas, com a Lotufo, c
 ela difere do espelho além do arredondamento (valor, tomador, município, imposto ou líquido) e ele sai de novo ao
 faturamento, a medição volta ao faturamento, contando do novo envio, até chegar outra nota. Quando a diferença não deixa
 validar (valor, tomador ou município), a mensagem que quem enviou o espelho manda pelo Outlook, na conversa dele, depois
-de a nota chegar, também a devolve ao faturamento, contando do último espelho enviado. Na medição e reajuste, basta a nota de um
-dos dois. O reajuste que foi ao órgão com planilha e carta próprias se separa da medição enquanto só um dos dois tem
-revisão por enviar: cada um com o seu responsável.
+de a nota chegar, também a devolve ao faturamento, contando do último espelho enviado; chegada a nota certa, a mensagem
+posterior não pede outra. Na medição e reajuste, basta a nota de um dos dois. O reajuste que foi ao órgão com planilha e
+carta próprias se separa da medição enquanto só um dos dois tem revisão por enviar: cada um com o seu responsável.
 
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
 

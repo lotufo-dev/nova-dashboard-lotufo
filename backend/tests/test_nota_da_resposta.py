@@ -964,6 +964,11 @@ def test_nota_que_nao_se_valida_volta_ao_faturamento_quando_quem_enviou_o_espelh
     conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-03 14:10:00' WHERE nome='NFS 3103.pdf'")
     conn.commit()
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-03")
+    # a certa chegou: a mensagem seguinte nao pede outra (pode ser o agradecimento), ainda que a errada espere o cancelamento no RM
+    assert sorted((x["numero"], x["grupo"], [d["campo"] for d in x["diferencas"]]) for x in notas.a_validar(conn, mid)) == [
+        (3102, 3, ["sem_saida"]), (3103, 1, [])]
+    nossa("004", "2026-07-03T15:00:00Z")
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-03")
 
 
 def test_nota_de_imposto_diferente_volta_ao_faturamento_so_quando_o_espelho_sai_de_novo(conn, integra, _texto, sim):

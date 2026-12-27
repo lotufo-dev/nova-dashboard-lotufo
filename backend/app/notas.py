@@ -511,8 +511,13 @@ def a_validar_desde(conn) -> dict[int, str]:
             (x["nota_id"],)).fetchone() for x in esperam]
         pior = max((x["grupo"] for x in esperam), default=1)
         if estado == "espelho_enviado" and pior > 1:
+            # chegada a nota que atende o espelho, a mensagem depois dela nao pede mais nada (pode ser o agradecimento): a errada
+            # fica "sem saida", a' espera do cancelamento no RM. So' a diferenca de valor, tomador ou municipio pede outra
+            errada = any(d["campo"] in CAMPOS_QUE_TRAVAM and d["campo"] != "sem_saida" and d.get("grau") == "divergente"
+                         for x in esperam for d in x["diferencas"])
+            ate = None if errada else max(c["no_correio"] for c in chegadas)
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["criado_em"])
-                        and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"]))]
+                        and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate))]
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out
@@ -529,14 +534,15 @@ def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
         {"m": medicao_id, "em": chegou_em, "dia": medicoes._dia(chegou_em).isoformat()}).fetchone()[0] == 1
 
 
-def _respondido_pelo_outlook_depois(conn, medicao_id: int, chegou_em: str) -> bool:
-    """Quem mandou o espelho escreveu na conversa dele, pelo Outlook, depois de `chegou_em`: o mesmo sinal que fecha o
-    pedido do orgao (#1017; o corpo nao se guarda, e qualquer mensagem conta)."""
+def _respondido_pelo_outlook_depois(conn, medicao_id: int, chegou_em: str, ate: str | None = None) -> bool:
+    """Quem mandou o espelho escreveu na conversa dele, pelo Outlook, depois de `chegou_em` (e, com `ate`, ate' ali): o
+    mesmo sinal que fecha o pedido do orgao (#1017; o corpo nao se guarda, e qualquer mensagem conta)."""
     from app import respostas_orgao     # import local: respostas_orgao importa este modulo
     return conn.execute(
         "SELECT 1 FROM medicao_mensagens_proprias p JOIN envios v ON v.conversa_id=p.conversa_id AND v.tipo='espelho' "
         "JOIN envio_medicoes em ON em.envio_id=v.id WHERE em.medicao_id=? AND p.enviada_em > ? "
-        f"AND {respostas_orgao._DE_FORA_DO_SISTEMA} LIMIT 1", (medicao_id, chegou_em)).fetchone() is not None
+        "AND (? IS NULL OR p.enviada_em <= ?) "
+        f"AND {respostas_orgao._DE_FORA_DO_SISTEMA} LIMIT 1", (medicao_id, chegou_em, ate, ate)).fetchone() is not None
 
 
 def nao_segue(estado: str) -> str:
