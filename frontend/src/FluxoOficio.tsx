@@ -237,7 +237,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     setRecusada(null); setSemVolta(null);
     return desfazerRegistro({
       oQue: "a remoção do anexo", ate, onde: `${nome}, no ${oficio}`, medicaoId: null, mostrar: avisar, feito: { titulo: "Anexo de volta.", texto: nome },
-      pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }),
+      pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }).catch(e => {
+        if (envioReservado(e) && naPagina.current) aoMudar();       // o aviso do envio retido aparece no cartao
+        throw e;
+      }),
       jaDesfeito: async () => (await api<Pleito>(`/api/pleitos/${p.id}`)).anexos.some(a => a.id === id),
       aoFalhar: (frase, tentar) => { setSemVolta({ frase, tentar: tentar ?? null }); return naPagina.current; },
       aoDesfazer: () => { setSemVolta(null); aoMudar(); return naPagina.current; },
