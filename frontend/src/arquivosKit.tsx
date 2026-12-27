@@ -3,6 +3,7 @@ import { ApiErro, apiForm, ARQUIVO_MUDOU, ArquivoEsperaClique, baixarArquivo, co
 import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } from "./mensagemFlutuante";
+import { useNaVista } from "./naVista";
 import { Falha } from "./pecasKit";
 import { conteudo, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
 import { cliqueSimples } from "./rota";
@@ -226,9 +227,8 @@ export function BarraDoEnvio({ envio: { aVista }, depois }: {
   envio: { aVista: { arquivos: { length: number }; progresso: ProgressoDoEnvio | null } | null }; depois?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const aparece = aVista !== null;
   // no fim do corpo de uma janela, que rola, a barra nasceria abaixo do que se ve
-  useEffect(() => { if (aparece) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [aparece]);
+  useNaVista(aVista !== null, () => ref.current);
   const progresso = aVista?.progresso ?? null, n = aVista?.arquivos.length ?? 0;
   const pct = progresso && progresso.total > 0 ? porcento(progresso) : 0;
   const qtos = `${n} ${n === 1 ? "arquivo" : "arquivos"}`;
