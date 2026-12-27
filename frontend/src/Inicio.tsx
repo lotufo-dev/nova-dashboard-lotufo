@@ -576,6 +576,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
                 <Planilhas lista={l} opera={opera} ir={ir} abertos={abertos} />
               </>}
           {avisos.erro && <Falha titulo="Não foi possível ler os avisos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>}
+          {processos.erro && !processos.dados && <Falha titulo="Não foi possível ler os processos do SIGA." aoTentar={processos.tentar}>{processos.erro}</Falha>}
           <AConferir itens={conferir} abertos={abertos} />
         </section>
         <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">

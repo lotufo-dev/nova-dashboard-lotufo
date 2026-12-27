@@ -334,6 +334,18 @@ describe("Início no kit", () => {
     expect(limpo(screen.getByRole("heading", { level: 2, name: /^Ações pendentes/ }))).toBe("Ações pendentes 6");
   });
 
+  it("a leitura do SIGA que falha diz que falhou, e Tentar novamente traz os processos de volta a A conferir", async () => {
+    const falha: Record<string, Error> = { "/api/siga/a-conferir": new Error("Falha de conexão.") };
+    const { pedidos } = await abrir(OPERA, falha);
+    const aviso = (await screen.findByText("Não foi possível ler os processos do SIGA.")).closest<HTMLElement>(".k-falha")!;
+    expect(screen.queryByText(/SIGA-2026\/0123/)).toBeNull();
+    delete falha["/api/siga/a-conferir"];
+    await act(async () => { fireEvent.click(within(aviso).getByRole("button", { name: "Tentar novamente" })); });
+    expect(await screen.findByText(/SIGA-2026\/0123/)).toBeTruthy();
+    expect(screen.queryByText("Não foi possível ler os processos do SIGA.")).toBeNull();
+    expect(pedidos.filter(p => p === "/api/siga/a-conferir")).toHaveLength(2);
+  });
+
   it("a diretoria lê o próximo ato em vez do botão e não pede os processos do SIGA", async () => {
     const { pedidos } = await abrir(DIRETORIA);
     expect(within(regiao(/^Medições/)).queryByRole("link", { name: /Gerar espelho/ })).toBeNull();
