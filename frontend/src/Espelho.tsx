@@ -951,7 +951,11 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoGerar, aoEnviar, aoLib
       setErro(mensagemDeErro(e));
       if (envioReservado(e)) setReservado(e.corpo);
       if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ESPELHO_JA_ENVIADO") setJaEnviado(true);
-      if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "APROVADO_MUDOU") { setMudou(e.corpo.aprovado_mudou); setComValorDeAntes(false); }
+      if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "APROVADO_MUDOU") {
+        // os valores ficam no aviso do alto; junto do botao, o que fazer
+        setErro("O e-mail não foi enviado: o aprovado mudou. Gere o espelho de novo ou confirme o envio com o valor do espelho.");
+        setMudou(e.corpo.aprovado_mudou); setComValorDeAntes(false);
+      }
       setOcupado(false);
       return;
     }
