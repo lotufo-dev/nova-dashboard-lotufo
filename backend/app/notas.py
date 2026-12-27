@@ -512,9 +512,10 @@ def a_validar_desde(conn) -> dict[int, str]:
         pior = max((x["grupo"] for x in esperam), default=1)
         if estado == "espelho_enviado" and pior > 1:
             # chegada a nota que atende o espelho, a mensagem depois dela nao pede mais nada (pode ser o agradecimento): a errada
-            # fica "sem saida", a' espera do cancelamento no RM. So' a diferenca de valor, tomador ou municipio pede outra
-            errada = any(d["campo"] in CAMPOS_QUE_TRAVAM and d["campo"] != "sem_saida" and d.get("grau") == "divergente"
-                         for x in esperam for d in x["diferencas"])
+            # fica na medicao, a' espera do cancelamento no RM. So' a diferenca de valor, tomador ou municipio pede outra
+            errada = any(any(d["campo"] in CAMPOS_QUE_TRAVAM and d["campo"] != "sem_saida" and d.get("grau") == "divergente"
+                             for d in x["diferencas"]) and not _ja_veio_a_certa(conn, mid, x["nota_id"], esperam)
+                         for x in esperam)
             ate = None if errada else max(c["no_correio"] for c in chegadas)
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
                         and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate))]
@@ -524,6 +525,26 @@ def a_validar_desde(conn) -> dict[int, str]:
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out
+
+
+def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict]) -> bool:
+    """Alguma das notas que esperam atende, em valor, tomador e municipio, a saida do espelho para a qual a nota `errada_id`
+    veio? Quem ocupa a saida nao responde: a de tomador ou municipio errado tem o valor dela e continua ali, com a certa
+    de sobra, ate' o RM cancelar a errada. A saida e' a do valor da nota (entre duas de mesmo valor, a que ela ocupa); no
+    valor errado, a que ela ocupa ou, se a certa ja' a tomou, a do mesmo municipio."""
+    lidas = {n["id"]: _lida_da_nota(n) for n in _alocadas(conn, medicao_id)}
+    errada = lidas[errada_id]
+    municipio = (errada["municipio"] or "").lower()
+
+    def sinais(e: dict) -> tuple:
+        return (e["valor"] == errada["valor_centavos"], e["nota_id"] == errada_id,
+                bool(municipio) and (e["municipio"] or "").lower() == municipio)
+    saida = max(esperadas(conn, medicao_id), key=sinais, default=None)
+    if saida is None or not any(sinais(saida)):
+        return False
+    contrato = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+    cnpj = _cnpj_do_orgao(conn, contrato)
+    return any(grupo(conferir(saida, lidas[x["nota_id"]], cnpj, ("valor",))) < 3 for x in esperam)
 
 
 def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
