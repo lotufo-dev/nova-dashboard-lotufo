@@ -825,18 +825,21 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
     parte = conn.execute("SELECT a.valor_alocado_centavos, n.valor_centavos FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
                          "WHERE a.nota_id=? AND a.medicao_id=? AND a.partilhada=1 AND a.desfeita_em IS NULL", (nota_id, m["id"])).fetchone()
     if parte is not None:
-        # a nota de mais de uma medicao (docs/adr/0005): o PDF inteiro se confere com o RM, e com a medicao, so' a parte dela
-        v, valor = (v, parte[0]) if valor == parte[1] else (parte[1], valor)
-        return [] if v is None or v == valor else [{"campo": "valor", "espelho": v, "nota": valor, "grau": "divergente"}]
+        # a nota de mais de uma medicao (docs/adr/0005): o PDF inteiro se confere com o RM, e com a medicao, a parte dela, so' ou com as outras
+        if valor != parte[1]:
+            return [{"campo": "valor", "espelho": parte[1], "nota": valor, "grau": "divergente"}]
+        valor = parte[0]
     alocadas = [n for n in _alocadas(conn, m["id"]) if (n["situacao"] or "ativa") == "ativa"]
     coligada = next((n["coligada"] for n in alocadas if n["id"] == nota_id), None)
+    cheio = v
     if coligada is not None and coligada == _coligada_lotufo(conn):      # no consorcio, a nota da empresa e' a cota (docs/adr/0005); a fatura dele, o cheio
         v = contratos.cota(v, conn.execute("SELECT percentual_direito_bp FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()[0])
     soma = valor + sum(n["valor_vinculo_centavos"] if n["partilhada"] else _lida_da_nota(n)["valor_centavos"] or 0
                        for n in alocadas if n["id"] != nota_id and n["coligada"] == coligada)
     if v is None or v in (valor, soma):
         return []
-    return [{"campo": "valor", "espelho": v, "nota": soma, "grau": "divergente", "sem_espelho": True}]
+    return [{"campo": "valor", "espelho": v, "nota": soma, "grau": "divergente", "sem_espelho": True,
+             **({"da_empresa": True} if v != cheio else {})}]
 
 
 def _sem_saida(conn, esp: list[dict], lida: dict) -> dict:
@@ -878,10 +881,6 @@ def _vincular(conn, usuario, m: dict, nota_id: int, lida: dict) -> list[dict]:
         raise ValueError(_recusa_do_numero(conn, m["id"], nota_id))
     difs = _diferencas(conn, m, nota_id, lida)
     conn.execute("UPDATE notas_fiscais SET conferencia=? WHERE id=?", (json.dumps(difs), nota_id))
-    if not esperadas(conn, m["id"]):        # sem espelho, o que chega muda a soma: a conferencia das outras acompanha
-        for outra, de_agora in conferencias_atuais(conn, m["id"]).items():
-            if outra != nota_id:
-                conn.execute("UPDATE notas_fiscais SET conferencia=? WHERE id=?", (json.dumps(de_agora), outra))
     if difs:
         auditoria.registrar(conn, usuario["id"], "nota.conferencia", "medicao", m["id"], None,
                             {"nota_id": nota_id, "numero": lida["numero"], "diferencas": difs,
