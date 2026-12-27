@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -562,6 +563,44 @@ describe("Nova medição no kit (#925)", () => {
     responder();
     fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
     await formularioPronto();
+  });
+});
+
+describe("Quem sai enquanto a Nova medição grava", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/obras/7/medicoes/nova"); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  /** Clica em Confirmar com o servidor demorando e troca de tela; devolve a resposta na mao. */
+  async function sair() {
+    let responderAgora!: { ok: (r: object) => void; nao: (e: Error) => void };
+    responder();
+    apiForm.mockImplementation(() => new Promise((ok, nao) => { responderAgora = { ok, nao }; }));
+    const pagina = (fora: boolean) => <ProvedorMensagens>{fora ? <p>outra tela</p>
+      : <MedicaoNova contratoId={7} usuario={usuario} origem={null} busca={{ porta: "protocolar" }} />}</ProvedorMensagens>;
+    const { rerender } = render(pagina(false));
+    await formularioPronto();
+    preencher();
+    await registrar();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    window.history.pushState(null, "", "/obras/7/medicoes/55");
+    rerender(pagina(true));
+    return responderAgora;
+  }
+
+  it("continua onde está e recebe a mensagem com o caminho para a medição", async () => {
+    const r = await sair();
+    await act(async () => { r.ok({ medicao_id: 99, versao: 1, estado: "planilha", avisos: [] }); });
+    expect(window.location.pathname).toBe("/obras/7/medicoes/55");
+    expect(texto(screen.getByText("13ª medição registrada.").closest(".k-toast"))).toContain("045/2025 · Escola Alfa");
+    fireEvent.click(screen.getByRole("button", { name: "Abrir a medição" }));
+    expect(window.location.pathname).toBe("/obras/7/medicoes/99");
+  });
+
+  it("a recusa também chega a quem saiu", async () => {
+    const r = await sair();
+    await act(async () => { r.nao(new ApiErro(422, "A medição 13 já existe")); });
+    expect(window.location.pathname).toBe("/obras/7/medicoes/55");
+    expect(texto(screen.getByText("A 13ª medição não foi registrada.").closest(".k-toast"))).toContain("045/2025 · Escola Alfa. A medição 13 já existe");
   });
 });
 

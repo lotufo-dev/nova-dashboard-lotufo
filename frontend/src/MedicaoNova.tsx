@@ -11,6 +11,7 @@ import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
 import { acompanhaOArquivo, EXT_LIDA, LENDO_AINDA, notaDoLido, TETO_PLANILHA_XLSX, useLeitura, type Lido } from "./leituraPlanilha";
 import type { Usuario } from "./Login";
+import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
@@ -73,6 +74,8 @@ const NAO_IMPEDE = "Não impede o registro.";
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const COMP = /^\d{4}-(0[1-9]|1[0-2])$/;
 const ord = (n: number | string) => `${n}ª`;
+/** "13ª medição", "2ª medição de Projeto", "4ª medição de reajuste". */
+const nomeDaNova = (numero: string, tipo: string) => `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : tipo === "reajuste" ? " de reajuste" : ""}`;
 /** O texto colado no "Nº do protocolo ou link do SIGA" que e' link (a mesma regra de `medicao_planilhas.e_link`). */
 const eLink = (t: string) => { const s = t.trim().toLowerCase(); return s.includes("://") || s.startsWith("www."); };
 
@@ -354,6 +357,28 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
     : obra.situacao === "em_encerramento" ? [`Obra em encerramento${desde ? ` desde ${desde}` : ""}`, "O registro continua liberado."]
     : [`Obra encerrada${desde ? ` em ${desde}` : ""}.`, "Confira antes de registrar uma medição."];
   return <Aviso tom="alerta" titulo={titulo} papel="status">{texto}</Aviso>;
+}
+
+// ------------------------------------------------------------------------------------------- o fim do registro
+
+/** O servidor respondeu ao registro. Com a pessoa ainda na Nova medicao, a pagina segue para a medicao (ou mostra a
+ *  recusa). Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem flutuante,
+ *  que espera ser lida. As duas devolvem se a pessoa ainda estava aqui. */
+function useFimDoRegistro(obra: string): { seguir: (destino: Rota, feito: string) => boolean; recusado: (erro: unknown, naoFeito: string) => boolean } {
+  const mostrar = useMensagem();
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  return {
+    seguir(destino, feito) {
+      if (naTela.current) ir(destino, { forcar: true });
+      else mostrar({ titulo: feito, texto: `${obra}.`, permanente: true, acao: { rotulo: destino.tela === "medicao" ? "Abrir a medição" : "Abrir a obra", aoClicar: () => ir(destino) } });
+      return naTela.current;
+    },
+    recusado(erro, naoFeito) {
+      if (!naTela.current) mostrar({ titulo: naoFeito, texto: `${obra}. ${mensagemDeErro(erro)}`, tom: "alerta", permanente: true });
+      return naTela.current;
+    },
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ formulario
@@ -678,8 +703,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     setConfirmando(true);
   }
 
+  const fim = useFimDoRegistro(cab.obra);
   async function gravar() {
     setRegistrando(true); setRecusa(null);
+    const nome = nomeDaNova(s.numero, s.tipo);
     const fd = new FormData();
     fd.append("numero", s.numero);
     fd.append("tipo", s.tipo);
@@ -711,8 +738,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       setProgresso(null);
       const r = await apiForm<Registrada>(`/api/contratos/${contratoId}/planilhas`, fd, setProgresso);
       aoSujar(null);
-      ir({ tela: "medicao", obra: contratoId, id: r.medicao_id }, { forcar: true });
+      fim.seguir({ tela: "medicao", obra: contratoId, id: r.medicao_id }, `${nome} registrada.`);
     } catch (err) {
+      if (!fim.recusado(err, `A ${nome} não foi registrada.`)) return;
       setRecusa(mensagemDeErro(err));
       setRegistrando(false);
       setProgresso(null);
@@ -954,7 +982,7 @@ function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase
   vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; progresso?: ProgressoDoEnvio | null;
   aoVoltar: () => void; aoConfirmar: () => void;
 }) {
-  const nome = `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : ""}`;
+  const nome = nomeDaNova(numero, tipo);
   return (
     <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
       pe={<>
@@ -1125,6 +1153,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   }
 
   const semBoletim = previa?.medicoes.some(m => m.sem_boletim) ?? false;
+  const fim = useFimDoRegistro(cab.obra);
   async function gerar() {
     if (semBoletim && justificativa.trim().length < MIN_JUSTIFICATIVA_SEM_BOLETIM) {
       setErroJustificativa(`Informe a justificativa (ao menos ${MIN_JUSTIFICATIVA_SEM_BOLETIM} caracteres).`);
@@ -1137,6 +1166,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
       r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
         body: JSON.stringify({ ...corpo(), ...(previa?.conferido ? { conferido: previa.conferido } : {}), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
     } catch (e) {
+      if (!fim.recusado(e, `O espelho da ${ord(f.numero)} medição não foi gerado.`)) return;
       setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null);
       // outra pessoa registrou esta medicao com a conferencia aberta: o nº aponta para ela
       if (conferenciaMudou(e) && e.corpo.medicao_id) setExistente({ numero: f.numero, medicao_id: e.corpo.medicao_id });
@@ -1146,8 +1176,8 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
     aoSujar(null);
     const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);
     const destino = esp?.medicoes.find(m => m.tipo !== "reajuste") ?? esp?.medicoes[0];
-    if (destino) ir({ tela: "medicao", obra: contratoId, id: destino.id }, { forcar: true });
-    else ir({ tela: "obra", id: contratoId, aba: "medicoes" }, { forcar: true });
+    fim.seguir(destino ? { tela: "medicao", obra: contratoId, id: destino.id } : { tela: "obra", id: contratoId, aba: "medicoes" },
+      `Espelho da ${ord(f.numero)} medição gerado.`);
   }
 
   const total = previa ? previa.medicoes.reduce((t, m) => t + m.valor_centavos, 0) : 0;
@@ -1310,6 +1340,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   }, [nOk, numero, tp, competencia, aoTitulo]);
   useEffect(() => { aoSujar(reaj.valor && tipo === "reajuste" ? "O valor digitado não será guardado." : null); }, [reaj.valor, tipo, aoSujar]);
 
+  const fim = useFimDoRegistro(cab.obra);
   async function registrar() {
     const e: typeof erros = {};
     if (!nOk) e.numero = "Informe o nº da medição (de 1 a 999).";
@@ -1328,8 +1359,11 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     try {
       const r = await api<{ id: number }>(`/api/contratos/${contratoId}/medicoes`, { method: "POST", body: JSON.stringify(corpo) });
       aoSujar(null);
-      ir({ tela: "medicao", obra: contratoId, id: r.id }, { forcar: true });
-    } catch (err) { setRecusa(mensagemDeErro(err)); setRegistrando(false); }
+      fim.seguir({ tela: "medicao", obra: contratoId, id: r.id }, `${nomeDaNova(numero, tipo)} registrada.`);
+    } catch (err) {
+      if (!fim.recusado(err, `A ${nomeDaNova(numero, tipo)} não foi registrada.`)) return;
+      setRecusa(mensagemDeErro(err)); setRegistrando(false);
+    }
   }
 
   return (
