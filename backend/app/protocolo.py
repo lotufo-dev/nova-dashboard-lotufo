@@ -257,6 +257,41 @@ def _linha(conn, protocolo_id: int) -> dict:
 
 # --- criar e pecas ---------------------------------------------------------------------------------
 
+def _canonico(conn, c: dict, numero_oficio: str | None) -> str:
+    sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
+                         (c["entidade_id"],)).fetchone()["sigla_oficio"] if c.get("entidade_id") else "LT"
+    return oficios.canonico(numero_oficio or "", sigla, tempo.hoje_local().year)
+
+
+def conferir_numero(conn, contrato_id: int, digitado: str, protocolo_id: int | None = None) -> dict:
+    """O numero digitado como sai na carta e onde ele ja' foi usado, fora deste protocolo (aviso, nao trava)."""
+    canon = _canonico(conn, _contrato(conn, contrato_id), digitado)
+    return {"numero_oficio": canon, "na_carta": oficios.na_carta(canon),
+            "usos": oficios.usos(conn, canon, ignorar=("protocolo", protocolo_id) if protocolo_id else None)}
+
+
+def trocar_numero(conn, usuario_id: int, protocolo_id: int, numero_oficio: str) -> None:
+    """O numero do oficio digitado errado se corrige ate' o envio: os anexos, os links e a escolha das certidoes ficam, e a
+    carta montada (e a assinada) deixa de valer, porque leva o numero antigo."""
+    with db.mutacao(conn):
+        p = _linha(conn, protocolo_id)
+        _editavel(p, conn)
+        c = _contrato(conn, p["contrato_id"])
+        if not _etapa(_orgao(conn, c)[0], p["etapa"]).carta:
+            raise ValueError("Este envio não tem carta: o nº do ofício não se aplica")
+        canon, antigo = _canonico(conn, c, numero_oficio), p["numero_oficio"]
+        if canon == antigo:
+            return
+        corpo = p["corpo_carta"]
+        if corpo and antigo:          # o texto editado pode citar o numero
+            corpo = corpo.replace(oficios.na_carta(antigo), oficios.na_carta(canon)).replace(antigo, canon)
+        conn.execute("UPDATE protocolos SET numero_oficio=?, corpo_carta=? WHERE id=?", (canon, corpo, protocolo_id))
+        _voltar_a_rascunho(conn, p)
+        auditoria.registrar(conn, usuario_id, "protocolo.corrigir", "protocolo", protocolo_id,
+                            {"numero_oficio": antigo, "situacao": p["situacao"]},
+                            {"numero_oficio": canon, "ano_digitado": oficios.digitou_o_ano(numero_oficio)})
+
+
 def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list[int],
           numero_oficio: str | None) -> int:
     c = _contrato(conn, contrato_id)
@@ -278,11 +313,7 @@ def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list
         raise ValueError("Execução e reajuste vão em protocolos separados (um ofício para cada)")
     # 09/12/2026: no par projeto + reajuste a natureza e' a do projeto, a principal (o conjunto nao tem ordem)
     natureza = next((x for x in ("execucao", "projeto") if x in naturezas), None) or next(iter(naturezas))
-    canon = None
-    if e.carta:
-        sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
-                             (c["entidade_id"],)).fetchone()["sigla_oficio"] if c.get("entidade_id") else "LT"
-        canon = oficios.canonico(numero_oficio or "", sigla, tempo.hoje_local().year)
+    canon = _canonico(conn, c, numero_oficio) if e.carta else None
     with db.mutacao(conn):
         pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, numero_oficio, usuario_id) "
                            "VALUES (?,?,?,?,?)", (contrato_id, etapa, natureza, canon, usuario_id)).lastrowid

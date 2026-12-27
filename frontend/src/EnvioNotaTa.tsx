@@ -22,6 +22,7 @@ import type { Metade } from "./medicao";
 import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
 import { useNaVista } from "./naVista";
+import { AvisoNumeroUsado, useNumeroDaCarta } from "./numeroDaCarta";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao, type ListaEnvios } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
@@ -115,6 +116,7 @@ const ATOS: Record<string, AtoRecusado> = {
   link: { naoDeu: "Não foi possível adicionar o link", se: "se o link entrou no e-mail" },
   juntar: { naoDeu: "Não foi possível juntar a nota", se: "se a nota entrou no e-mail" },
   oficio: { naoDeu: "Não foi possível montar o e-mail", se: "se o e-mail foi montado" },
+  numero: { naoDeu: "Não foi possível trocar o nº do ofício", se: "se o nº do ofício foi trocado" },
   montar: { naoDeu: "Não foi possível montar a carta", se: "se a carta foi montada" },
   conferir: { naoDeu: "Não foi possível conferir a carta assinada", se: "se a conferência da carta recomeçou" },
 };
@@ -376,6 +378,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
+  // o nº do ofício em troca, com o envio já começado (null: a linha mostra o de agora)
+  const [trocaDoNumero, setTrocaDoNumero] = useState<string | null>(null);
+  const numeroDigitado = (pid === null ? oficio : trocaDoNumero ?? "").trim();
+  const numeroConferido = useNumeroDaCarta(numeroDigitado && /\d/.test(numeroDigitado) ? `/api/notas/envio/numero?${new URLSearchParams({
+    contrato_id: String(envio.contrato_id), numero: numeroDigitado, ...(pid === null ? {} : { protocolo_id: String(pid) }) })}` : null);
   const [versaoCert, setVersaoCert] = useState(0);
   const [naFila, setNaFila] = useState(0);
   const [alvoCert, setAlvoCert] = useState<{ entidadeId: number; chave: string | null } | null>(null);
@@ -727,6 +734,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       });
   };
 
+  // o nº digitado errado se corrige até o envio; a carta montada leva o antigo e deixa de valer
+  function trocarNumero() {
+    const novo = (trocaDoNumero ?? "").trim();
+    if (!novo) { document.getElementById(`${base}-troca`)?.focus(); return; }
+    void agir("numero", () => api<{ numero_oficio: string }>(`/api/protocolos/${pid}/numero-oficio`, { method: "POST", body: JSON.stringify({ numero_oficio: novo }) }),
+      () => api<{ numero_oficio: string }>(`/api/protocolos/${pid}`).then(x => (mesmoOficio(novo, x.numero_oficio) ? x : null)), {
+        leva: novo, formulario: true, feito: () => {
+          setTrocaDoNumero(null);
+          mostrar({ titulo: "Nº do ofício trocado.", texto: montado ? "Monte a carta de novo com ele." : undefined });
+          return reler();
+        },
+      });
+  }
+
   // a certidao que falta ou venceu: a janela do anexo (com Corrigir), sem sair da medicao
   function abrirCertidao(entidadeId: number, chave: string | null) {
     setAlvoCert({ entidadeId, chave });
@@ -1044,11 +1065,33 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const arquivoCarta = `Ofício ${(cartasNf.length > 1 ? cartasNf.map(c => c.numero_oficio).join(" e ") : det?.carta?.oficio ?? "").replace(/\//g, "-")}.pdf`;
   const carta = comCarta && det && pid !== null && (
     <div className="k-pilha k-pilha--3">
-      <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", det.carta?.oficio ?? "—"],
+      <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", podeEditar && trocaDoNumero === null
+        ? <span key="oficio" className="k-botao-lista">{det.carta?.oficio ?? "—"}<BotaoLink disabled={ocupado || mudando || preso || andando}
+            onClick={() => { limparRecusa(); setTrocaDoNumero(cartasNf[0]?.na_carta ?? det.carta?.oficio ?? ""); }}>Trocar o nº</BotaoLink></span>
+        : det.carta?.oficio ?? "—"],
         ["Carta", montado ? <Baixar key="carta" href={pacote} nome={arquivoCarta}>{arquivoCarta}</Baixar> : "a montar"],
         ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
           {podeEditar && naoConferida && <Botao pequeno {...botaoDe("conferir", cartaAssinada.enviando)} aria-label="Tentar novamente a conferência da carta assinada"
             onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
+      {podeEditar && trocaDoNumero !== null && (
+        <form className="k-pilha k-pilha--3" noValidate aria-label="Trocar o nº do ofício" onSubmit={ev => { ev.preventDefault(); trocarNumero(); }}>
+          <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
+            <Campo rotulo={cartasNf.length > 1 ? "Nº da primeira carta" : "Nº do ofício"} id={`${base}-troca`} obrigatorio
+              ajuda={numeroConferido?.na_carta} erro={trocaDoNumero.trim() ? undefined : "Informe o nº do ofício."}>
+              <input id={`${base}-troca`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40}
+                autoFocus placeholder="ex.: 362/2026…" value={trocaDoNumero} onChange={ev => setTrocaDoNumero(ev.target.value)} />
+            </Campo>
+            <Botao tom="cheio" type="submit" {...botaoDe("numero", mudando)} gerundio="Salvando…">Salvar o nº</Botao>
+            <Botao disabled={ocupado} onClick={() => { limparRecusa(); setTrocaDoNumero(null); }}>Cancelar</Botao>
+          </div>
+          {montado && <Aviso tom="alerta" linha>{`A carta ${assinado ? "assinada" : "montada"} deixa de valer: ela leva o nº de antes.`}</Aviso>}
+          <AvisoNumeroUsado numero={numeroConferido} />
+        </form>
+      )}
+      {trocaDoNumero === null && itensPendencia.filter(x => x.codigo === "oficio_repetido").map(x => (
+        <Aviso key={x.mensagem} tom="alerta" linha papel="status">{x.mensagem}</Aviso>
+      ))}
+      {recusaDe("numero")}
       {podeEditar && (det.situacao_protocolo === "rascunho" || det.remontar) && (
         <Campo rotulo="Data da carta" id={`${base}-data-carta`}>
           <input id={`${base}-data-carta`} type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
@@ -1148,13 +1191,14 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         <CaixaForm titulo="Nº do ofício" aoEnviar={comecarComOficio}>
           <p className="k-texto">{`${envio.orgao ? `${envio.orgao} exige` : "O órgão exige"} o nº do ofício antes do e-mail: a carta é emitida com ele.`}</p>
           <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
-            <Campo rotulo="Nº do ofício" id={`${base}-oficio`} obrigatorio erro={erroOficio}>
+            <Campo rotulo="Nº do ofício" id={`${base}-oficio`} obrigatorio erro={erroOficio} ajuda={numeroConferido?.na_carta}>
               <input id={`${base}-oficio`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40}
                 placeholder="ex.: 362/2026…" value={oficio} aria-invalid={erroOficio ? true : undefined}
                 aria-describedby={erroOficio ? `${base}-oficio-erro` : undefined} onChange={ev => setOficio(ev.target.value)} />
             </Campo>
             <Botao tom="cheio" type="submit" {...botaoDe("oficio")} gerundio="Montando…">Montar o e-mail</Botao>
           </div>
+          <AvisoNumeroUsado numero={numeroConferido} />
           {recusaDe("oficio")}
         </CaixaForm>
         <Nota>Os anexos ao lado já valem para este envio.</Nota>

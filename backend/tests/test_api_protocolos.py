@@ -80,6 +80,49 @@ def test_fluxo_completo_pela_api(api):
     assert cl.get(f"/api/protocolos/{pid}").json()["situacao"] == "enviado"
 
 
+def test_numero_do_oficio_se_corrige_ate_o_envio_sem_perder_anexo_nem_certidoes(api, monkeypatch):
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "060"}).json()["id"]
+    cl.post(f"/api/protocolos/{pid}/pecas", data={"tipo": "anexo"}, files=_pdf_upload(_pdf("Croqui"), "croqui.pdf"))
+    cl.post(f"/api/notas/envio/{pid}/certidoes", json={"certidoes": []})
+    cl.post(f"/api/protocolos/{pid}/montar", json={"corpo": "Encaminhamos pelo CT/060/LT/2026 a medição."})
+    pac = cl.get(f"/api/protocolos/{pid}/pacote").content
+    cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(_assinar(pac)))
+
+    r = cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "080"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert (d["id"], d["numero_oficio"], d["situacao"]) == (pid, "CT-080-LT-2026", "rascunho")
+    assert "CT/080/LT/2026" in d["corpo_carta"] and "060" not in d["corpo_carta"]
+    det = cl.get(f"/api/notas/envio/{pid}").json()
+    assert [x["nome"] for x in det["extras"]] == ["croqui.pdf"] and det["certidoes"] == []
+    c = db.get_conn()
+    try:
+        antes, depois = c.execute("SELECT antes, depois FROM audit_log WHERE acao='protocolo.corrigir'").fetchone()
+        assert json.loads(antes) == {"numero_oficio": "CT-060-LT-2026", "situacao": "assinado"}
+        assert json.loads(depois) == {"numero_oficio": "CT-080-LT-2026", "ano_digitado": False}
+        # com o e-mail saindo, o numero nao muda por baixo dele
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now') WHERE id=?", (pid,)); c.commit()
+    finally:
+        c.close()
+    r = cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "081"})
+    assert r.status_code == 409
+    assert cl.get(f"/api/protocolos/{pid}").json()["numero_oficio"] == "CT-080-LT-2026"
+
+
+def test_numero_ja_usado_avisa_enquanto_se_digita(api):
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    q = {"contrato_id": cid, "numero": "301"}
+    r = cl.get("/api/notas/envio/numero", params=q).json()
+    assert r["na_carta"] == "CT/301/LT/2026" and len(r["usos"]) == 1 and "Obra MTPAR" in r["usos"][0]
+    assert cl.get("/api/notas/envio/numero", params={**q, "protocolo_id": pid}).json()["usos"] == []      # o proprio
+    assert cl.get("/api/notas/envio/numero", params={**q, "numero": "sem número"}).status_code == 422
+    assert cl.get("/api/notas/envio/numero", params={**q, "contrato_id": 9999}).status_code == 404
+
+
 def test_erros_de_entrada(api):
     cl, cid, mid = api
     pid = cl.post(f"/api/contratos/{cid}/protocolos", json={"etapa": "unico", "medicao_ids": [mid],

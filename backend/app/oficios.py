@@ -22,6 +22,10 @@ def canonico(digitado: str, sigla: str | None, ano: int) -> str:
     return f"CT-{n:03d}-{sigla}-{a}" if sigla else f"CARTA-{n:03d}-{a}"
 
 
+def digitou_o_ano(digitado: str | None) -> bool:
+    return bool(_ANO.search(str(digitado or "")))
+
+
 def na_carta(canon: str) -> str:
     if canon.startswith("CARTA-"):
         _, n, a = canon.split("-")

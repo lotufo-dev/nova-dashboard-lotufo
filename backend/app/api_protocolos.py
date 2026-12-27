@@ -60,6 +60,10 @@ class EnvioIn(PreviaIn):
     confirmadas: Confirmadas = None
 
 
+class NumeroOficioIn(BaseModel):
+    numero_oficio: str = Field(min_length=1, max_length=40)
+
+
 class DescartarIn(BaseModel):
     motivo: str = Field(min_length=1, max_length=500)
 
@@ -211,6 +215,20 @@ def desfazer_remocao_peca(pid: ID, peca_id: ID, usuario: dict = Depends(exigir("
         raise HTTPException(409, str(e)) from None
     except ValueError as e:
         conn.rollback()
+        raise HTTPException(422, str(e)) from None
+    return _detalhe(conn, pid)
+
+
+@router.post("/api/protocolos/{pid}/numero-oficio")
+def numero_oficio(pid: ID, dados: NumeroOficioIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                  conn: sqlite3.Connection = Depends(conexao)):
+    """Corrige o numero do oficio antes do envio; a carta volta a "a montar"."""
+    _existe(conn, pid)
+    try:
+        protocolo.trocar_numero(conn, usuario["id"], pid, dados.numero_oficio)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return _detalhe(conn, pid)
 
