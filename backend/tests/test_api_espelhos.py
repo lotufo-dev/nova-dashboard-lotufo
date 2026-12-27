@@ -373,6 +373,9 @@ def test_competencia_anterior_a_da_ultima_medicao_so_avisa(client_admin, ambient
     assert r.json()["avisos"] == ["Competência 07/2026 é anterior à da última medição (nº 5, 08/2026): confira"]
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "numero": 6, "competencia": "2026-09"})
     assert r.status_code == 200 and r.json()["avisos"] == []
+    # a medicao de numero menor, com a seguinte ja' registrada, esta' em ordem
+    r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "numero": 4, "competencia": "2026-07"})
+    assert r.status_code == 200 and r.json()["avisos"] == []
     # gerar de novo a propria medicao com outra competencia nao se compara consigo mesma
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "competencia": "2026-07"})
     assert r.status_code == 200 and r.json()["avisos"] == ["Medição 5 de execução já tem espelho: será gerada uma versão nova"]

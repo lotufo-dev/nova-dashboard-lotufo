@@ -418,9 +418,10 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
             medicoes.conferir_espelho_da_planilha(conn, ex, numero, tipo, competencia)
         if ex and ex["estado"] in medicoes.ESTADOS_ESPELHO:
             avisos.append(f"{medicoes.nome_medicao(numero, tipo)} já tem espelho: será gerada uma versão nova")
-        # A-20: so' aviso -- pode ser medicao atrasada de verdade. A propria medicao (gerar de novo) nao conta.
+        # A-20: so' aviso -- pode ser medicao atrasada de verdade. Conta so' a de numero menor: a seguinte, ja' no orgao,
+        # tem mesmo a competencia maior.
         ultima = conn.execute(
-            "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND numero<>? "
+            "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND numero<? "
             "AND estado NOT IN ('cancelada','desistida') ORDER BY competencia DESC, numero DESC LIMIT 1",
             (contrato_id, tipo, numero)).fetchone()
         if ultima and competencia < ultima["competencia"]:
