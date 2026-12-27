@@ -73,7 +73,7 @@ export const LENDO_AINDA = "A planilha ainda está sendo lida: espere o valor ou
  *  de reajuste (a mesma escolha de `respostas_orgao._ler_planilhas`). */
 export function useValorDaRevisao({ contratoId, numero, tipo, principal, vigente, planilha }: {
   contratoId: number; numero: number; tipo: string; principal?: number | null; vigente: number; planilha: File | null;
-}): { valor: string; setValor: (v: string) => void; lendo: boolean; nota: { tipo: "ajuda" | "aviso"; texto: string } | null } {
+}): { valor: string; setValor: (v: string) => void; mudou: boolean; lendo: boolean; nota: { tipo: "ajuda" | "aviso"; texto: string } | null } {
   const antes = digitosParaBrl(String(vigente));
   const [valor, setValor] = useState(antes);
   const { leitura } = useLeitura(contratoId, planilha ? [planilha] : [], String(numero),
@@ -88,5 +88,5 @@ export function useValorDaRevisao({ contratoId, numero, tipo, principal, vigente
     posto.current = doArquivo;
     setValor(doArquivo);
   }, [doArquivo]);    // eslint-disable-line react-hooks/exhaustive-deps
-  return { valor, setValor, lendo, nota: lendo ? { tipo: "ajuda", texto: "Lendo a planilha…" } : notaDoLido(daMedicao, centavosDoTexto(valor)) };
+  return { valor, setValor, mudou: valor !== antes, lendo, nota: lendo ? { tipo: "ajuda", texto: "Lendo a planilha…" } : notaDoLido(daMedicao, centavosDoTexto(valor)) };
 }
