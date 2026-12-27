@@ -3,6 +3,7 @@
 As planilhas sao sinteticas: o mesmo desenho do modelo "Mem. e Cron. - Prev. de Reajuste" (aba Resumo, cabecalho
 MEDICAO | PERIODO | VALORES e, embaixo, A PI | INDICE | REAJUSTE | TOTAL), com numeros inventados."""
 import io
+import time
 
 import openpyxl
 import pytest
@@ -592,3 +593,18 @@ def test_competencia_e_o_mes_do_fim_do_periodo_tambem_com_a_data_curta(periodo, 
         assert e.value.motivo == "não deu para ler a data do fim do período de 1ª Medição"
     else:
         assert [x["competencia"] for x in leitura.ler(dados)] == [competencia]
+
+
+def test_celula_de_periodo_cheia_de_espacos_nao_prende_o_servidor():
+    """A celula mais comprida que o Excel guarda, so' de espacos entre as duas datas: um arquivo de 6 KB prendia a leitura
+    por dezenas de segundos, e o servidor nao respondia a mais ninguem."""
+    espacos = " " * (32_767 - len("01/04/2026x30/04/2026"))
+    inicio = time.process_time()
+    for liga, competencia in (("a", "2026-04"), ("x", None)):
+        dados = planilha_modelo([("1ª Medição", f"01/04/2026{espacos}{liga}30/04/2026", 1000.01)])
+        if competencia is None:
+            with pytest.raises(leitura.PlanilhaNaoReconhecida):
+                leitura.ler(dados)
+        else:
+            assert [x["competencia"] for x in leitura.ler(dados)] == [competencia]
+    assert time.process_time() - inicio < 2.0

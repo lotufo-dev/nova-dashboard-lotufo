@@ -76,6 +76,7 @@ def _fim_do_periodo(texto: str) -> re.Match | None:
     salvo se traz outra data ("e 25/09", "(rev. 10/05/26)"): a leitura nao sabe qual e' o fim. Por isso o periodo tem no
     maximo duas datas, uma logo depois da outra. Com uma data so', qualquer coisa depois dela pode ser o fim escrito de
     outro jeito ("a 25/09", "a setembro/2026", "a"). O mes sairia errado, calado; assim a pessoa digita."""
+    texto = " ".join(texto.split())      # quebra de linha e tab valem espaco, e a celula cheia de espacos nao custa CPU
     datas = list(_DATA.finditer(texto))
     if not datas or len(datas) > 2:
         return None
@@ -85,7 +86,7 @@ def _fim_do_periodo(texto: str) -> re.Match | None:
         return None
     if len(datas) == 2 or _COMECO_SEM_ANO.search(antes):
         return None if _OUTRA_DATA.search(depois) else datas[-1]
-    return None if depois.strip(" .,;)\t\r\n\xa0") or _SO_COMECO.search(antes) else datas[-1]
+    return None if depois.strip(" .,;)") or _SO_COMECO.search(antes) else datas[-1]
 
 
 def _competencia(periodo) -> str | None:
