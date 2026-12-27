@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adiantar, buscar, desmarcarSessao, esquecerAdiantadas, LEITURAS, marcarSessao, sobras, VALE_MS } from "./adiantar";
 import { api, ouvirSessaoExpirada, setCsrf } from "./api";
 import App from "./App";
+import { esquecerPedidoDoDia } from "./JanelaDoDia";
 import { baixarTela } from "./sobDemanda";
 import { zerarPedidos } from "./velocidade";
 
@@ -30,7 +31,8 @@ const vezes = (caminho: string) => pedidos.filter(p => p === caminho).length;
 
 beforeEach(() => { localStorage.clear(); marcarSessao(); });
 afterEach(() => {
-  cleanup(); esquecerAdiantadas(); zerarPedidos(); setCsrf(null); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear();
+  // o pedido da janela do dia sai uma vez por pessoa e por dia: o que um teste fez faltaria no seguinte
+  cleanup(); esquecerAdiantadas(); esquecerPedidoDoDia(); zerarPedidos(); setCsrf(null); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -100,7 +102,7 @@ describe("só onde a sessão já valeu", () => {
     servidor({ "/api/auth/eu": () => json(EU) });
     render(<App />);
     await screen.findByRole("navigation", { name: "Páginas" });
-    expect(Object.keys(localStorage)).toContain("dashboard:sessao-valeu-em");
+    await waitFor(() => expect(Object.keys(localStorage)).toContain("dashboard:sessao-valeu-em"));      // depois de a tela aparecer
     expect(JSON.stringify(localStorage)).not.toContain("exemplo");
   });
 
