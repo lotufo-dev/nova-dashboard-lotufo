@@ -222,7 +222,7 @@ def _backup(s: dict, agora: datetime.datetime) -> dict:
     erro_em, erro = max(erros, key=lambda e: e[0] or agora) if erros else (None, None)
     dados = {"banco": _iso(ultimo), "arquivos": _iso_de(s["ultima_copia_arquivos"]), "guardadas": s["guardados"],
              "tamanho_bytes": s["tamanho_bytes"], "erro": erro, "erro_em": _iso(erro_em),
-             "erro_arquivos": bool(s["ultima_copia_arquivos_erro"])}
+             "erro_arquivos": bool(s["ultima_copia_arquivos_erro"]), "pasta_sem_acesso": s["pasta_sem_acesso"]}
     if s["atrasado"] or erro:
         sino_ = None
         if s["atrasado"] and ultimo is not None:
@@ -230,9 +230,11 @@ def _backup(s: dict, agora: datetime.datetime) -> dict:
             dia = "hoje" if local.date() == tempo.para_local(agora).date() else local.strftime("em %d/%m")
             sino_ = _sino(f"Backup sem cópia há {_horas(ultimo, agora)} h",
                           f"Última cópia válida {dia} às {local.strftime('%H:%M')}", ultimo)
-        elif s["atrasado"] and agora - SUBIDA > backup.ATRASO_MAX:      # nenhuma, ou a pasta delas sem acesso
-            sino_ = _sino("Backup sem nenhuma cópia válida",
-                          f"Nenhuma cópia guardada desde que o servidor subiu, há {_horas(SUBIDA, agora)} h", SUBIDA)
+        elif s["atrasado"] and agora - SUBIDA > backup.ATRASO_MAX:
+            # sem nenhuma copia a' vista nao se sabe desde quando: as que havia podem ter sumido, ou estar numa pasta fechada
+            sino_ = _sino("Pasta de backups sem acesso", "Não foi possível conferir as cópias guardadas", SUBIDA) \
+                if s["pasta_sem_acesso"] else \
+                _sino("Backup sem nenhuma cópia válida", "Não há cópia na pasta de backups do servidor", SUBIDA)
         return _servico("backup", "falha", "falhou", "Falha", "ruim", sino=sino_, atrasado=bool(s["atrasado"]), **dados)
     return _servico("backup", "ok", "ok", "Em dia", "bom", atrasado=False, **dados)
 

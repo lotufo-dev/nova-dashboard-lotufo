@@ -62,7 +62,7 @@ export type Servico = {
   pode_pedir?: boolean; atrasado?: boolean; atrasada?: boolean; fontes?: FonteRadar[];
   // Backup e Copia externa
   banco?: string | null; arquivos?: string | null; guardadas?: number; tamanho_bytes?: number | null; erro?: string | null;
-  erro_em?: string | null; erro_arquivos?: boolean;
+  erro_em?: string | null; erro_arquivos?: boolean; pasta_sem_acesso?: boolean;
   // Copia de seguranca por e-mail
   ultima_copia?: string | null; ultimo_envio?: string | null; presa?: ReservaPresa | null; dias?: number | null;
   periodo_dias?: number;

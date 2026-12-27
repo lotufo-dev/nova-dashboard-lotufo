@@ -154,14 +154,37 @@ def test_backup_sem_copia_pelo_criterio_do_backup(client):
 
 
 def test_backup_sem_nenhuma_copia_tambem_avisa(client, monkeypatch):
-    """O pior caso: a pasta das copias vazia ou sem acesso. Sem data de copia, o tempo conta da subida do servidor."""
+    """O pior caso: a pasta das copias vazia. Sem data de copia, a espera conta da subida do servidor; o aviso nao diz
+    ha' quanto tempo nao ha' copia, porque elas podem ter existido e sumido."""
     admin = _usuario("Administração", "admin")
     monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=1.5))
     assert _itens(admin) == []                       # a primeira copia ainda pode estar saindo
     monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=24))
     [item] = _itens(admin)
     assert (item["titulo"], item["objeto"], item["destino"]["secao"]) == (
-        "Backup sem nenhuma cópia válida", "Nenhuma cópia guardada desde que o servidor subiu, há 24 h", "backup")
+        "Backup sem nenhuma cópia válida", "Não há cópia na pasta de backups do servidor", "backup")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a permissao da pasta se tira de outro jeito no Windows")
+def test_pasta_dos_backups_sem_acesso_nao_diz_que_nunca_houve_copia(client, monkeypatch):
+    """Dez dias no ar, a copia desta hora guardada, e alguem erra a permissao da pasta: o aviso diz so' o que se sabe."""
+    admin = _usuario("Administração", "admin")
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(days=10))
+    _snapshot(0.5)
+    assert _itens(admin) == []
+    pasta = backup.pasta_local()
+    os.chmod(pasta, 0)
+    try:
+        [item] = _itens(admin)
+        conn = db.get_conn()
+        cartao = next(s for s in monitoramento.situacao(conn, AGORA)["servicos"] if s["chave"] == "backup")
+        conn.close()
+    finally:
+        os.chmod(pasta, 0o755)
+    assert (item["titulo"], item["objeto"], item["destino"]["secao"]) == (
+        "Pasta de backups sem acesso", "Não foi possível conferir as cópias guardadas", "backup")
+    assert cartao["nivel"] == "falha" and cartao["pasta_sem_acesso"] is True
+    assert _itens(admin) == []                       # a permissao voltou: a copia continua la'
 
 
 def test_copia_externa_com_erro(client, monkeypatch, tmp_path):

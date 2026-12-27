@@ -236,7 +236,7 @@ function CartaoRadar({ s, ir, aoVerFontes }: { s: Servico; ir: Ir; aoVerFontes: 
 const contatoTecnico = (m: Monitoramento) => contato(m.responsavel_tecnico);
 
 function CartaoBackup({ s, m }: { s: Servico; m: Monitoramento }) {
-  const guardadas = `${(s.guardadas ?? 0).toLocaleString("pt-BR")} cópias${s.tamanho_bytes ? ` · ${fmtTamanho(s.tamanho_bytes)}` : ""}`;
+  const guardadas = s.pasta_sem_acesso ? "—" : `${(s.guardadas ?? 0).toLocaleString("pt-BR")} cópias${s.tamanho_bytes ? ` · ${fmtTamanho(s.tamanho_bytes)}` : ""}`;
   const falha = s.nivel === "falha";
   const nota = falha ? `Sem botão aqui. Avise ${contatoTecnico(m)}: ele confere o disco e executa a tarefa novamente.`
     : "Tarefa do servidor, de hora em hora. Sem ação aqui.";
@@ -245,7 +245,7 @@ function CartaoBackup({ s, m }: { s: Servico; m: Monitoramento }) {
                    ["Arquivos", hoje(s.arquivos), falha && s.erro_arquivos ? "ruim" : undefined], ["Guardadas", guardadas]]} />
     {falha && <Aviso tom="ruim" linha>{s.erro
       ? `Falha ${s.erro_em ? `em ${hoje(s.erro_em)} ` : ""}(${s.erro}). ${s.banco ? `Último snapshot válido: ${hoje(s.banco)}. ` : ""}Confira a tarefa do servidor e a pasta de backups.`
-      : `${s.banco ? `Sem snapshot desde ${hoje(s.banco)}.` : "Nenhum snapshot feito neste servidor."} Confira a tarefa do servidor e a pasta de backups.`}</Aviso>}</>}
+      : `${s.banco ? `Sem snapshot desde ${hoje(s.banco)}.` : s.pasta_sem_acesso ? "A pasta de backups está sem acesso." : "Nenhum snapshot guardado neste servidor."} Confira a tarefa do servidor e a pasta de backups.`}</Aviso>}</>}
     pe={<PeCartao esquerda={<Nota>{nota}</Nota>} />} />;
 }
 

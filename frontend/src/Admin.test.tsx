@@ -138,8 +138,15 @@ describe("Administração > Monitoramento", () => {
   it("o backup que nunca rodou não diz \"desde —\"", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "atrasado", selo: "Falha", tom: "ruim", banco: null } }) });
     abrir("monitoramento");
-    expect(await screen.findByText(/^Nenhum snapshot feito neste servidor\. Confira a tarefa/)).toBeTruthy();
+    expect(await screen.findByText(/^Nenhum snapshot guardado neste servidor\. Confira a tarefa/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/desde —/);
+  });
+
+  it("a pasta de backups sem acesso: o cartão não diz que há zero cópias nem que nunca houve uma", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "falhou", selo: "Falha", tom: "ruim", banco: null, guardadas: 0, pasta_sem_acesso: true } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/^A pasta de backups está sem acesso\. Confira a tarefa/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nenhum snapshot|0 cópias/);
   });
 
   it("tudo em dia: a faixa diz isso, sem contagem na aba", async () => {
