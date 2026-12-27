@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 from fpdf import FPDF
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.drawing.image import Image as ImagemXlsx
@@ -646,8 +646,31 @@ def _mesmas_notas(a: list[dict], b: list[dict]) -> bool:
     return not livres
 
 
+def _impresso(rel_xlsx: str) -> dict | None:
+    """O que a planilha da FRC diz, celula a celula, menos a data em que foi gerada; None sem o arquivo no disco."""
+    p = arquivos.caminho_seguro(rel_xlsx)
+    if not p.is_file():
+        return None
+    with p.open("rb") as f:
+        ws = load_workbook(f, rich_text=True).active
+        return {c.coordinate: str(c.value) for linha in ws.iter_rows() for c in linha
+                if c.value is not None and c.coordinate != CELULA_DA_DATA}
+
+
+def _assinada_segue(conn, medicao_id: int, anterior: dict | None, prep: dict) -> bool:
+    """A FRC gerada de novo diz o mesmo que a vigente (numero, notas, valores, periodo e cadastro), e a assinada dela esta'
+    valendo: troca-la faria a diretoria assinar outra vez um documento igual."""
+    if anterior is None or anterior["numero"] != prep["numero"] or not _mesmas_notas(json.loads(anterior["notas"]), prep["linhas"]):
+        return False
+    if _escolher_assinada(_faturas(conn, medicao_id), anterior, False)[0] is None:
+        return False
+    antes = _impresso(anterior["xlsx"])
+    return antes is not None and antes == _impresso(prep["xlsx"][0])
+
+
 def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -> dict:
-    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria.
+    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria. Com a
+    assinada valendo e nada diferente (`_assinada_segue`), nada se grava: devolve a vigente, com `mantida`.
     `pela_assinada` (issue #1027): a FRC gerada de novo com o numero da assinada feita por fora; vai na auditoria."""
     medicao_id, numero, tot, linhas, hoje = prep["medicao_id"], prep["numero"], prep["totais"], prep["linhas"], prep["data"]
     consorcio = prep["consorcio"]
@@ -666,6 +689,8 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
         if pela_assinada and (anterior is None or anterior["id"] != pela_assinada["frc_id"]
                               or not _mesmas_notas(json.loads(anterior["notas"]), linhas)):
             raise ValueError("A FRC mudou enquanto o PDF da assinada era lido: anexe a assinada de novo")
+        if not pela_assinada and _assinada_segue(conn, medicao_id, anterior, prep):
+            return {"id": anterior["id"], "numero": numero, "mantida": True, **{f"{k}_centavos": v for k, v in tot.items()}}
         if anterior:
             conn.execute("UPDATE frcs SET substituida_em=datetime('now') WHERE id=?", (anterior["id"],))
         cur = conn.execute(
@@ -682,7 +707,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
                              "liquido": tot["liquido"], "notas": [x["numero"] for x in linhas],
                              "pdf_sha256": sha_pdf, "xlsx_sha256": sha_xlsx,
                              **({"pela_assinada": pela_assinada} if pela_assinada else {})})
-    return {"id": cur.lastrowid, "numero": numero, **{f"{k}_centavos": v for k, v in tot.items()}}
+    return {"id": cur.lastrowid, "numero": numero, "mantida": False, **{f"{k}_centavos": v for k, v in tot.items()}}
 
 
 def gerar_se_completa(conn, usuario: dict, medicao_id: int) -> dict | None:
@@ -896,6 +921,9 @@ _FINO = Side(style="thin", color="000000")
 _CINZA = PatternFill("solid", fgColor="D9D9D9")
 # A grade e as fontes vao 1,5x maiores que no PDF (Arial no Excel pede folga) e o "ajustar a 1 pagina" devolve ao A4.
 ESCALA = 1.5
+
+
+CELULA_DA_DATA = "F3"       # "Data de Geração", no cabecalho
 
 
 def desenhar_xlsx(doc: dict) -> bytes:

@@ -202,10 +202,11 @@ def frc_gerar(medicao_id: ID, dados: FrcIn, usuario: dict = Depends(exigir("edit
               conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
-        frc.gerar(conn, usuario, medicao_id, dados.numero)
+        r = frc.gerar(conn, usuario, medicao_id, dados.numero)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
-    return frc.situacao(conn, medicao_id)
+    # `mantida`: a assinada vale para a mesma fatura, e nada foi gerado
+    return {**frc.situacao(conn, medicao_id), "mantida": r["mantida"]}
 
 
 @router.get("/api/medicoes/{medicao_id}/frc/{formato}")

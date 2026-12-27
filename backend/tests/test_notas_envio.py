@@ -3012,6 +3012,12 @@ def test_projeto_e_reajuste_em_envios_separados_sao_irmas(svc):
 
 # --- issue #169: a FRC assinada do envio e' a da FRC vigente ----------------------------------------
 
+def _mudar_a_frc(conn, mid):
+    """As notas da FRC gerada deixam de ser as de agora: gerar de novo faz outra (sem mudanca, a assinada seguiria valendo)."""
+    conn.execute("UPDATE frcs SET notas='[]' WHERE medicao_id=? AND substituida_em IS NULL", (mid,))
+    conn.commit()
+
+
 def test_assinada_de_frc_anterior_recusa_o_envio(conn, usuario, consorcio14, _texto, tmp_path, monkeypatch):  # noqa: F811
     """Gate Sol na PR #168: as notas mudam, a FRC e' gerada de novo e a assinada anexada e' a da versao anterior. O
     item nao fica pronto e o servidor recusa o envio (bloqueio, sem justificativa possivel) antes de reservar."""
@@ -3024,6 +3030,7 @@ def test_assinada_de_frc_anterior_recusa_o_envio(conn, usuario, consorcio14, _te
     test_frc._assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")
     pid = notas_envio.iniciar(conn, usuario["id"], cid, [mid])
     assert notas_envio.detalhe_envio(conn, pid)["bloqueio"] is None
+    _mudar_a_frc(conn, mid)
     frc.gerar(conn, usuario, mid, n)                       # FRC gerada de novo: a assinada anexada e' da anterior
     d = notas_envio.detalhe_envio(conn, pid)
     item = next(i for i in d["envio"]["itens"] if i["chave"] == f"frc:{mid}")
@@ -3094,6 +3101,7 @@ def test_pacote_montado_com_a_assinada_velha_exige_montar_de_novo(conn, usuario,
     assert "notas" in protocolo._contexto(conn, protocolo._linha(conn, pid))[2].partes
     protocolo.montar(conn, usuario["id"], pid)
     assert json.loads(protocolo._linha(conn, pid)["montado_frcs"]) == [velha]
+    _mudar_a_frc(conn, mid)
     frc.gerar(conn, usuario, mid, test_frc.ULTIMA + 1)
     nova = test_frc._assinar(conn, usuario, mid, _texto, "FRC v2 assinada.pdf")["documento_id"]
     assert frc.assinada(conn, mid)["documento"]["id"] == nova

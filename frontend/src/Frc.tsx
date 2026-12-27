@@ -26,6 +26,8 @@ export type SituacaoFrc = {
   completa?: boolean; bloqueio?: string | null; ultima?: number; sugerido?: number; assinada?: boolean;
   frc?: { numero: number; data_geracao: string; gerada_em: string; gerada_por: string | null; bruto_centavos: number;
           liquido_centavos: number; desatualizada: boolean } | null;
+  /** na resposta do Gerar: nada mudou desde a FRC assinada, que continua valendo */
+  mantida?: boolean;
 };
 
 const MOTIVO: Record<string, string> = {
@@ -85,7 +87,8 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
     try {
       const r = await api<SituacaoFrc>(`/api/medicoes/${medicaoId}/frc`, { method: "POST", body: JSON.stringify({ numero: Number(numero) }) });
       setS(r); setNumero(String(r.sugerido ?? numero)); aoLer?.(r);
-      mensagem({ titulo: `FRC nº ${r.frc?.numero} gerada.` });
+      mensagem(r.mantida ? { titulo: `Nada mudou na FRC nº ${r.frc?.numero}.`, texto: "A assinada continua valendo." }
+        : { titulo: `FRC nº ${r.frc?.numero} gerada.` });
       aoMudar();
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   }
