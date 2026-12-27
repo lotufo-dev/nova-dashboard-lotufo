@@ -604,3 +604,27 @@ def test_trocar_tipo_por_chave_que_nao_existe_so_e_ja_feito_se_houve_a_troca(cen
     troca["numero"] = 5
     assert _rodar(c, uid, [troca])["feitos"] == 1
     assert _rodar(c, uid, [troca])["ja_feitos"] == 1
+
+
+def test_medicao_id_com_a_chave_de_antes_da_troca_vale_no_mesmo_arquivo_e_ao_roda_lo_de_novo(cenario):
+    """O arquivo escreve o id e a chave em todos os atos, e um deles troca o tipo: a chave antiga continua sendo desta
+    medicao no ato seguinte, e o arquivo rodado de novo sai "ja' feito", como o runbook promete."""
+    c, cid, uid = cenario
+    mid = _medicao(c, cid, 4)
+    _ligar(c, mid, _nota(c, 501))
+    _nota(c, 502)
+    chave = {"medicao_id": mid, "obra": "Obra Própria", "numero": 4, "tipo": "execucao"}
+    ops = [{"operacao": "desligar_nf", **chave, "nf": 501, "fonte": "NF de outra medição"},
+           {"operacao": "trocar_tipo", **chave, "novo_tipo": "reajuste", "fonte": "boletim"},
+           {"operacao": "ligar_nf", **chave, "nfs": [502], "fonte": "NF no RM"}]
+    rel = _rodar(c, uid, ops)
+    assert rel["feitos"] == 3, rel
+    rel = _rodar(c, uid, ops)
+    assert (rel["ja_feitos"], rel["erros"]) == (3, 0), rel
+    # a chave antiga que hoje e' de outra medicao nao diz mais qual e'
+    _medicao(c, cid, 4)
+    item = _rodar(c, uid, ops[2:])["itens"][0]
+    assert item["situacao"] == "erro" and "medição 4 de reajuste" in item["erro"] and "tipo: execucao" in item["erro"], item
+    # nem a chave que esta medicao nunca teve
+    item = _rodar(c, uid, [{**ops[2], "numero": 7}])["itens"][0]
+    assert item["situacao"] == "erro" and "numero: 7" in item["erro"], item

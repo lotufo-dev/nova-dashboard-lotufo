@@ -188,12 +188,17 @@ def _troca_feita(conn, m, numero: int | None, tipo: str | None) -> bool:
 def _conferir_chave(conn, m, op: dict) -> None:
     """A obra, o numero e o tipo escritos junto do `medicao_id` conferem a medicao: se dizem outra, o arquivo se
     contradiz e nada e' escolhido por ele. A troca de tipo ja' aplicada (`_troca_feita`) tem o numero e o tipo novos, os
-    dois: o antigo de um com o novo do outro e' outra medicao."""
+    dois: o antigo de um com o novo do outro e' outra medicao. Nos outros atos, o numero e o tipo de antes da troca ainda
+    dizem esta medicao, enquanto nenhuma outra os tem."""
     obra, numero, tipo = _texto(op, "obra"), _inteiro(op, "numero"), _tipo(op, "tipo")
     if op.get("operacao") == "trocar_tipo":
         novo_numero, novo_tipo = _inteiro(op, "novo_numero") or numero, _tipo(op, "novo_tipo") or tipo
         if novo_numero in (None, m["numero"]) and novo_tipo in (None, m["tipo"]) and _troca_feita(conn, m, numero, tipo):
             numero = tipo = None
+    elif numero and tipo and (numero, tipo) != (m["numero"], m["tipo"]) and _troca_feita(conn, m, numero, tipo) \
+            and conn.execute("SELECT 1 FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?",
+                             (m["contrato_id"], numero, tipo)).fetchone() is None:
+        numero = tipo = None        # a chave de antes da troca, que ninguem mais tem: o arquivo a repete em cada ato
     difere = []
     if obra and _contrato(conn, obra) != m["contrato_id"]:
         difere.append(f"obra: {obra}")
