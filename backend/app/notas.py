@@ -267,26 +267,30 @@ _INATIVA = """(n.desconsiderada_em IS NOT NULL OR n.situacao='substituida' OR UP
         AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL)))"""
 
 
-def vias_da_nota(conn, medicao_id: int, cnpj: str | None, numero) -> set[int]:
-    """As impressoes de uma nota (CNPJ do emissor e numero) guardadas na medicao: ids de `medicao_documentos`."""
+def vias_da_nota(conn, medicao_id: int, cnpj: str | None, numero, valor_centavos: int | None = None) -> set[int]:
+    """As impressoes de uma nota (CNPJ do emissor e numero) guardadas na medicao: ids de `medicao_documentos`. Com
+    `valor_centavos`, sem as de outro valor (a que nao tem valor lido nem digitado fica)."""
     return {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos d LEFT JOIN notas_fiscais n ON n.documento_id=d.id "
         "LEFT JOIN entidades e ON e.coligada_rm=n.coligada "        # a digitada: o PDF nao traz CNPJ
         "WHERE d.medicao_id=? AND d.tipo_doc IN ('nf','nfs') AND LTRIM(TRIM(d.numero_nf),'0')=? "
-        "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj)=?",
-        (medicao_id, str(numero).lstrip("0"), cnpj))}
+        "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj)=? "
+        "AND (? IS NULL OR COALESCE(json_extract(d.leitura,'$.valor_centavos'), n.valor_centavos, ?)=?)",
+        (medicao_id, str(numero).lstrip("0"), cnpj, valor_centavos, valor_centavos, valor_centavos))}
 
 
 def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     """As vias, nesta medicao, das notas que alguma impressao mostra cancelada, em qualquer medicao em que ela tenha caido
     (a solta na errada, ou na outra metade do par, tambem vale). E' como se sabe do cancelamento da nota da consorciada,
-    que nao esta' no RM."""
+    que nao esta' no RM. A de outra medicao tem de ter o mesmo valor: a prefeitura e o portal nacional numeram cada um as
+    suas, e o numero da cancelada volta noutra nota da mesma empresa."""
     out: set[int] = set()
-    for r in conn.execute("SELECT leitura FROM medicao_documentos WHERE tipo_doc='nfs' AND LTRIM(TRIM(numero_nf),'0') IN "
+    for r in conn.execute("SELECT medicao_id, leitura FROM medicao_documentos WHERE tipo_doc='nfs' AND LTRIM(TRIM(numero_nf),'0') IN "
                           "(SELECT LTRIM(TRIM(numero_nf),'0') FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs')) "
                           "AND json_extract(leitura,'$.cancelada')=1", (medicao_id,)).fetchall():
         lida = json.loads(r["leitura"])
-        out |= vias_da_nota(conn, medicao_id, lida["prestador_cnpj"], lida["numero"])
+        out |= vias_da_nota(conn, medicao_id, lida["prestador_cnpj"], lida["numero"],
+                            None if r["medicao_id"] == medicao_id else lida.get("valor_centavos"))
     return out
 
 

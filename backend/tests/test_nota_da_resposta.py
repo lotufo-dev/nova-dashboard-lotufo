@@ -983,6 +983,22 @@ def test_impressao_cancelada_que_chega_noutra_medicao_tira_a_nota_do_envio_de_on
     assert _anexos_da_propria(conn, cid, mid) == ["NF 3106.pdf"]
 
 
+def test_cancelada_de_outra_medicao_com_o_mesmo_numero_e_outro_valor_e_outra_nota(conn, propria, usuario, _texto):
+    """A prefeitura e o portal nacional numeram cada um as suas: o numero da nota cancelada num deles volta, um dia, noutra
+    nota da mesma empresa, noutra medicao. O valor diz que nao e' a mesma, e a boa continua indo."""
+    cid, mid = propria
+    (saida,) = notas._espelho_vigente(conn, mid)["saidas"]
+    _texto(_nota_como(saida, 3106))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%boa", "NF 3106.pdf")
+    eid = espelhos.gerar(conn, usuario, cid, 28, "2026-09", {"medicao": 50000003})
+    seguinte = conn.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    medicoes.marcar_espelho_enviado(conn, 1, seguinte)
+    _texto(_cancelada_no_portal(_fixture("3106-mt402-danfse.txt").replace("719.190,72", "500.000,03")))
+    r = notas.anexar_pdf(conn, U, seguinte, PDF + b"%cancelada", "3106 do portal, cancelada.pdf")
+    assert (r["leitura"]["cancelada"], r["leitura"]["valor_centavos"]) == (True, 50000003)
+    assert _anexos_da_propria(conn, cid, mid) == ["NF 3106.pdf"] and notas.canceladas_sem_a_nova(conn, mid) == []
+
+
 def _item_das_notas(conn, mid) -> dict:
     (envio,) = [e for e in notas_envio.a_enviar(conn)["envios"] if mid in e["medicao_ids"]]
     return next(i for i in envio["itens"] if i["chave"] == "notas")
