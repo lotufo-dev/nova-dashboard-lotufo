@@ -1155,7 +1155,7 @@ def registrar_protocolo(conn, usuario_id: int, medicao_id: int, data: str,
             if ja is not None:
                 return ja["id"], None
         if exige_nota:      # a data digitada; nos outros caminhos ela ja' veio conferida ou e' o dia do envio
-            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data do protocolo",
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data do envio",
                                          desde=primeiro_envio_da_nota(conn, m))
         _recusar_marco_proprio(conn, m)
         if atual in ("cancelada", "desistida", "recebida"):

@@ -169,7 +169,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   function depoisDaFalha(x: unknown, feitos: string[], nomes: (c: string) => string) {
     const ja = feitos.length > 0 ? ` Já registrados: ${feitos.map(nomes).join(", ")}.` : "";
     if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
-    setErro(`O servidor recusou o registro: ${mensagem(x)}${ja} Os dados informados foram mantidos.`);
+    setErro(`O servidor recusou o registro: ${mensagem(x).replace(/\.?$/, ".")}${ja} Os dados informados foram mantidos.`);
   }
 
   async function registrarNota() {

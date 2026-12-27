@@ -88,7 +88,7 @@ def test_protocolo_registrado_a_mao_recusa_a_data_impossivel(api_notas, dia):  #
     cl, c, ids = api_notas
     corpo = {"apesar_das_pendencias": True, "justificativa": "Combinado com o órgão"}
     r = cl.post(f"/api/medicoes/{ids['vg_exec']}/protocolo", json={"data": dia, **corpo})
-    assert r.status_code == 422 and "A data do protocolo" in r.json()["detail"], r.text
+    assert r.status_code == 422 and "A data do envio" in r.json()["detail"], r.text
     assert c.execute("SELECT COUNT(*) FROM medicao_protocolos WHERE medicao_id=?", (ids["vg_exec"],)).fetchone()[0] == 0
 
 

@@ -79,6 +79,15 @@ describe("Registrar envio externo da nota", () => {
     expect(apiForm).not.toHaveBeenCalled();
   });
 
+  it("a recusa do servidor termina com ponto antes de dizer que os dados ficaram", async () => {
+    apiForm.mockRejectedValue(new ApiErro(422, "A data do envio (15/01/2025) é anterior à emissão da nota (10/11/2026): confira a data"));
+    montar();
+    escrever(/^Data do envio/, "2025-01-15");
+    escrever(COMO, "Pelo Outlook, ao protocolo");
+    registrar();
+    expect(await screen.findByText("O servidor recusou o registro: A data do envio (15/01/2025) é anterior à emissão da nota (10/11/2026): confira a data. Os dados informados foram mantidos.")).toBeTruthy();
+  });
+
   it("dois envios: só o da medição da página começa marcado; com os dois, ofício e processo fecham e não vão", async () => {
     apiForm.mockResolvedValue({ ok: true });
     const { aoFeito } = montar({ envios: [envio({ chave: "a" }), envio({ chave: "b", medicao_ids: [632], descricao: "Reajuste da 7ª medição" })] });
