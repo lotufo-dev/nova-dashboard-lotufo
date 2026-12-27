@@ -252,7 +252,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         return;
       }
       mudou.current = true;
-      setLinhas(l => [...l, descrever(arquivo.name, r)]);
+      // o mesmo PDF sem leitura solto outra vez toma o lugar da linha que ja' pede os dados dele: o formulario e' um so'
+      const linha = descrever(arquivo.name, r);
+      setLinhas(l => (linha.manual !== undefined && l.some(x => x.manual === linha.manual)
+        ? l.map(x => (x.manual === linha.manual ? linha : x)) : [...l, linha]));
       if ((!r.repetido || r.digitar_de_novo) && !r.leitura.ok && r.nota_id === null && !fatura && !abriu) {
         abriu = true; setTentouManual(false);
         setManual(emBranco(arquivo.name, r));

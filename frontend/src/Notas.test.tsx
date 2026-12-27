@@ -554,6 +554,23 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
       ["/api/medicoes/4/notas/manual", 9], ["/api/medicoes/4/notas/manual", 10]]);
   });
 
+  it("o mesmo PDF sem leitura solto outra vez não abre um segundo formulário, e o digitado fica", async () => {
+    api.mockResolvedValue(DADOS);
+    apiForm.mockResolvedValueOnce(SEM_LEITURA).mockResolvedValueOnce({ ...SEM_LEITURA, repetido: true, digitar_de_novo: true })
+      .mockResolvedValueOnce({ ...SEM_LEITURA, documento_id: 10 });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    fireEvent.change(await screen.findByLabelText(/Número da nota/), { target: { value: "2290" } });
+    soltarEm(document, [pdf("scan.pdf")]);
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(2));
+    soltarEm(document, [pdf("outra.pdf")]);
+    expect(await screen.findByText(/^outra\.pdf: o PDF não tem texto/)).toBeTruthy();
+    expect(screen.getAllByText(/^scan\.pdf: o PDF não tem texto/)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Registrar nota" })).toHaveLength(1);
+    expect((screen.getByLabelText(/Número da nota/) as HTMLInputElement).value).toBe("2290");
+  });
+
   it("em consórcio a tela pergunta quem emitiu: a de outra empresa fica só como arquivo; a da Lotufo é registrada", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
