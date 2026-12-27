@@ -342,11 +342,11 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <>
           <Pares itens={[["Versão vigente", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)]]} />
           <FormRevisao d={d} vigente={vigente} aoFechar={() => setPainel(null)}
-            aoRegistrar={(proxima, aberto) => {
+            aoRegistrar={(versao, aberto) => {
               if (aberto) setPainel(null);
               setRecusa("");
-              mostrar({ titulo: `Revisão registrada: ${proxima} da ${d.numero}ª medição.`,
-                texto: `Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${proxima} ao órgão.` });
+              mostrar({ titulo: `Revisão registrada: ${versao} da ${d.numero}ª medição.`,
+                texto: `Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${versao} ao órgão.` });
               void depois();
             }} />
         </>
@@ -530,7 +530,7 @@ function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
  *  #954 (parte D): na obra com o texto da carta cadastrado (`carta_montada`), sem o oficio assinado: a carta da revisao
  *  e' montada no bloco "Cartas", como a da abertura. */
 function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
-  d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRegistrar: (proxima: string, aberto: boolean) => void;
+  d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRegistrar: (versao: string, aberto: boolean) => void;
 }) {
   const id = useId();
   const [motivo, setMotivo] = useState("");
@@ -562,7 +562,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
       return;
     }
     void registrarRevisao(envio, d.id, vigente, { motivo, inicio, fim, valor, oficio: montada ? null : oficio, planilha },
-      { feito: (_r, aberto) => aoRegistrar(proxima, aberto) });       // o motivo da recusa esta' em envio.erro
+      { feito: (r, aberto) => aoRegistrar(rotuloVersao(r.versao), aberto) });       // o motivo da recusa esta' em envio.erro
   }
 
   const arquivo = (f: File | null, tirar: () => void, soltar: ReactNode) => f

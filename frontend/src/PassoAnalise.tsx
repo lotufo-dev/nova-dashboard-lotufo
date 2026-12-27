@@ -401,7 +401,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
     if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
     if (erros.oficio || !planilha) return;
     await agir(fim => registrarRevisao(envio, medicaoId, vigente, { motivo, inicio, fim: fimDoPeriodo, valor, oficio: cartaMontada ? null : oficio, planilha }, fim),
-      `${rotuloVersao(vigente.versao + 1)} registrada.`, { depois: aoRegistrada });
+      r => `${rotuloVersao((r as { versao: number }).versao)} registrada.`, { depois: aoRegistrada });
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
     <CampoRotulo rotulo={rotulo} obrigatorio erro={mostra(k)}>

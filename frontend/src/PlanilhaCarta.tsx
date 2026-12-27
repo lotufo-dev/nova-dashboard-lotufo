@@ -318,10 +318,11 @@ export type Versao = { id: number; versao: number; periodo_inicio: string; perio
   /** #954: o que o sistema sabe da versao e quando (instante ISO) */
   fato?: "enviada" | "recebida" | "anexada"; fato_em?: string };
 
-/** Registra a revisao (a versao seguinte), da Planilha e carta ou da Analise. `oficio` nulo: a carta dela e' montada no sistema. */
+/** Registra a revisao, da Planilha e carta ou da Analise, e devolve a versao em que ela ficou: nem sempre a seguinte da que se via.
+ *  `oficio` nulo: a carta dela e' montada no sistema. */
 export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vigente: Versao, r: {
   motivo: string; inicio: string; fim: string; valor: string; oficio: File | null; planilha: File;
-}, fim?: FimDoEnvio<unknown>): Promise<unknown> {
+}, fim?: FimDoEnvio<{ versao: number }>): Promise<{ versao: number }> {
   const fd = new FormData();
   fd.append("motivo", r.motivo.trim());
   fd.append("periodo_inicio", r.inicio);
@@ -329,7 +330,7 @@ export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vigen
   fd.append("valor", r.valor);
   if (r.oficio) fd.append("oficio", r.oficio);
   fd.append("planilha", r.planilha);
-  return envio.enviar<unknown>(`/api/medicoes/${medicaoId}/planilhas`, fd, async () => {
+  return envio.enviar<{ versao: number }>(`/api/medicoes/${medicaoId}/planilhas`, fd, async () => {
     for (const v of (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas) {
       if (v.versao > vigente.versao && mesmoTexto(r.motivo, v.motivo) && v.periodo_inicio === r.inicio && v.periodo_fim === r.fim
         && v.valor_pedido_centavos === centavosDoTexto(r.valor) && await mesmoArquivo(r.planilha, { sha256: v.sha256_planilha ?? null })

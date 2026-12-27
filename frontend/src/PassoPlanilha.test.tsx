@@ -325,7 +325,7 @@ describe("Passo Planilha e carta: a vez", () => {
       s.fora = false;
       corrigir();
       await clicar(botao);
-      expect([alerta(), s.pedidos]).toEqual([`${recusa}. ${JA_ENTROU}`, 2]);
+      await waitFor(() => expect([alerta(), s.pedidos]).toEqual([`${recusa}. ${JA_ENTROU}`, 2]));
       expect(screen.queryByText(caso.feito)).toBeNull();
       expect(ir).not.toHaveBeenCalled();
     });
@@ -339,7 +339,7 @@ describe("Passo Planilha e carta: a vez", () => {
       mudarCampo(/Valor solicitado/, "11.000,00");
       await clicar("Registrar revisão");
       expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("valor"))).toEqual(["12.345,67", "11.000,00"]);
-      expect(await screen.findByText(/^Revisão registrada: /)).toBeTruthy();
+      expect(await screen.findByText("Revisão registrada: Versão 3 da 4ª medição.")).toBeTruthy();
     });
   });
 
