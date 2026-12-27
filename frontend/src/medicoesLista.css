@@ -33,6 +33,8 @@
 @media (max-width: 767px) {
   .med-siga, .med-siga .k-parada { align-items: flex-start; text-align: left; }
   .med-aprovado { align-items: flex-start; }
+  /* o link da medição fica embaixo do da obra: 25 px de altura e um vão para o dedo não abrir o outro */
+  .med-mes .k-tabela__sub > .k-link { display: inline-block; margin-top: var(--k-espaco-1); padding-block: 5px; }
 }
 
 /* Mês · cartão da competência */
