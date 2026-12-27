@@ -500,8 +500,9 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   const [destaque, setDestaque] = useState<number | null>(null);
   const [pedidoErro, setPedidoErro] = useState("");
   const [pedindo, setPedindo] = useState(false);
-  const [concluida, setConcluida] = useState(false);
-  const comRoboAntes = useRef(false);
+  // o fim da leitura acompanhada na tela: "" quando tudo se leu, ou o que faltou
+  const [fim, setFim] = useState<string | null>(null);
+  const acompanhada = useRef<{ antes: number; hora: string | null } | null>(null);
 
   useEffect(() => { guardarBuscaDaLista(busca); }, [busca]);
   const ordem = ordemDaBusca(busca.ordem, Object.keys(CHAVES_SIGA));
@@ -523,16 +524,28 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     const relogio = window.setInterval(() => { void carregar(); }, comRobo ? RELER_COM_ROBO_MS : RELER_A_CADA_MS);
     return () => window.clearInterval(relogio);
   }, [carregar, comRobo]);
-  // fim da leitura acompanhada na tela: o resultado fica alguns segundos como "concluída", depois no lugar da hora
+  // fim da leitura acompanhada na tela: o resultado fica alguns segundos no lugar da hora. "Concluída" so' com a rodada
+  // acompanhada terminada, sem falha e sem processo de fora
   useEffect(() => {
-    if (comRoboAntes.current && !comRobo) {
-      setConcluida(true);
-      const t = window.setTimeout(() => setConcluida(false), 10_000);
-      comRoboAntes.current = comRobo;
-      return () => window.clearTimeout(t);
+    if (!dados) return;
+    const { rodada, ultima } = dados.robo;
+    if (roboAtivo(dados.robo)) {
+      const a = acompanhada.current ?? { antes: ultima?.id ?? 0, hora: null };
+      acompanhada.current = rodada ? { antes: rodada.id - 1, hora: rodada.iniciada_em } : a;
+    } else if (acompanhada.current) {
+      const { antes, hora } = acompanhada.current;
+      acompanhada.current = null;
+      const terminou = !!ultima && ultima.id > antes, inicio = hora ?? (terminou ? ultima.iniciada_em : null);
+      const n = terminou ? ultima.nao_lidos.length : 0;
+      setFim(!terminou || ultima.falha !== null ? `A leitura ${inicio ? `das ${fmtHora(inicio)}` : "solicitada"} não foi concluída`
+        : n ? `Leitura das ${fmtHora(ultima.iniciada_em)}: ${n === 1 ? "1 processo não lido" : `${n} processos não lidos`}` : "");
     }
-    comRoboAntes.current = comRobo;
-  }, [comRobo]);
+  }, [dados]);
+  useEffect(() => {
+    if (fim === null) return;
+    const t = window.setTimeout(() => setFim(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [fim]);
   useEffect(() => {
     if (!sucesso) return;
     const t = window.setTimeout(() => setSucesso(null), 8_000);
@@ -619,8 +632,10 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     leitura = <span className="sg-leitura sg-leitura--robo" role="status"><Girador className="k-icone--16 k-girador--marca" />Lendo o SIGA · início às {fmtHora(robo.rodada.iniciada_em)} · {robo.rodada.tipo === "automatica" ? "leitura automática" : "leitura solicitada na tela"}</span>;
   } else if (robo.estado === "na_fila" && pedidoMaisAntigo) {
     leitura = <span className="sg-leitura sg-leitura--robo" role="status"><Icone nome="relogio" tam={16} />Solicitada às {fmtHora(pedidoMaisAntigo.pedido_em)} · aguardando a leitura automática</span>;
-  } else if (dados.lido_em && !dados.atrasado && ehHoje(dados.lido_em) && (concluida || andaram > 0)) {
-    leitura = concluida
+  } else if (fim) {
+    leitura = <span className="sg-leitura sg-leitura--atrasada" role="status"><Icone nome="alerta" tam={16} />{fim}</span>;
+  } else if (dados.lido_em && !dados.atrasado && ehHoje(dados.lido_em) && (fim !== null || andaram > 0)) {
+    leitura = fim !== null
       ? <span className="sg-leitura sg-leitura--feita" role="status"><Icone nome="feito" tam={16} /><span>Leitura das {fmtHora(dados.lido_em)} concluída<br /><span className="sg-ponto"> · </span>{linkAndaram}{linkNaoLidos}</span></span>
       : <span className="sg-leitura sg-leitura--feita"><Icone nome="relogio" tam={16} /><span>Última leitura às {fmtHora(dados.lido_em)}<br /><span className="sg-ponto"> · </span>{linkAndaram}{linkNaoLidos}</span></span>;
   } else if (dados.lido_em) {

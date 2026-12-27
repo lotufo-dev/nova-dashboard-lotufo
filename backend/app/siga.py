@@ -1937,6 +1937,12 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
         "pedidos": [{"id": p["id"], "processo_id": p["processo_id"], "usuario": p["nome"],
                      "pedido_em": tempo.iso_utc(p["pedido_em"]), "travado": p["id"] in travados} for p in abertos],
         "avisos": avisos,
+        # a ultima rodada terminada, para quem acompanhou a leitura na tela: o que ela nao leu, inclusive o processo lido
+        # ha' pouco, que ainda nao vira aviso
+        "ultima": None if ultima is None else {
+            "id": ultima["id"], "iniciada_em": tempo.iso_utc(ultima["iniciada_em"]), "falha": ultima["falha"],
+            "nao_lidos": [{"processo_id": n["processo_id"], "motivo": n["motivo"]}
+                          for n in json.loads(ultima["nao_lidos"] or "[]")]},
     }
 
 

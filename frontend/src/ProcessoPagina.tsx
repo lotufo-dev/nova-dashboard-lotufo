@@ -10,7 +10,7 @@ import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { AnuncioCarga, Aviso, CabecaCartao, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, Pares, type ItemMenu, type Par } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import {
-  buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, naoLidoDe,
+  buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, motivoDaLeituraPerdida, naoLidoDe,
   passoDaMedicao, previaDoNome, rotaDaMovimentacao, rotuloDoDia, seloDoProcesso, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   tituloDoProcesso, TIPOS, volumeDe, type Categoria, type DetalheProcesso, type MedicaoDaObraSiga, type MedicaoDoProcesso,
   type Movimentacao, type ProcessoDetalhe, type TipoMovimentacao,
@@ -506,7 +506,8 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
   const [agindo, setAgindo] = useState<string | null>(null);
   const [erroAcao, setErroAcao] = useState("");
   const [pedindo, setPedindo] = useState(false);
-  const pedidoFeito = useRef(false);
+  // a leitura pedida nesta pagina: a hora da ultima leitura no momento do pedido (so' ela diz se chegou outra)
+  const pedidoFeito = useRef<{ lido: string | null } | null>(null);
   const mensagem = useMensagem();
 
   const carregar = useCallback(async () => {
@@ -530,8 +531,14 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
     const relogio = window.setInterval(() => {
       void carregar().then(d => {
         if (!d || situacaoDoBotao(d.robo, id) || !pedidoFeito.current) return;
-        pedidoFeito.current = false;
-        const hora = d.processo.lido_em ? fmtHora(d.processo.lido_em) : "";
+        const { lido } = pedidoFeito.current;
+        pedidoFeito.current = null;
+        if (!d.processo.lido_em || d.processo.lido_em === lido) {
+          const motivo = motivoDaLeituraPerdida(d.robo, id);
+          setErroAcao(`A leitura solicitada não foi concluída${motivo ? `: ${motivo}` : ""}.${lido ? ` Os dados são de ${fmtData(lido).slice(0, 5)} às ${fmtHora(lido)}.` : ""}`);
+          return;
+        }
+        const hora = fmtHora(d.processo.lido_em);
         const n = d.processo.novas;
         mensagem(n > 0
           ? { titulo: `Lido às ${hora}: ${n === 1 ? "1 movimentação nova" : `${n} movimentações novas`}.`, texto: "A movimentação está destacada na linha do tempo." }
@@ -547,9 +554,10 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
 
   async function pedirLeitura() {
     setPedindo(true); setErroAcao("");
+    const lido = dados?.processo.lido_em ?? null;
     try {
       await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({ processo_id: id }), limite: LIMITE_SIGA });
-      pedidoFeito.current = true;
+      pedidoFeito.current = { lido };
       await carregar();
     } catch (e) { setErroAcao(mensagemDeErro(e)); } finally { setPedindo(false); }
   }

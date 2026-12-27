@@ -1159,7 +1159,7 @@ def test_com_rodada_em_andamento_o_pedido_e_gravado_sem_disparar(conn, robo):
 
 def test_estado_parado_na_fila_e_lendo(conn, robo):
     s = siga.situacao_robo(conn, AGORA)
-    assert s == {"estado": "parado", "rodada": None, "pedidos": [], "avisos": []}
+    assert s == {"estado": "parado", "rodada": None, "pedidos": [], "avisos": [], "ultima": None}
     p = _pedir(conn, robo, robo.ids[0], AGORA)
     s = siga.situacao_robo(conn, AGORA + _min(1))
     assert s["estado"] == "na_fila" and s["rodada"] is None
@@ -1270,6 +1270,11 @@ def test_nao_lidos_avisam_por_processo_com_o_resumo_ate_a_proxima_rodada_sem_ele
         {"tipo": "nao_lido", "processo_id": robo.ids[1], "texto": "não lido às 10:00: A página do processo não abriu"},
         {"tipo": "nao_lido", "processo_id": robo.ids[2], "texto": "não lido às 10:00: Processo sem código"},
         {"tipo": "nao_lidos", "processo_id": None, "texto": "2 de 3 processos não foram lidos"}]
+    # a tela que acompanhou a leitura precisa saber quem ficou de fora, mesmo o lido ha' pouco, que nao vira aviso
+    assert siga.situacao_robo(conn, AGORA + _min(3))["ultima"] == {
+        "id": r["rodada_id"], "iniciada_em": tempo.iso_utc(_banco(AGORA)), "falha": None, "nao_lidos": [
+            {"processo_id": robo.ids[1], "motivo": "A página do processo não abriu"},
+            {"processo_id": robo.ids[2], "motivo": "Processo sem código"}]}
     _pedir(conn, robo, robo.ids[1], AGORA + _min(5))
     r2 = siga.iniciar_rodada(conn, AGORA + _min(5))
     siga.terminar_rodada(conn, r2["rodada_id"], [], AGORA + _min(6))

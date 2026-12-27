@@ -385,6 +385,31 @@ describe("ProcessoPagina: leitura", () => {
     expect(screen.getByText("A movimentação está destacada na linha do tempo.")).toBeTruthy();
   });
 
+  it.each([
+    ["o robô não abriu o processo", { ultima: { id: 7, iniciada_em: "2026-12-03T15:30:10Z", falha: null, nao_lidos: [{ processo_id: 2, motivo: "a página do SIGA não abriu" }] } }, "a página do SIGA não abriu"],
+    ["o robô caiu", { ultima: { id: 7, iniciada_em: "2026-12-03T15:30:10Z", falha: "o navegador do robô fechou", nao_lidos: [] } }, "o navegador do robô fechou"],
+    ["o robô nem começou", { pedidos: [{ id: 1, processo_id: 2, usuario: "x", pedido_em: "2026-12-03T15:30:00Z", travado: true }],
+      avisos: [{ tipo: "sem_inicio", processo_id: null, texto: "O robô não começou." }] }, "a leitura automática não foi iniciada"],
+    ["sem motivo do servidor", {}, null],
+  ])("leitura pedida que não chega (%s): a página não diz que leu", async (_caso, robo, motivo) => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(AGORA);
+    const lido = "2026-12-02T20:40:00Z";
+    const naFila: Robo = { ...PARADO, estado: "na_fila", pedidos: [{ id: 1, processo_id: 2, usuario: "x", pedido_em: "2026-12-03T15:30:00Z", travado: false }] };
+    servir(detalhe(processo({ lido_em: lido, novas: 2 }), { pode_atualizar: true }), { "/api/siga/atualizar": () => {
+      atual = detalhe(processo({ lido_em: lido, novas: 2 }), { pode_atualizar: true, robo: naFila }); return { ok: true }; } });
+    render(<ProvedorMensagens><ProcessoPagina id={2} ir={ir} podeEditar perfil="engenharia" /></ProvedorMensagens>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(within(movimentacoes()).getByRole("button", { name: "Solicitar leitura" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    atual = detalhe(processo({ lido_em: lido, novas: 2 }), { pode_atualizar: true, robo: { ...PARADO, ...robo } as Robo });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.queryByText(/^Lido às/)).toBeNull();
+    const falha = screen.getByText(/^A leitura solicitada não foi concluída/);
+    expect(falha.textContent).toBe(`A leitura solicitada não foi concluída${motivo ? `: ${motivo}` : ""}. Os dados são de 02/12 às 16:40.`);
+  });
+
   it("não lido na última leitura: o aviso com o motivo e Solicitar leitura nele (só nele)", async () => {
     const robo: Robo = { ...PARADO, avisos: [{ tipo: "nao_lido", processo_id: 2, texto: "não lido às 11:00: a página não abriu" }] };
     await mostrar(detalhe(processo({ lido_em: "2026-12-03T14:00:00+00:00" }), { robo, pode_atualizar: true }));

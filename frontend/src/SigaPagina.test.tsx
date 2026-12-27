@@ -428,7 +428,8 @@ describe("SigaPagina: Solicitar leitura", () => {
     expect(screen.getByText(/Lendo o SIGA · início às 11:25 · leitura automática/)).toBeTruthy();
     const chamadas = () => api.mock.calls.filter(c => c[0] === "/api/siga").length;
     const antes = chamadas();
-    atual = painel(TODOS, { lido_em: "2026-12-03T15:30:00Z", resumo_leitura: { lido_em: "2026-12-03T15:30:00Z", andaram: 1 } });
+    const ultima = { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, nao_lidos: [] };
+    atual = painel(TODOS, { lido_em: "2026-12-03T15:30:00Z", resumo_leitura: { lido_em: "2026-12-03T15:30:00Z", andaram: 1 }, robo: { ...PARADO, ultima } });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(chamadas()).toBe(antes + 1);
     expect(screen.getByText(/Leitura das 11:30 concluída/)).toBeTruthy();
@@ -436,6 +437,31 @@ describe("SigaPagina: Solicitar leitura", () => {
     // parado, volta a reler de hora em hora
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(chamadas()).toBe(antes + 1);
+  });
+
+  it.each([
+    ["um processo ficou sem ler", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, nao_lidos: [{ processo_id: 2, motivo: "a página não abriu" }] }, "Leitura das 11:25: 1 processo não lido"],
+    ["o robô caiu", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: "o navegador fechou", nao_lidos: [] }, "A leitura das 11:25 não foi concluída"],
+    ["a rodada sumiu: a última terminada é outra", { id: 2, iniciada_em: "2026-12-03T14:25:00Z", falha: null, nao_lidos: [] }, "A leitura das 11:25 não foi concluída"],
+  ])("a leitura acompanhada que falhou não vira 'concluída' (%s)", async (_caso, ultima, texto) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    vi.setSystemTime(AGORA);
+    const lendo: Robo = { ...PARADO, estado: "lendo", rodada: { id: 3, tipo: "automatica", iniciada_em: "2026-12-03T15:25:00Z", processos: [] } };
+    let atual = painel(TODOS, { robo: lendo });
+    window.history.replaceState(null, "", "/siga");
+    servir(() => atual);
+    render(<ComRota />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    atual = painel(TODOS, { robo: { ...PARADO, ultima } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.queryByText(/concluída, /)).toBeNull();
+    expect(screen.queryByText(/Leitura das .* concluída/)).toBeNull();
+    expect(screen.getByText(texto)).toBeTruthy();
+    // depois volta a hora da ultima leitura boa
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.queryByText(texto)).toBeNull();
+    expect(screen.getByText(/Última leitura/)).toBeTruthy();
   });
 });
 
