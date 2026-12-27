@@ -208,4 +208,22 @@ describe("a lista de Obras com a resposta de antes (memoria.ts)", () => {
     expect(await arquivos[0].text()).toContain("777000,00");
     vi.unstubAllGlobals();
   });
+
+  it("na primeira visita, Exportar CSV espera o farol: o arquivo não sai com as colunas Farol e Aviso vazias", async () => {
+    let responder: (p: unknown) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/diretoria" ? new Promise(ok => { responder = ok; }) : Promise.resolve(OBRAS)));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const exportar = () => screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement;
+    expect(exportar().disabled).toBe(true);
+    await act(async () => { responder(PAINEL); });
+    expect(exportar().disabled).toBe(false);
+  });
+
+  it("sem o farol, que falhou e já avisa na tela, o CSV sai", async () => {
+    abrir("/obras", { painel: new Error("falhou") });
+    expect(await screen.findByText(/O farol não foi carregado/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

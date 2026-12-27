@@ -234,18 +234,19 @@ function baixarTexto(texto: string, nome: string) {
 }
 
 /** Exportar, em botoes ou, na tela estreita, num menu. O CSV e' montado com o que esta' na tela: fica desligado enquanto a
- *  lista de antes e' conferida (memoria.ts), para nao sair com o valor velho. O QDOP le o servidor. */
-function Exportar({ aoCsv, aoQdop }: { aoCsv: () => void; aoQdop: () => void }) {
+ *  lista de antes e' conferida (memoria.ts), para nao sair com o valor velho, e enquanto o farol nao chega (`esperaFarol`),
+ *  para nao sair com as colunas dele vazias. O QDOP le o servidor. */
+function Exportar({ esperaFarol, aoCsv, aoQdop }: { esperaFarol: boolean; aoCsv: () => void; aoQdop: () => void }) {
   const conferindo = useConferindo();
   return (
     <>
       <div className="k-botao-lista ob-acoes-largas">
-        <button type="button" className="k-botao k-botao--contorno" disabled={conferindo} onClick={aoCsv}><IconeKit nome="baixar" />Exportar CSV</button>
+        <button type="button" className="k-botao k-botao--contorno" disabled={conferindo || esperaFarol} onClick={aoCsv}><IconeKit nome="baixar" />Exportar CSV</button>
         <button type="button" className="k-botao k-botao--contorno" onClick={aoQdop}><IconeKit nome="planilha" />Exportar QDOP</button>
       </div>
       <span className="ob-acoes-estreitas">
         <MaisAcoes rotulo="Exportar" soIcone itens={[
-          { rotulo: "Exportar CSV", aoEscolher: aoCsv, desligado: conferindo, motivo: conferindo ? "Conferindo…" : undefined },
+          { rotulo: "Exportar CSV", aoEscolher: aoCsv, desligado: conferindo || esperaFarol, motivo: conferindo ? "Conferindo…" : esperaFarol ? "Carregando o farol…" : undefined },
           { rotulo: "Exportar QDOP", aoEscolher: aoQdop },
         ]} />
       </span>
@@ -321,7 +322,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const cabeca = (
     <CabecaPagina titulo="Obras" caminho={caminho} ir={ir}
       apoio="Valores na participação da Lotufo. Medições e boletins ficam no valor integral."
-      acoes={lista ? <Exportar aoCsv={exportarCsv} aoQdop={() => setQdop(true)} /> : undefined} />
+      acoes={lista ? <Exportar esperaFarol={painel === undefined} aoCsv={exportarCsv} aoQdop={() => setQdop(true)} /> : undefined} />
   );
 
   if (lista === null) {
