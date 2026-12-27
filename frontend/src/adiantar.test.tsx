@@ -65,6 +65,13 @@ describe("a lista do que se adianta", () => {
     for (const caminho of juntas) expect(vezes(caminho), caminho).toBe(1);
   });
 
+  it("a leitura adiantada também diz que a tela é a nova: sem isso, o cabeçalho da obra vinha com a conta do Em aberto, e o nome esperava", () => {
+    servidor({});
+    abrir("/obras/7");
+    const marcas = vi.mocked(fetch).mock.calls.map(([, init]) => (init!.headers as Record<string, string>)["X-Dash-Tela"]);
+    expect(marcas).toEqual(marcas.map(() => "2"));
+  });
+
   it("o arquivo da tela sai no mesmo instante, entre a sessão e as leituras", () => {
     servidor({});
     window.history.replaceState(null, "", "/obras/7/medicoes/12");

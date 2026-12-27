@@ -1,4 +1,4 @@
-import { buscar } from "./adiantar";
+import { buscar, TELA } from "./adiantar";
 import { ehDeLista, esquecer, lerLista, mudaListas } from "./memoria";
 import { contarPedido } from "./velocidade";
 
@@ -215,10 +215,6 @@ async function renovarCsrf(doPedido: number): Promise<void> {
   if (pessoaDaSessao != null && eu.id !== pessoaDaSessao) { window.location.reload(); return; }
   if (eu.csrf) setCsrf(eu.csrf);
 }
-
-/** A tela diz ao servidor que ja' le o Em aberto da obra em `/em-aberto`. O pedido sem esta marca e' da aba aberta
- *  antes da mudanca, que ainda o recebe em `/cabecalho` (api_contratos.py). */
-const TELA = { "X-Dash-Tela": "2" };
 
 export async function api<T = unknown>(caminho: string, opts: RequestInit & { limite?: LimiteDoPedido } = {}): Promise<T> {
   const { limite, ...init } = opts;

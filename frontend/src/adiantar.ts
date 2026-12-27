@@ -25,7 +25,7 @@ export const LEITURAS: { [T in Rota["tela"]]?: (rota: Extract<Rota, { tela: T }>
   // a ficha antes do cabecalho, que libera o desenho: chegando depois dele, os numeros do alto empurravam a pagina
   obra: ({ id }) => [`/api/contratos/${id}/ficha`, `/api/contratos/${id}/cabecalho`, `/api/contratos/${id}/medicoes`,
     `/api/medicoes/andamento?contrato_id=${id}`],
-  // o detalhe (a ultima) so' serve a' execucao e ao projeto; na pagina do reajuste ele sobra, porque o endereco nao diz o tipo
+  // as notas a enviar, que a pagina tambem pede de saida, ficam para ela: percorrem todas as obras e atrasariam o resto
   medicao: ({ obra, id }) => [`/api/contratos/${obra}/medicoes`, `/api/medicoes/andamento?contrato_id=${obra}`,
     `/api/contratos/${obra}/espelho`, `/api/medicoes/${id}/par`, `/api/contratos/${obra}/cabecalho`, `/api/medicoes/${id}`],
   documentos: () => ["/api/documentos"],
@@ -53,6 +53,10 @@ function sessaoJaValeu(): boolean {
   try { return Date.now() - Number(localStorage.getItem(MARCA)) < SESSAO_DURA_MS; } catch { return false; }
 }
 
+/** A tela diz ao servidor que ja' le o Em aberto da obra em `/em-aberto` (aqui e em api.ts). O pedido sem esta marca e' da aba
+ *  aberta antes da mudanca, que ainda o recebe em `/cabecalho` (api_contratos.py). */
+export const TELA = { "X-Dash-Tela": "2" };
+
 const aCaminho = new Map<string, Promise<Response | null>>();
 /** So' para os testes: o que saiu adiantado e ninguem pediu ainda. */
 export const sobras = () => [...aCaminho.keys()];
@@ -72,7 +76,7 @@ function esperarCarga(): Promise<void> | null {
 const levar = (caminho: string, init: RequestInit): Promise<Response> => esperarCarga()?.then(() => fetch(caminho, init)) ?? fetch(caminho, init);
 
 function pedirAntes(caminho: string): void {
-  aCaminho.set(caminho, levar(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" } }).then(async r => {
+  aCaminho.set(caminho, levar(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json", ...TELA } }).then(async r => {
     // o corpo ja' lido: na medicao cuja lista falhou, a tela nao chega a pedir o detalhe, e o navegador deixaria esse pedido aberto
     const corpo = await r.arrayBuffer();
     setTimeout(() => aCaminho.delete(caminho), VALE_MS);
