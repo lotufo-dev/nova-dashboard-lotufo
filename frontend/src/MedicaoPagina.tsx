@@ -20,7 +20,7 @@ import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDes
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
-import { DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
+import { DA_PLANILHA, diferencaDoAprovado, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
 import type { Agir } from "./MedicaoAtos";
 import { ROTULO_ESTADO, type Medicao } from "./Medicoes";
@@ -655,7 +655,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const aprovado = aprovados.length === grupo.length && aprovados.length > 0 ? aprovados.reduce((x, y) => x + y, 0) : null;
   const notaEnviada = grupo.some(x => x.protocolos.length > 0);
   const aceita = grupo.find(x => x.diferenca_aceita)?.diferenca_aceita ?? null;
-  const diferenca = valor !== null && aprovado !== null && aprovado !== valor ? aprovado - valor : null;
+  // a de cada medicao, sem o arredondamento do orgao, e so' depois somada
+  const diferenca = valor !== null && aprovado !== null ? grupo.reduce((s, x) => s + (diferencaDoAprovado(x) ?? 0), 0) || null : null;
   const difRuim = diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
   const seloDif = diferenca === null ? null : aceita ? <Selo pequeno>aceita</Selo>
     : comBoletim && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;

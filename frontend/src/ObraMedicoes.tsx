@@ -4,7 +4,7 @@ import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
+import { diferencaDoAprovado, notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra, Traco } from "./MedicoesPecas";
 import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra } from "./obraDados";
@@ -52,8 +52,7 @@ function custoPorMedicao(itens: Medicao[], custo: CustoObra | null): Map<number,
 function selosDaLinha(m: Medicao): [tom: "ruim" | "alerta", texto: string][] {
   const s: [tom: "ruim" | "alerta", texto: string][] = [];
   if (notasDivergentes(m).length) s.push(["ruim", "nota diverge do espelho"]);
-  if (m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-    && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita) s.push(["alerta", "aprovado abaixo do solicitado"]);
+  if ((diferencaDoAprovado(m) ?? 0) < 0 && !m.diferenca_aceita) s.push(["alerta", "aprovado abaixo do solicitado"]);
   if (m.boletim_pendente) s.push(["alerta", "seguiu sem o boletim"]);
   return s;
 }

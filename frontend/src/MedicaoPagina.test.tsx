@@ -496,6 +496,24 @@ describe("Página da medição: a faixa da situação", () => {
     }
   });
 
+  it.each([
+    ["na medição", [[1000000, 999998]], null],
+    ["em cada metade da medição + reajuste", [[1000000, 999995], [200000, 200004]], null],
+    ["com seis centavos já é diferença", [[1000000, 999994]], "−R$ 0,06"],
+    ["com uma metade cortada, só o corte dela", [[1000000, 999998], [200000, 190000]], "−R$ 100,00"],
+  ])("até 5 centavos por medição é arredondamento do órgão e não vira diferença: %s", async (_, valores, diferenca) => {
+    const medicoes = (valores as number[][]).map(([pedido, aprovado], i) => ({ ...MEDICAO, id: i ? 555 : 5, tipo: i ? "reajuste" : "execucao",
+      estado: "boletim_recebido", valor_protocolado_centavos: pedido, valor_atestado_centavos: aprovado,
+      boletins: [{ id: 90 + i, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-11-05" }] }));
+    responder({ ...andamento(3, "lotufo"), "/api/contratos/1/medicoes": medicoes });
+    pagina();
+    await waitFor(() => expect(faixa().querySelector(".k-total")!.textContent).toContain("Aprovado"));
+    const linha = faixa().querySelector(".k-total__diferenca")?.textContent?.replace(/\s/g, " ") ?? null;
+    if (diferenca === null) expect(linha).toBeNull();
+    else expect(linha).toContain(diferenca);
+    expect(document.body.textContent!.includes("não aceita")).toBe(diferenca !== null);
+  });
+
   it("os limites do selo vêm do servidor, com a lista de Medições", async () => {
     responder({ ...ENVIADA, ...andamento(6), "/api/medicoes/lista": { limites: { dias_alerta: 5, dias_ruim: 8 }, grupos: [] } });
     pagina();

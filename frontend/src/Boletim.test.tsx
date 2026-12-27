@@ -428,6 +428,22 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
   });
 
+  it("dois centavos a menos são arredondamento do órgão: não pergunta ao registrar nem marca \"não aceita\" no cartão", async () => {
+    abrir(LIDA);
+    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe("12.000,01"));
+    expect(screen.getByText(/A diferença é aceita\?/)).toBeTruthy();
+    fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.345,65" } });
+    expect(screen.queryByText(/A diferença é aceita\?/)).toBeNull();
+    fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.345,61" } });
+    expect(screen.getByText(/A diferença é aceita\?/)).toBeTruthy();
+    cleanup();
+    const aprovado = MT.valor_protocolado_centavos! - 2;
+    render(<PassoBoletim ms={[{ ...MT, estado: "boletim_recebido", valor_atestado_centavos: aprovado, atestado_em: "2026-08-01",
+      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-08-01" }] } as Medicao]} podeEditar aoMudar={vi.fn()} />);
+    expect(screen.queryByText("não aceita")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Aceitar a diferença" })).toBeNull();
+  });
+
   it("diferença não aceita no cartão anexado: o selo e o \"Aceitar a diferença\"", () => {
     const x = { ...MT, estado: "boletim_recebido", valor_atestado_centavos: 1230967, atestado_em: "2026-08-01",
       boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1230967, atestado_em: "2026-08-01" }] } as Medicao;

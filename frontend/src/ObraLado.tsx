@@ -7,7 +7,7 @@ import { IconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
-import { tituloMedicao, type MedicaoBase } from "./medicao";
+import { diferencaDoAprovado, tituloMedicao, type MedicaoBase } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra } from "./MedicoesPecas";
 import {
@@ -48,8 +48,7 @@ function useLer<T>(url: string | null, versao: number): { dados: T | null | unde
 
 /** "aprovado abaixo do solicitado": o boletim veio menor que o pedido e ninguem aceitou a diferenca. */
 function abaixoDoPedido(m: Medicao | undefined): boolean {
-  return !!m && m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-    && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita;
+  return !!m && (diferencaDoAprovado(m) ?? 0) < 0 && !m.diferenca_aceita;
 }
 
 function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, aoMudar: recarregar, processos, ir }: Props & { processos: ProcessoSiga[] }) {
