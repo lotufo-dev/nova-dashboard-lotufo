@@ -11,6 +11,7 @@ import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
 import { acompanhaOArquivo, EXT_LIDA, LENDO_AINDA, notaDoLido, TETO_PLANILHA_XLSX, useLeitura, type Lido } from "./leituraPlanilha";
 import type { Usuario } from "./Login";
+import { Botao } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { useNaVista } from "./naVista";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
@@ -1006,9 +1007,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           {efeito && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> {efeito}</p>}
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
             <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
-            <button type="submit" className="k-botao k-botao--cheio" disabled={lendo && !registrando} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
-              {registrando ? textoDoProgresso(progresso, { antes: "Registrando…", depois: "Gravando…" }) : "Registrar e abrir a medição"}
-            </button>
+            <Botao type="submit" tom="cheio" disabled={lendo && !registrando} ocupado={registrando}
+              gerundio={textoDoProgresso(progresso, { antes: "Registrando…", depois: "Gravando…" })}>Registrar e abrir a medição</Botao>
           </div>
         </form>
         <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Saldo e contrato">
@@ -1044,11 +1044,10 @@ function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase
   const andamento = useMemo(() => ({ arquivos: vai, progresso: progresso ?? null }), [vai, progresso]);
   const aVista = useSemPiscar(registrando ? andamento : null);
   return (
-    <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
+    <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" presa={registrando} aoFechar={aoVoltar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={registrando} onClick={aoVoltar}>Voltar</button>
-        <button type="button" className="k-botao k-botao--cheio" aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
-          onClick={() => { if (!registrando) aoConfirmar(); }}>{registrando ? "Registrando…" : "Confirmar"}</button>
+        <Botao tom="cheio" ocupado={registrando} gerundio="Registrando…" onClick={aoConfirmar}>Confirmar</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
@@ -1308,23 +1307,18 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
         </Trava>
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={aoCancelar}>Cancelar</button>
-          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={ocupado === "conferir" || undefined}>
-            {ocupado === "conferir" ? "Conferindo…" : "Conferir espelho"}
-          </button>
+          <Botao type="submit" tom="cheio" disabled={lendo} ocupado={ocupado === "conferir"} gerundio="Conferindo…">Conferir espelho</Botao>
         </div>
       </form>
       <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Contrato">
         <CartaoContrato contratoId={contratoId} cab={cab} anterior={anterior} projeto={false} bases={[]} carregando={lendo} idTitulo="nm-e-t-contrato" />
       </aside>
       {previa && (
-        <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" aoFechar={() => { if (!ocupado) setPrevia(null); }}
+        <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" presa={!!ocupado} aoFechar={() => setPrevia(null)}
           pe={<>
             <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
             {jaExiste.length === 0 && (
-              <button type="button" className="k-botao k-botao--cheio" aria-busy={ocupado === "gerar" || undefined}
-                aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
-                {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
-              </button>
+              <Botao tom="cheio" ocupado={ocupado === "gerar"} gerundio="Gerando…" onClick={() => void gerar()}>Gerar espelho e abrir a medição</Botao>
             )}
           </>}>
           <div className="k-pilha k-pilha--4">
@@ -1493,9 +1487,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
         {nOk && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> Cria a <b>{ord(numero)} medição{tp}</b> como prevista; as notas e o protocolo entram na página dela.</p>}
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
-          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
-            {registrando ? "Registrando…" : "Registrar e abrir a medição"}
-          </button>
+          <Botao type="submit" tom="cheio" disabled={lendo} ocupado={registrando} gerundio="Registrando…">Registrar e abrir a medição</Botao>
         </div>
       </form>
       <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Contrato">

@@ -122,6 +122,21 @@ describe("Nova medição no kit (#925)", () => {
     expect(window.location.pathname).toBe("/obras/7/medicoes/99");
   });
 
+  it("enquanto registra, a janela fica presa, sem o X que não responderia, e o botão gira", async () => {
+    responder();
+    apiForm.mockReturnValue(new Promise(() => {}));
+    await abrir();
+    await formularioPronto();
+    preencher();
+    fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" }));
+    const janela = within(screen.getByRole("dialog"));
+    expect(janela.getByRole("button", { name: "Fechar" })).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Confirmar" }));
+    const gravando = janela.getByRole("button", { name: "Registrando…" });
+    expect([gravando.getAttribute("aria-busy"), !!gravando.querySelector(".k-girador")]).toEqual(["true", true]);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
+  });
+
   it("envio externo: os arquivos são obrigatórios e, escolhidos, aparecem com Trocar e Remover", async () => {
     responder();
     await abrir({ busca: { porta: "externo" } });

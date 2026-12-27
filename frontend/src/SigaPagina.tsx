@@ -278,7 +278,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   const topo = erroTopo;
 
   return (
-    <Janela titulo="Acompanhar processo" largura="media" formulario aoFechar={() => { if (!gravando) aoFechar(); }}
+    <Janela titulo="Acompanhar processo" largura="media" formulario presa={gravando} aoFechar={aoFechar}
       texto="Cole o link enviado pelo órgão. O processo é incluído na lista e lido automaticamente em seguida."
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar} disabled={gravando}>Cancelar</button>
