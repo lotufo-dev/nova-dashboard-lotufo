@@ -166,7 +166,7 @@ export function sigla(lotacao: string | null): string {
   return (lotacao ?? "").split("/")[0].trim();
 }
 
-const ehTransferencia = (m: Movimentacao) => /transfer/i.test(m.evento ?? "");
+const ehTransferencia = (m: Movimentacao) => /transfer/i.test(tituloDoEvento(m.evento));
 
 /** Quem fez / quem tem: na transferencia, quem passou (cadastro); nas demais, a pessoa e o setor atribuidos. */
 export function quemDaMovimentacao(m: Movimentacao): string {

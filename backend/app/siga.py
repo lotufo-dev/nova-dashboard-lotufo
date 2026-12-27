@@ -118,9 +118,19 @@ def _dias_uteis(desde: datetime.date, hoje: datetime.date) -> int:
     return dias
 
 
+def _titulo_do_evento(evento: str | None) -> str:
+    """O nome do evento, sem acento e em minusculas, sem o texto que o orgao escreve depois de "|" (`tituloDoEvento` em
+    siga.ts): "Despacho | a nota foi cancelada" e' um Despacho, e nao uma movimentacao cancelada."""
+    return _sem_acento((evento or "").split("|")[0]).strip()
+
+
+def _cancelada(evento: str | None) -> bool:
+    return "cancelad" in _titulo_do_evento(evento)
+
+
 def tipo_da_movimentacao(evento: str | None) -> str:
     """Tipo para os filtros do historico (#512): transferencia, recebimento, juntada, marcacao ou outras."""
-    texto = unicodedata.normalize("NFD", evento or "").encode("ascii", "ignore").decode().lower()
+    texto = _titulo_do_evento(evento)
     for tipo, raiz in (("transferencia", "transfer"), ("recebimento", "recebimento"), ("juntada", "juntada"),
                        ("marcacao", "marcacao")):
         if raiz in texto:
@@ -149,7 +159,7 @@ def _entrada_no_setor(validas: list[dict], setor: str) -> dict | None:
 
 
 def _marcacao_ou_anotacao(evento: str | None) -> bool:
-    texto = unicodedata.normalize("NFD", evento or "").encode("ascii", "ignore").decode().lower()
+    texto = _titulo_do_evento(evento)
     return "marcacao" in texto or "anotacao" in texto
 
 
@@ -182,17 +192,17 @@ def derivar(situacao: str | None, movimentacoes: list[dict], hoje: datetime.date
     O tempo parado (#840) conta da `ultima`, a mesma movimentacao que a coluna "Ultima movimentacao" mostra:
     `dias_sem_movimentacao` sao os dias uteis desde ela e `hoje` quantas dessas movimentacoes (fora Marcacao e
     Anotacao) sao de hoje. `dias_uteis` (desde a entrada no setor) continua so' como informacao."""
-    validas = sorted((m for m in movimentacoes if "cancelad" not in (m["evento"] or "").lower()),
+    validas = sorted((m for m in movimentacoes if not _cancelada(m["evento"])),
                      key=lambda m: m["data"])
     setor = _setor(situacao)
     caixa_entrada = "caixa de entrada" in (situacao or "").lower()
     recebimento = None
     entrada = _entrada_no_setor(validas, setor) if setor else None
     if caixa_entrada:
-        transferencias = [m for m in validas if "transfer" in (m["evento"] or "").lower()]
+        transferencias = [m for m in validas if tipo_da_movimentacao(m["evento"]) == "transferencia"]
         desde = entrada["data"] if entrada else (transferencias or validas or [{"data": None}])[-1]["data"]
     else:
-        recebimentos = [m for m in validas if "recebimento" in (m["evento"] or "").lower()
+        recebimentos = [m for m in validas if tipo_da_movimentacao(m["evento"]) == "recebimento"
                         and setor and _sigla(m["at_lotacao"]) == _sigla(setor)]
         recebimento = recebimentos[-1] if recebimentos else None
         desde = entrada["data"] if entrada else (validas[0]["data"] if validas else None)
@@ -230,7 +240,7 @@ def arquivado(situacao: str | None, movimentacoes: list[dict]) -> bool:
     andamentos = [m for m in movimentacoes if not _marcacao_ou_anotacao(m["evento"])]
     if not andamentos:
         return False
-    evento = _sem_acento(max(andamentos, key=lambda m: m["data"])["evento"]).strip()
+    evento = _titulo_do_evento(max(andamentos, key=lambda m: m["data"])["evento"])
     return evento.startswith("arquiv") and "cancelad" not in evento
 
 
@@ -244,7 +254,7 @@ def movimentacao_depois(movimentacoes: list[dict], encerrado_em: str) -> dict | 
     Anotacao e cancelada (a regua da #840). E' ela que devolve o processo ao quadro (#841)."""
     desde = _local(encerrado_em)
     depois = sorted((m for m in movimentacoes if m["data"] > desde and not _marcacao_ou_anotacao(m["evento"])
-                     and "cancelad" not in (m["evento"] or "").lower()), key=lambda m: m["data"])
+                     and not _cancelada(m["evento"])), key=lambda m: m["data"])
     return depois[0] if depois else None
 
 
@@ -1192,7 +1202,7 @@ def protocolo_novo_pendente(conn, medicao_ids) -> set[int]:
 def _ultimo_andamento(movimentacoes: list[dict]) -> str | None:
     """A data da movimentacao mais recente, fora Marcacao, Anotacao e cancelada (a regua da #840)."""
     datas = [m["data"] for m in movimentacoes
-             if not _marcacao_ou_anotacao(m["evento"]) and "cancelad" not in (m["evento"] or "").lower()]
+             if not _marcacao_ou_anotacao(m["evento"]) and not _cancelada(m["evento"])]
     return max(datas) if datas else None
 
 

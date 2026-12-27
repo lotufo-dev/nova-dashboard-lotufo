@@ -90,6 +90,19 @@ def test_dias_uteis_descontam_o_feriado_nacional():
     assert d["dias_uteis"] == 6
 
 
+@pytest.mark.parametrize("evento", [
+    "Despacho | devolver à empresa: a nota foi cancelada, apresentar outra", "Juntada | Anotação de Responsabilidade Técnica",
+    "Despacho | marcação da vistoria", "Despacho | recebimento da nota"])
+def test_o_texto_do_andamento_nao_muda_o_tipo_dele(evento):
+    """O que o orgao escreve depois da barra e' texto: cancelada, Marcacao e Anotacao sao o nome do evento."""
+    movs = [_mov("2026-10-05 10:00:00", "Recebimento", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano"),
+            _mov("2026-10-28 08:00:00", evento, at_lotacao="COFIN/ORGAO", at_pessoa="Sicrana")]
+    d = siga.derivar(SITUACAO_COFIN, movs, datetime.date(2026, 10, 28))
+    assert (d["hoje"], d["dias_sem_movimentacao"], d["com_quem"]) == (1, 0, "Fulano")
+    assert siga.movimentacao_depois(movs, "2026-10-20 12:00:00")["evento"] == evento
+    assert siga.tipo_da_movimentacao(evento) in ("outras", "juntada")
+
+
 def test_caixa_de_entrada_conta_desde_a_ultima_transferencia():
     situacao = "1º Volume - Caixa de Entrada [COFIN, [X]]"
     movs = [_mov("2026-10-01 08:00:00", "Cadastro", at_lotacao="PROTOC/ORGAO"),
@@ -1292,6 +1305,7 @@ def test_processo_de_medicao_recebida_e_encerrado_e_volta_se_a_medicao_deixar_de
     ("1º Volume - Aguardando Andamento [COFIN, [X]]", ["Arquivamento", "Arquivamento Cancelado"], None),
     # o volume anterior arquivado nao encerra o processo: vale o ultimo volume
     (SITUACAO_COFIN, ["Transferência", "Juntada | Termo de arquivamento"], None),
+    (SITUACAO_COFIN, ["Transferência", "Arquivamento | pedido cancelado pela empresa"], "arquivado"),
 ])
 def test_processo_arquivado_pelo_setor_ou_pela_ultima_movimentacao(conn, situacao, eventos, esperado):
     proc = [{"codigo": "ABC123", "numero": None, "nome": "Processo Alfa", "situacao": situacao,
