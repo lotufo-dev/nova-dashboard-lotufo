@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
-import { SEM_RESPOSTA_DO_REGISTRO } from "./arquivosKit";
+import { SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO } from "./arquivosKit";
 import { demorar, sairDaVista } from "./arquivosTeste";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
+import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
 import * as rota from "./rota";
 import { hojeLocal, mesAtualLocal } from "./tempo";
@@ -193,64 +194,152 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  describe("a resposta do registro que se perde", () => {
+  // o servidor gravava, a resposta se perdia, e o passo mandava conferir numa lista de antes; corrigido um campo, a tela dizia que a
+  // correcao tinha entrado, com o dado de antes no servidor
+  describe("a resposta que se perde", () => {
     const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
-    /** O pedido chega inteiro ao servidor e a resposta nao volta; `gravou` muda o que ele tem. */
-    const perde = (gravou: () => void = () => {}) => apiForm.mockImplementation(async (_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => {
-      aoProgresso({ enviados: 9, total: 9 }); gravou(); throw QUEDA; });
+    const SHA: Record<string, string> = { "%PDF": "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027", PK: "fcab7fcc2b4cffd9bb45003bfc2e468a04ef6f77ca8200a7341f027631584d25" };
+    const XLSX = new File(["PK"], "planilha.xlsx"), PDF = new File(["%PDF"], "laudo.pdf", { type: "application/pdf" });
+    const ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); ir.mockClear(); });
+    afterEach(() => { vi.useRealTimers(); });
 
-    it("envio externo registrado: o passo mostra o envio, com a confirmação e o Desfazer, sem mandar conferir", async () => {
-      let atual = detalhe();
-      servidor(() => atual);
-      perde(() => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); });
-      passo();
-      fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
-      const aviso = (await screen.findByText("Envio registrado.")).closest<HTMLElement>(".k-toast")!;
-      expect(within(aviso).getByRole("button", { name: "Desfazer" })).toBeTruthy();
-      expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
-      expect(screen.queryByRole("alert")).toBeNull();
-    });
-
-    it("envio externo que não entrou: pede para conferir o registro, e não um arquivo que não foi", async () => {
-      servidor(() => detalhe());
-      perde();
-      passo();
-      const form = await screen.findByRole("region", { name: "Registrar envio externo" });
-      fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
-      expect((await within(form).findByRole("alert")).textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
-      expect(within(form).getByRole("button", { name: "Registrar envio externo" }).getAttribute("aria-busy")).toBeNull();
-    });
-
-    it("revisão registrada: a caixa fecha com a confirmação, e as versões mostram a nova", async () => {
-      let atual = detalhe({}, { carta_montada: true });
-      servidor(() => atual);
-      perde(() => { atual = detalhe({ planilhas: [V1, V2] }, { carta_montada: true }); });
-      passo();
+    /** Grava o que recebe; a primeira resposta se perde, com o servidor `fora` depois dela; as seguintes, `depois` diz. */
+    function guarda(det: DetalhePlanilha, depois: () => unknown = () => ({})) {
+      const s = { fora: false, pedidos: 0, det, reajuste: null as { valor: number } | null };
+      const responder = () => { s.pedidos += 1; if (s.pedidos === 1) { s.fora = true; throw QUEDA; } return depois(); };
+      const mudar = (extra: Partial<DetalhePlanilha>, envio: Partial<DetalhePlanilha["envio_planilha"]> = {}) => { s.det = { ...s.det, ...extra, envio_planilha: { ...s.det.envio_planilha, ...envio } }; };
+      api.mockImplementation(async (url: string) => {
+        if (s.fora) throw QUEDA;
+        const removida = /pecas\/(\d+)\/remover$/.exec(url);
+        if (removida) { mudar({}, { pecas: s.det.envio_planilha.pecas.filter(p => p.id !== Number(removida[1])) }); return responder(); }
+        if (url === "/api/medicoes/5") return s.det;
+        if (url === "/api/medicoes/77") return { ...detalhe(), planilhas: [{ ...V1, valor_pedido_centavos: s.reajuste!.valor, sha256_planilha: SHA.PK }] };
+        return url !== "/api/contratos/9/medicoes" ? [] : [{ id: 70, numero: 3, tipo: "reajuste", competencia: "2026-07", estado: "planilha_gerada" },
+          ...(s.reajuste ? [{ id: 77, numero: 4, tipo: "reajuste", competencia: "2026-08", estado: "planilha_gerada" }] : [])];
+      });
+      apiForm.mockImplementation(async (url: string, fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => {
+        if (s.fora) throw QUEDA;
+        aoProgresso({ enviados: 9, total: 9 });
+        const texto = (k: string) => String(fd.get(k) ?? ""), centavos = Number(texto("valor").replace(/\D/g, "")), jaGravou = s.pedidos > 0;
+        if (jaGravou && !url.endsWith("/anexos-fora")) return responder();
+        if (url.endsWith("/envio-externo")) mudar({ ...ENVIADA }, { envios: [externo(1, { enviado_em: texto("enviado_em"), meio: texto("meio"), numero_protocolo: texto("numero_protocolo") || null })] });
+        else if (url.endsWith("/planilhas")) mudar({ planilhas: [V1, { ...V2, motivo: texto("motivo"), valor_pedido_centavos: centavos, sha256: null, sha256_planilha: SHA.PK }] });
+        else if (url.endsWith("/reajuste-atrasado")) s.reajuste = { valor: centavos };
+        else if (url.endsWith("/pecas")) mudar({}, { pecas: [...s.det.envio_planilha.pecas, { id: 9, tipo: texto("tipo"), nome: PDF.name, tamanho: PDF.size, sha256: SHA["%PDF"] }] as never });
+        else mudar({ anexos_fora: [{ id: 7, tipo: "carta", nome: PDF.name, tamanho: PDF.size, criado_em: "2026-09-03 12:00:00", usuario: null }] });
+        return responder();
+      });
+      return s;
+    }
+    const LAUDO = { tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false } as never;
+    const enviada = { ...M, estado: "planilha_enviada" } as Medicao;
+    const clicar = (nome: string) => act(async () => { fireEvent.click(screen.getAllByRole("button", { name: nome }).at(-1)!); });
+    const mudarCampo = (rotulo: RegExp, value: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value } });
+    const escolher = (dentro: ParentNode, f: File) => act(async () => { fireEvent.change(dentro.querySelector("input[type=file]")!, { target: { files: [f] } }); });
+    const segundo = () => act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+    const alerta = () => screen.queryByRole("alert")?.textContent ?? "";
+    async function preencherRevisao() {
       fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
-      const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
-      fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: V2.motivo } });
-      fireEvent.change(form.querySelector("input[type=file]")!, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
-      fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
-      expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição.")).toBeTruthy();
-      expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
-      expect(screen.queryByRole("region", { name: "Registrar revisão Versão 2" })).toBeNull();
+      mudarCampo(/Motivo/, "Fiscal pediu a retirada do item 3.2");
+      await escolher(screen.getByRole("region", { name: "Registrar revisão Versão 2" }), XLSX);
+    }
+    async function preencherReajuste() {
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar reajuste atrasado" }));
+      mudarCampo(/Valor do reajuste/, "1.234,56");
+      await escolher(screen.getByRole("region", { name: "Registrar reajuste atrasado" }), XLSX);
+    }
+
+    type Caso = [string, { det: () => DetalhePlanilha; m?: Medicao; agir: () => Promise<unknown>; naoSabe: string; feito: string; desfazer?: boolean; fecha?: string }];
+    const CASOS: Caso[] = [
+      ["o envio externo", { det: () => detalhe(), agir: async () => { await screen.findByRole("region", { name: "Registrar envio externo" }); await clicar("Registrar envio externo"); },
+        naoSabe: SEM_RESPOSTA_DO_REGISTRO, feito: "Envio registrado.", desfazer: true, fecha: "Registrar envio externo" }],
+      ["a revisão", { det: () => detalhe({}, { carta_montada: true }), agir: async () => { await preencherRevisao(); await clicar("Registrar revisão"); }, naoSabe: SEM_RESPOSTA_DO_ENVIO,
+        feito: "Revisão registrada: Versão 2 da 4ª medição.", fecha: "Registrar revisão Versão 2" }],
+      ["o reajuste atrasado", { det: () => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }), m: enviada, agir: async () => { await preencherReajuste(); await clicar("Registrar reajuste"); },
+        naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Reajuste da 4ª medição registrado." }],
+      ["anexar o documento", { det: () => detalhe({}, { pecas_do_orgao: [LAUDO] }), agir: async () => { fireEvent.click(await screen.findByRole("button", { name: "Anexar Laudo dos ensaios" }));
+        await escolher(document.querySelector("input[accept='.xlsx,application/pdf']")!.parentElement!, PDF); }, naoSabe: `laudo.pdf${SEM_RESPOSTA_DO_ENVIO}`, feito: "Documento anexado." }],
+      ["remover o documento", { det: () => detalhe({}, { pecas_do_orgao: [LAUDO], pecas: [{ id: 9, tipo: "laudo", nome: "laudo.pdf", tamanho: 4 }] as never }),
+        agir: async () => { await screen.findByRole("button", { name: "Remover laudo.pdf" }); await clicar("Remover laudo.pdf"); },
+        naoSabe: "Não foi possível confirmar se o documento foi removido. Sem conexão com o servidor.", feito: "Documento removido." }],
+      ["o anexo do passo não feito", { det: () => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] }), m: { ...M, estado: "espelho_gerado" } as Medicao,
+        agir: async () => { fireEvent.click(await screen.findByRole("button", { name: "Anexar carta" })); await escolher(document.body, PDF); }, naoSabe: `laudo.pdf${SEM_RESPOSTA_DO_ENVIO}`, feito: "Carta anexada." }],
+    ];
+    it.each(CASOS)("%s: sem servidor, diz que não sabe; com ele de volta, termina como sempre", async (_nome, { det, m = M, agir, naoSabe, feito, desfazer, fecha }) => {
+      const s = guarda(det()), aoMudar = vi.fn();
+      passo({ m, aoMudar });
+      await agir();
+      const recusa = document.querySelector('[data-estado="erro"] .k-anexo-arquivo__texto')?.textContent ?? alerta();
+      expect([recusa, aoMudar.mock.calls.length]).toEqual([naoSabe, 0]);
+      s.fora = false;
+      await segundo();
+      const aviso = (await screen.findByText(feito)).closest<HTMLElement>(".k-toast")!;
+      expect(!!within(aviso).queryByRole("button", { name: "Desfazer" })).toBe(!!desfazer);
+      expect([alerta(), fecha && screen.queryByRole("region", { name: fecha })]).toEqual(["", fecha && null]);
+    }, 10_000);
+
+    it.each<Caso>(CASOS.slice(0, 3))("%s: com o servidor de pé, confirma na hora, sem mandar conferir", async (_nome, { det, m = M, agir, feito }) => {
+      const s = guarda(det());
+      Object.defineProperty(s, "fora", { get: () => false, set: () => {} });
+      passo({ m });
+      await agir();
+      expect(await screen.findByText(feito)).toBeTruthy();
+      expect([alerta(), s.pedidos]).toEqual(["", 1]);
     });
 
-    it("reajuste atrasado registrado: segue para a página dele", async () => {
-      const lista: object[] = [{ id: 5, numero: 4, tipo: "execucao", competencia: "2026-08", estado: "planilha_enviada" },
-        { id: 70, numero: 3, tipo: "reajuste", competencia: "2026-07", estado: "planilha_gerada" }];
-      servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }), { "/api/contratos/9/medicoes": lista });
-      perde(() => { lista.push({ id: 77, numero: 4, tipo: "reajuste", competencia: "2026-08", estado: "planilha_gerada" }); });
-      const ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
-      passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
-      fireEvent.click(await screen.findByRole("button", { name: "Registrar reajuste atrasado" }));
-      const form = screen.getByRole("region", { name: "Registrar reajuste atrasado" });
-      fireEvent.change(within(form).getByLabelText(/Valor do reajuste/), { target: { value: "1.234,56" } });
-      fireEvent.change(form.querySelector("input[type=file]")!, { target: { files: [new File(["PK"], "reajuste.xlsx")] } });
-      fireEvent.click(within(form).getByRole("button", { name: "Registrar reajuste" }));
-      await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }));
-      expect(screen.queryByRole("alert")).toBeNull();
-      ir.mockRestore();
+    it("o reajuste atrasado que entrou leva à página dele; quem já fechou o formulário só lê que entrou", async () => {
+      for (const fechou of [false, true]) {
+        ir.mockClear();
+        const s = guarda(detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+        passo({ m: enviada });
+        await preencherReajuste();
+        await clicar("Registrar reajuste");
+        if (fechou) await clicar("Cancelar");
+        s.fora = false;
+        await segundo();
+        expect(await screen.findByText("Reajuste da 4ª medição registrado.")).toBeTruthy();
+        expect(ir.mock.calls).toEqual(fechou ? [] : [[{ tela: "medicao", obra: 9, id: 77 }]]);
+        cleanup();
+      }
+    });
+
+    it("o reajuste que já existia, com outro valor, não é o que se mandou", async () => {
+      const s = guarda(detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+      passo({ m: enviada });
+      await preencherReajuste();
+      await clicar("Registrar reajuste");
+      s.reajuste = { valor: 999 };
+      s.fora = false;
+      await segundo();
+      expect([ir.mock.calls, alerta()]).toEqual([[], SEM_RESPOSTA_DO_ENVIO]);
+    });
+
+    it.each([
+      ["o envio externo", CASOS[0][1], () => mudarCampo(/Data do envio/, "2026-09-01"), "Registrar envio externo", "A versão 1 da planilha/carta já foi enviada"],
+      ["o reajuste atrasado", CASOS[2][1], () => mudarCampo(/Valor do reajuste/, "9.999,99"), "Registrar reajuste", "Reajuste da medição 4 já está com planilha própria"],
+    ] as const)("%s: corrigir um campo e registrar de novo vai de verdade; recusado, diz que a primeira tentativa entrou", async (_nome, caso, corrigir, botao, recusa) => {
+      const s = guarda(caso.det(), () => { throw new ApiErro(422, recusa); });
+      passo({ m: "m" in caso ? caso.m : M });
+      await caso.agir();
+      s.fora = false;
+      corrigir();
+      await clicar(botao);
+      expect([alerta(), s.pedidos]).toEqual([`${recusa}. ${JA_ENTROU}`, 2]);
+      expect(screen.queryByText(caso.feito)).toBeNull();
+      expect(ir).not.toHaveBeenCalled();
+    });
+
+    it("a revisão: corrigir o valor e registrar de novo leva o valor corrigido", async () => {
+      const s = guarda(detalhe({}, { carta_montada: true }), () => ({ versao: 3 }));
+      passo();
+      await preencherRevisao();
+      await clicar("Registrar revisão");
+      s.fora = false;
+      mudarCampo(/Valor solicitado/, "11.000,00");
+      await clicar("Registrar revisão");
+      expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("valor"))).toEqual(["12.345,67", "11.000,00"]);
+      expect(await screen.findByText(/^Revisão registrada: /)).toBeTruthy();
     });
   });
 
@@ -591,29 +680,6 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
-  it("a resposta se perde com o arquivo já entregue: a ficha pede para conferir, e a lista relida mostra o documento que entrou", async () => {
-    let entrou = false;
-    servidor(() => detalhe({}, { pecas_do_orgao: [{ tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }],
-      pecas: entrou ? [{ id: 9, tipo: "laudo", nome: "laudo.pdf", tamanho: 2_000, criado_em: "2026-09-04 09:00:00" } as never] : [] }));
-    const envio = envioNaMao();
-    const leituras = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/5").length;
-    const { container } = passo();
-    fireEvent.click(await screen.findByRole("button", { name: "Anexar Laudo dos ensaios" }));
-    fireEvent.change(container.querySelector("input[type=file][accept='.xlsx,application/pdf']")!, { target: { files: [new File(["%PDF"], "laudo.pdf", { type: "application/pdf" })] } });
-    const antes = leituras();
-    envio.andar(40);
-    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));       // caiu no meio: não entrou, nada a reler
-    expect(screen.getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
-    expect(leituras()).toBe(antes);
-    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
-    envio.andar(100);
-    entrou = true;
-    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));
-    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
-    expect(await screen.findByRole("button", { name: "Remover laudo.pdf" })).toBeTruthy();
-    expect(screen.queryByText("Documento anexado.")).toBeNull();
-  });
-
   it("envio iniciado e não concluído: avisa a página, mostra o aviso e abre a liberação", async () => {
     servidor(() => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }));
     const aoEnvioReservado = vi.fn();
@@ -884,12 +950,16 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("a conexão cai e outra pessoa removeu o documento: nada pendente não vira “enviado”", async () => {
+  it("a conexão cai e outra pessoa removeu o documento: não se sabe se tinha ido, e nem “enviado” nem “não saiu” se diz", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const removido = enviadaPeloSistema({ disponivel: false, documentos: [] });
     removido.envio_planilha.pecas = [];
-    const janela = await conexaoCai(removido);
-    expect((await within(janela).findByRole("alert")).textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
-    expect(screen.queryByText("Complemento enviado ao órgão.")).toBeNull();
+    try {
+      const janela = await conexaoCai(removido);
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(within(janela).getByRole("alert").textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
+      expect(screen.queryByText("Complemento enviado ao órgão.")).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("sem documento novo, ou para quem só consulta, não há Enviar complemento", async () => {
@@ -1007,12 +1077,27 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
   });
 
-  it("a conexão cai e a medição não diz que saiu: pede para conferir os Enviados, sem afirmar que não saiu", async () => {
-    const { janela, envio } = await enviando();
-    await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
-    expect((await within(janela).findByRole("alert")).textContent)
-      .toBe("A conexão caiu antes da resposta do servidor: o e-mail pode ter saído. Confira a caixa de Enviados do Outlook antes de enviar novamente.");
-    expect(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" })).toBeTruthy();
+  // mandava olhar o Outlook com o servidor ali para dizer
+  it.each([
+    ["não saiu", detalhe(), 3000, /o e-mail não saiu\. Tente novamente\./],
+    ["ficou reservado", detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }), 121_000, /o e-mail pode ter saído\. Confira a caixa de Enviados/],
+  ])("a conexão cai e o servidor diz que o e-mail %s: a janela espera por ele, e só então diz", async (_caso, depois, prazo, motivo) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const det = { atual: detalhe() };
+      const { janela, envio } = await enviando(det);
+      det.atual = depois;
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();
+      expect(within(janela).queryByRole("alert")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(prazo));
+      expect(within(janela).getByRole("alert").textContent).toMatch(motivo);
+      expect(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" })).toBeTruthy();
+      det.atual = SAIU();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText("Planilha enviada ao órgão.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("o envio incerto do servidor relê o passo, que mostra o envio retido", async () => {
@@ -1169,26 +1254,12 @@ describe("Passo Planilha e carta: não feito pelo sistema", () => {
     await demorar();
     expect(screen.getByRole("progressbar", { name: "Envio de planilha.xlsx" })).toBeTruthy();
     expect(screen.getByText(/^Enviando… 30% de 100\sKB$/)).toBeTruthy();
-    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));
+    await envio.fim(new ApiErro(422, "A planilha não abre"));
     fireEvent.click(screen.getByRole("button", { name: "Anexar carta" }));          // abre a escolha e desiste
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
     await envio.fim({ id: 7 });
     expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("tipo"))).toEqual(["planilha", "planilha"]);
     expect(await screen.findByText("Planilha anexada.")).toBeTruthy();
-  });
-
-  it("a resposta se perde com o arquivo já entregue: a lista relida mostra o anexo que entrou", async () => {
-    let atual = detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] });
-    servidor(() => atual);
-    const envio = envioNaMao();
-    passo({ m: ESPELHO });
-    fireEvent.click(await screen.findByRole("button", { name: "Anexar carta" }));
-    fireEvent.change(screen.getByLabelText("Escolher o arquivo do anexo"), { target: { files: [new File(["%PDF"], "carta.pdf", { type: "application/pdf" })] } });
-    envio.andar(100);
-    atual = { ...atual, anexos_fora: [ANEXO] };
-    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));
-    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
-    expect(await screen.findByRole("link", { name: "carta.pdf" })).toBeTruthy();
   });
 
   it("quem só consulta vê os anexos sem os botões; medição sem nada a anexar mostra o traço", async () => {
