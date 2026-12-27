@@ -235,11 +235,11 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
   );
 }
 /** #1078 (`medicao_planilhas._conferir_reajuste`): o reajuste digitado diferente do calculado da data-base pede a
- *  justificativa. Devolve o calculado quando pede; senao null. */
+ *  justificativa. Devolve o calculado quando pede; senao null. O zero e' "nao tem reajuste": nada se registra. */
 function justificativaDoReajuste(sug: SugestaoReajuste | null, valor: Reajuste): number | null {
   const centavos = valorComSinal(valor.valor);
   const b = sug?.bases.find(x => x.data_base_mes === valor.dataBase);
-  return centavos !== null && b?.valor_centavos != null && centavos !== b.valor_centavos ? b.valor_centavos : null;
+  return centavos && b?.valor_centavos != null && centavos !== b.valor_centavos ? b.valor_centavos : null;
 }
 /** "1.234,56" ou "-1.234,56" -> centavos com sinal; vazio -> null. */
 function valorComSinal(t: string): number | null {
@@ -492,7 +492,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : daSugestao ? sug!.acumulado_anterior_centavos : null;
   const saldo = confDoNumero ? confDoNumero.saldo_centavos : daSugestao ? sug!.saldo_centavos : null;
   const pedido = centavosDoTexto(s.valor);
-  const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
+  // zero e' "nao tem": como o campo vazio, nao registra a medicao de reajuste
+  const reajuste = (comReajuste && valorComSinal(s.reajuste.valor)) || null;
   const comEnvio = envioNaObra && porta === "externo";
   const cartaOpcional = porta === "registrar";
   // #953 (Q4): no Protocolar a carta nao se anexa: o sistema a monta (ou, sem texto cadastrado, ela se anexa) no passo

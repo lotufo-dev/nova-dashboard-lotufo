@@ -420,6 +420,20 @@ describe("Nova medição no kit (#925)", () => {
     expect(enviado().get("reajuste_data_base")).toBe("2025-01");
   });
 
+  it("zero no reajuste é o mesmo que vazio: nenhuma medição de reajuste, nem justificativa", async () => {
+    responder({ reajuste: { ...SEM_REAJUSTE, data_base_mes: "2024-06", bases: [base("2024-06", 3000001)] } });
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    preencher("1.300.000,00");
+    fireEvent.change(doReajuste(), { target: { value: "0,00" } });
+    expect(screen.getByText("Sem valor, a medição de reajuste não é registrada agora.")).toBeTruthy();
+    expect(screen.queryByLabelText("Justificativa do valor")).toBeNull();
+    expect(texto(screen.getByRole("heading", { level: 1 }))).not.toContain("reajuste");
+    await registrar();
+    expect([...enviado().keys()].filter(k => k.startsWith("reajuste"))).toEqual([]);
+  });
+
   it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
     for (const tipo of ["execucao", "projeto"]) {
       responder({ sug: { ...SUG, tipo } });
