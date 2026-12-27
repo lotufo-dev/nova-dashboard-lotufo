@@ -85,6 +85,20 @@ def test_obra_pela_sigla_com_ou_sem_hifen_e_pelo_instrumento(client, cenario):
         assert [o["id"] for o in _q(client, q)["obras"]["itens"]] == [cenario["mt"]], q
 
 
+@pytest.mark.parametrize("traco", ["·", "–", "—", "-", "|"])
+def test_nome_colado_como_a_tela_escreve_acha_a_obra_e_a_medicao(client, cenario, traco):
+    """O titulo da pagina da obra e o da medicao levam o ponto do meio, que era lido como uma palavra a achar."""
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("UPDATE contratos SET numero_curto='900/2025', nome_exibicao='Rodovia MT-388' WHERE id=?", (cenario["mt"],))
+    conn.close()
+    _entrar(client, "engenharia")
+    assert [o["id"] for o in _q(client, f"900/2025 {traco} Rodovia MT-388")["obras"]["itens"]] == [cenario["mt"]]
+    r = _q(client, f"15ª Medição {traco} 900/2025 {traco} Rodovia MT-388")
+    assert cenario["m15"] in [m["id"] for m in r["medicoes"]["itens"]]
+    assert _q(client, traco)["obras"]["total"] == 0
+
+
 def test_so_o_numero_nao_acha_obra_pelo_instrumento(client, cenario):
     _entrar(client, "engenharia")
     assert _q(client, "15")["obras"]["total"] == 0              # "915/2022" nao e' a 15ª
