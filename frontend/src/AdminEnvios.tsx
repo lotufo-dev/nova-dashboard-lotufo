@@ -206,7 +206,7 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
             }
             return (
               <tr key={e.id} className="k-tabela__linha k-tabela__linha--clicavel" tabIndex={0} aria-label={`${nomeTipo(e.tipo)}, ${quando(e)}: ver os detalhes`}
-                onClick={() => setAberto(e.id)} onKeyDown={ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setAberto(e.id); } }}>
+                onClick={() => setAberto(e.id)} onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setAberto(e.id); } }}>
                 <td className="k-tabela__curta" data-rotulo="Data e hora"><DataDupla e={e} /></td>
                 <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}{e.falha && <Sub><SeloP tom="ruim">Não enviado</SeloP></Sub>}</td>
                 <td data-rotulo="Obra e medição" onClick={soOLink}><ObraEMedicao e={e} ir={ir} /></td>

@@ -769,6 +769,19 @@ describe("Administração > Envios", () => {
     expect(within(janela).getByRole("link", { name: "Medição 3" }).getAttribute("href")).toBe("/obras/7/medicoes/70#passo-5");
   });
 
+  it("pelo teclado, o Enter no link de dentro fica com o link; na linha, abre os detalhes", async () => {
+    servir({ "/api/admin/envios": resposta });
+    abrir("envios", { tipo: "nota" });
+    const linha = await screen.findByRole("row", { name: /Envio da nota, .*: ver os detalhes/ });
+    for (const nome of [OBRA.obra_numero, "Medição 3"]) {
+      // falso quer dizer que alguem cancelou o Enter, e o navegador nao seguiria o link
+      expect(fireEvent.keyDown(within(linha).getByRole("link", { name: nome }), { key: "Enter" })).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    fireEvent.keyDown(linha, { key: "Enter" });
+    expect(screen.getByRole("dialog", { name: "Detalhes do envio" })).toBeTruthy();
+  });
+
   it("o e-mail que não saiu leva o selo e, nos detalhes, o motivo; não conta como enviado", async () => {
     const falha = envio("f1", { tipo: "certidao", assunto: "Certidões a renovar", conta: "Engenharia", para: [], lista_anexos: [], anexos: 0,
                                 contrato_id: null, obra: null, obra_numero: null, medicoes: [],
