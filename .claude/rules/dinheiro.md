@@ -60,10 +60,11 @@ Os termos (pedido, aprovado, faturado, medido, cota, valor cheio, vínculo) est�
 - **Recebimento** vem da baixa no RM; à mão, só o administrador, com motivo (`docs/adr/0006`).
 - **O servidor valida** a transição de estado e o valor; a tela só reflete.
 - **Data digitada** passa por `tempo.conferir_data_digitada`: recusa a futura, a de ano impossível (o campo do navegador lê
-  "26" como o ano 26) e a anterior ao fato que a antecede. O envio da nota e o recebimento à mão contam da emissão mais
-  antiga entre todas as notas da medição, a cancelada inclusive (`medicoes.primeiro_envio_da_nota`): o envio pode ter sido
-  o da nota refeita. Contam do início do período quando não há nota, quando a emissão foi digitada à mão (o dia errado nela
-  barraria a data certa) e em obra de consórcio, onde a nota da empresa pode sair depois de o órgão pagar
-  (`docs/adr/0006`). Do início do período contam também a própria emissão digitada, o protocolo da correção e os da linha
-  nova da carga. A planilha/carta e o boletim de antes dele só avisam, na tela e no relatório da carga e da correção.
+  "26" como o ano 26) e a anterior ao fato que a antecede. O envio da nota conta da emissão mais antiga entre todas as
+  notas da medição, a cancelada inclusive (`medicoes.primeiro_envio_da_nota`): pode ter sido o da nota depois refeita. O
+  recebimento à mão conta da nota ligada hoje, e não da antiga (`medicoes.limite_do_recebimento`, `docs/adr/0006`); sem
+  ela, do mesmo limite do envio. O envio conta do início do período quando não há nota, quando a emissão foi digitada à mão
+  (o dia errado nela barraria a data certa) e em obra de consórcio, onde a nota da empresa pode sair depois de o órgão
+  pagar. Do início do período contam também a própria emissão digitada, o protocolo da correção e os da linha nova da
+  carga. A planilha/carta e o boletim de antes dele só avisam, na tela e no relatório da carga e da correção.
 - Teste de dinheiro leva caso de centavo ímpar e de rateio com resíduo.

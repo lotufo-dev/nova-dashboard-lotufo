@@ -349,7 +349,7 @@ def estado(medicao_id: ID, dados: EstadoIn,
         if dados.estado == "recebida":
             # aqui, e nao so' em `mudar_estado`: a medicao da carga nao tem a data da nota, e o registro nao se desfaz
             m = medicoes.detalhe(conn, medicao_id)
-            tempo.conferir_data_digitada(dados.data, "A data do recebimento", desde=medicoes.primeiro_envio_da_nota(conn, m))
+            tempo.conferir_data_digitada(dados.data, "A data do recebimento", desde=medicoes.limite_do_recebimento(conn, m))
         medicoes.mudar_estado(conn, usuario["id"], medicao_id, dados.estado, motivo,
                               dados.data.isoformat() if dados.data else None,
                               origem="manual" if dados.estado == "recebida" else None, estado_visto=dados.estado_visto)

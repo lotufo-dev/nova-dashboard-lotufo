@@ -763,7 +763,7 @@ def _estado(conn, uid, m, op, fonte):
         raise ValueError(f"o estado {novo} não tem data")
     if data is not None:
         tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data", desde=(
-            medicoes.primeiro_envio_da_nota(conn, m) if novo == "recebida" else medicoes.inicio_do_periodo(m)))
+            medicoes.limite_do_recebimento(conn, m) if novo == "recebida" else medicoes.inicio_do_periodo(m)))
     medicoes.mudar_estado(conn, uid, m["id"], novo, _texto(op, "motivo") or fonte, data=data, origem=ORIGEM)
     return []
 

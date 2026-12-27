@@ -1361,6 +1361,20 @@ def notas_que_o_orgao_paga(conn, m) -> tuple[bool, list]:
         (m["id"], e["coligada_rm"])).fetchall()
 
 
+def emissao_da_nota_paga(conn, m) -> tuple[bool, str | None]:
+    """(a obra e' de consorcio, a emissao de hoje da nota ligada que o orgao paga; com mais de uma, a mais nova)."""
+    consorcio, pagas = notas_que_o_orgao_paga(conn, m)
+    return consorcio, max((n["emissao"] for n in pagas if n["emissao"]), default=None)
+
+
+def limite_do_recebimento(conn, m) -> tuple[str, str]:
+    """(dia ISO, frase): antes dele o recebimento registrado a' mao nao pode ter sido (docs/adr/0006). Vale a nota LIGADA, e nao a
+    da cancelada que ela refez, tambem na medicao da carga, sem a data da nota guardada. Sem ela (em consorcio, sem a fatura
+    dele), o de `primeiro_envio_da_nota`."""
+    paga = emissao_da_nota_paga(conn, m)[1]
+    return (paga, "à emissão da nota") if paga else primeiro_envio_da_nota(conn, m)
+
+
 def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
     """A emissao que barra o recebimento em `data` (o pagamento nao vem antes da nota que ele paga): (emissao, "NF" ou
     "nota"), ou None. A comparacao e' com a emissao de hoje das notas que o orgao paga, e nao com o marco gravado na
@@ -1370,8 +1384,7 @@ def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
     marco, nome = (m["nf_emitida_em"], "NF") if m["nf_emitida_em"] else (m["nota_emitida_em"], "nota")
     if not marco:
         return None
-    consorcio, pagas = notas_que_o_orgao_paga(conn, m)
-    paga = max((n["emissao"] for n in pagas if n["emissao"]), default=None)
+    consorcio, paga = emissao_da_nota_paga(conn, m)
     if paga is None and consorcio:
         return None
     marco = paga or marco

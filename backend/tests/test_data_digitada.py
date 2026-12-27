@@ -230,11 +230,24 @@ def test_recebimento_a_mao_recusa_a_data_impossivel_na_medicao_sem_a_data_da_not
     c.close()
 
 
-def test_recebimento_a_mao_nao_vem_antes_da_nota_mais_antiga(client_admin):
-    """O pagamento pode ser o da nota depois refeita: conta a emissao mais antiga, e nao a da ativa."""
+def test_recebimento_a_mao_nao_vem_antes_da_nota_que_esta_ligada(client_admin):
+    """docs/adr/0006: na nota cancelada e refeita vale a emissao da que esta' ligada, tambem na medicao da carga, sem a data da
+    nota guardada: o registro nao se desfaz, e o dia entre as duas notas seria o de um pagamento que ainda nao era devido."""
     mid, c = _protocolada_sem_a_data_da_nota(client_admin)
     _nota(c, mid, 987, "2026-08-05", situacao="cancelada", desfeita="2026-09-12 10:00:00")
     _nota(c, mid, 990, "2026-09-12")
+    for dia in ("2026-08-04", "2026-08-05", "2026-09-11"):
+        r = _receber(client_admin, mid, dia)
+        assert r.status_code == 422 and "é anterior à emissão da nota (12/09/2026): confira a data" in r.json()["detail"], r.text
+        assert _estado_e_data(c, mid) == ("protocolada", None)
+    assert _receber(client_admin, mid, "2026-09-12").status_code == 200
+    c.close()
+
+
+def test_recebimento_a_mao_sem_nota_ligada_conta_da_que_ja_teve(client_admin):
+    """A nota cancelada e a nova ainda nao ligada: do pagamento so' se sabe que nao veio antes da primeira."""
+    mid, c = _protocolada_sem_a_data_da_nota(client_admin)
+    _nota(c, mid, 987, "2026-08-05", situacao="cancelada", desfeita="2026-09-12 10:00:00")
     r = _receber(client_admin, mid, "2026-08-04")
     assert r.status_code == 422 and "anterior à emissão da nota (05/08/2026)" in r.json()["detail"], r.text
     assert _receber(client_admin, mid, "2026-08-05").status_code == 200
@@ -411,6 +424,12 @@ def test_correcao_recusa_o_recebimento_em_lote_com_o_ano_velho(cenario):  # noqa
     assert "é anterior ao início do período da medição (01/06/2025)" in _erro_da_correcao(c, uid, sem_nota, data="2024-09-01", **recebida)
     assert "é anterior à emissão da nota (01/07/2025)" in _erro_da_correcao(c, uid, com_nota, data="2025-06-30", **recebida)
     assert _estado_no_banco(c, sem_nota) == _estado_no_banco(c, com_nota) == "protocolada"
+    # refeita a nota, o limite e' o da que esta' ligada, como na tela
+    c.execute("UPDATE nf_alocacoes SET desfeita_em='2025-07-20 10:00:00' WHERE medicao_id=?", (com_nota,))
+    refeita = _nota_do_rm(c, 503)
+    c.execute("UPDATE notas_fiscais SET emissao='2025-07-20' WHERE id=?", (refeita,))
+    _ligar(c, com_nota, refeita)
+    assert "é anterior à emissão da nota (20/07/2025)" in _erro_da_correcao(c, uid, com_nota, data="2025-07-19", **recebida)
     assert _erro_da_correcao(c, uid, sem_nota, data="2025-09-01", **recebida) == ""
 
 
