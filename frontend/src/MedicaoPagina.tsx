@@ -136,6 +136,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [gravando, setGravando] = useState(false);
   const [relendo, setRelendo] = useState(false);
   const salvando = gravando || relendo;
+  // so' ate' o estado novo chegar (a primeira parte da releitura): os valores do alto ficam marcados como os de antes, e o
+  // passo aberto fica desligado depois do ato de uma janela, que ate' ali cobria a pagina. O ato do proprio passo nao o
+  // desliga: a nota seguinte ja' pode ser anexada
+  const [valorDeAntes, setValorDeAntes] = useState(false);
+  const passoDesligado = relendo && valorDeAntes;
   const [painelPedido, setPainel] = useState<Painel>(null);
   const [alvoRecebimento, setAlvoRecebimento] = useState<Medicao | null>(null);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
@@ -336,8 +341,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o que falta
   // nos outros. Na ordem da abertura: primeiro a medicao e o envio dela, que dizem o estado novo; em seguida o que completa a
   // pagina. Com tudo pedido junto, o estado novo levava o dobro do tempo para aparecer. Rejeita se a da medicao falhar.
-  const reler = async () => {
-    await Promise.all([carregar(), envios.carregar()]);
+  const reler = async (vale: () => boolean) => {
+    setValorDeAntes(true);
+    try { await Promise.all([carregar(), envios.carregar()]); } finally { if (vale()) setValorDeAntes(false); }
     setAtos(n => n + 1);
     await Promise.all([lerAvisos(), protocolos.carregar()]);
   };
@@ -345,9 +351,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // de antes, e o alto avisa.
   const recarregar = () => {
     const minha = ++releituraDoAto.current;
+    const vale = () => minha === releituraDoAto.current;
     setNaoRecarregou(false);
-    void reler().catch(() => { if (minha === releituraDoAto.current) setNaoRecarregou(true); })
-      .finally(() => { if (minha === releituraDoAto.current) setRelendo(false); });
+    void reler(vale).catch(() => { if (vale()) setNaoRecarregou(true); }).finally(() => { if (vale()) setRelendo(false); });
   };
   // Devolve se a GRAVACAO foi aceita, assim que o servidor confirma: a janela fecha ja', e a pagina se rele por tras, com os
   // botoes que gravam desligados ate' acabar. A confirmacao vai na mensagem flutuante; a recusa, perto de onde se agiu (na
@@ -736,7 +742,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           <span className="k-etapa k-etapa--faixa"><span className="k-etapa__passo">{nomeFaixa}</span>{seloFaixa}</span>
           {fimFaixa && <p className="k-apoio">{fimFaixa}</p>}
         </div>
-        <dl className="k-total">
+        <dl className="k-total" data-estado={valorDeAntes ? "relendo" : undefined} aria-busy={valorDeAntes || undefined}>
           <div className="k-total__linha">
             <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar("valor_protocolado_centavos"))}</dd>
             {doPar && <dd className="k-total__nota">{deProjeto ? "projeto" : "medição"} + reajuste</dd>}
@@ -934,7 +940,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     <div className="k-grade k-grade--principal">
       <section className="k-cartao k-grade__principal" aria-label="Passos">
         {abas}
-        <PainelDoPasso aberta={aberta} posicao={passos.indexOf(aberta)}>{corpoDoPasso}</PainelDoPasso>
+        <PainelDoPasso aberta={aberta} posicao={passos.indexOf(aberta)} desligado={passoDesligado}>{corpoDoPasso}</PainelDoPasso>
       </section>
       <aside className="k-grade__lado k-pilha k-pilha--6">{lado}{linhaDoTempo}</aside>
     </div>
@@ -952,7 +958,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
             aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
-            {(email, anexos) => grade(email, anexos ?? resumo)}
+            {(email, anexos) => grade(email, anexos ? <fieldset className="k-form__trava" disabled={passoDesligado}>{anexos}</fieldset> : resumo)}
           </EnvioNotaTa>
         ) : grade(corpo(aberta), resumo)}
       </div>
@@ -1087,8 +1093,8 @@ function EsqueletoDaMedicao() {
  *  dica do passo fechado, que abre por baixo, e a roda do mouse ou a busca da pagina subiam os nomes para fora da vista
  *  (06/12/2026). A conta usa a borda do ultimo passo, nao o scrollWidth, que contaria a dica. */
 /** O corpo do passo aberto (#1009): o passo que vem depois entra pela direita, o de antes pela esquerda
- *  ([data-direcao], kit.css). Ao abrir a pagina, parado. */
-function PainelDoPasso({ aberta, posicao, children }: { aberta: number; posicao: number; children: ReactNode }) {
+ *  ([data-direcao], kit.css). Ao abrir a pagina, parado. `desligado`: nada nele age (a trava do kit). */
+function PainelDoPasso({ aberta, posicao, desligado, children }: { aberta: number; posicao: number; desligado: boolean; children: ReactNode }) {
   const direcao = useDirecao(posicao);
   const atual = useRef<HTMLDivElement>(null);
   const saindo = useRef<HTMLDivElement>(null);
@@ -1098,7 +1104,9 @@ function PainelDoPasso({ aberta, posicao, children }: { aberta: number; posicao:
     <div className="k-passos__palco">
       <div key={aberta} ref={atual} className="k-passos__painel k-pilha k-pilha--6" id="corpo-passo" role="tabpanel" aria-label={PASSOS[aberta - 1]}
         data-direcao={direcao}>
-        <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{children}</div>
+        <fieldset className="k-form__trava" disabled={desligado}>
+          <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{children}</div>
+        </fieldset>
       </div>
       <div ref={saindo} className="k-passos__saindo" aria-hidden="true" />
     </div>

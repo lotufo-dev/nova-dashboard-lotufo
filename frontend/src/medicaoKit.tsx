@@ -113,7 +113,11 @@ export function Soltar({ texto, sub, linha, forte, erro, aceitar, varios, aoEsco
 }) {
   const entrada = useRef<HTMLInputElement>(null);
   const [passando, setPassando] = useState(false);
-  const receber = (lista: FileList | null) => { const a = lista ? Array.from(lista) : []; if (a.length && aoEscolher && !desligado) aoEscolher(varios ? a : a.slice(0, 1)); };
+  const receber = (lista: FileList | null) => {
+    const a = lista ? Array.from(lista) : [];
+    // dentro da trava (.k-form__trava) o navegador desliga o botao e o campo, mas nao o arquivo solto na caixa
+    if (a.length && aoEscolher && !desligado && !entrada.current?.matches(":disabled")) aoEscolher(varios ? a : a.slice(0, 1));
+  };
   const estado = [forte || passando ? "passar" : "", erro ? "erro" : ""].filter(Boolean).join(" ") || undefined;
   const pede = (
     <span className="k-soltar__pede">

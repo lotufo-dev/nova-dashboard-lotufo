@@ -549,6 +549,57 @@ describe("Página da medição: depois de gravar", () => {
     await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
   });
 
+  // o passo aberto seguia agindo sobre o valor de antes, que a janela, na frente, cobria ate' a releitura
+  it("até o estado novo chegar, o passo aberto fica desligado e o valor de antes, marcado; o que completa a página não segura o passo", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes"), inicio = segurar("/api/inicio");
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    const desligado = () => anexar.closest("fieldset[disabled]") !== null;
+    const valores = () => faixa().querySelector(".k-total")!;
+    await waitFor(() => expect(leituras("/api/inicio")).toHaveLength(1));
+    expect(desligado()).toBe(false);
+    await marcarFinal();
+    await waitFor(() => expect(presas).toHaveLength(1));
+    expect(desligado()).toBe(true);
+    expect(valores().getAttribute("data-estado")).toBe("relendo");
+    expect(valores().getAttribute("aria-busy")).toBe("true");
+    expect(aba("Pagamento").closest("fieldset")).toBeNull();              // trocar de passo continua livre
+    presas[0].ok([{ ...MEDICAO, valor_protocolado_centavos: 2000000 }]);
+    await waitFor(() => expect(faixa().textContent).toMatch(/20\.000,00/));
+    await waitFor(() => expect(desligado()).toBe(false));
+    expect(valores().getAttribute("data-estado")).toBeNull();
+    expect(inicio).toHaveLength(1);                                       // os avisos ainda no ar
+  });
+
+  it("o ato do próprio passo marca o valor de antes sem desligar o passo: dá para anexar a nota seguinte", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    fireEvent.click(anexar);
+    await waitFor(() => expect(presas).toHaveLength(1));
+    expect(faixa().querySelector(".k-total")!.getAttribute("data-estado")).toBe("relendo");
+    expect(anexar.closest("fieldset[disabled]")).toBeNull();
+    presas[0].ok([MEDICAO]);
+    await waitFor(() => expect(faixa().querySelector(".k-total")!.getAttribute("data-estado")).toBeNull());
+  });
+
+  it("a releitura que falha religa o passo, com o aviso no alto", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    await marcarFinal();
+    await waitFor(() => expect(anexar.closest("fieldset[disabled]")).not.toBeNull());
+    presas[0].nao(new Error("caiu"));
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    expect(anexar.closest("fieldset[disabled]")).toBeNull();
+  });
+
   it("relê primeiro a medição, que diz o estado novo, e em seguida o que completa a página", async () => {
     const COMPLETA = ["/api/contratos/1/protocolos?medicao=5", "/api/inicio", "/api/medicoes/lista", "/api/siga?obra=1"];
     const vezes = (urls: string[]) => urls.map(u => leituras(u).length);
@@ -593,9 +644,10 @@ describe("Página da medição: depois de gravar", () => {
     responder();
     const presas = segurar("/api/contratos/1/medicoes");
     pagina();
-    await marcarFinal();
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    await marcarFinal();                                                                      // outro ato, com a primeira no ar
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));      // outro ato, com a primeira no ar
     await waitFor(() => expect(presas).toHaveLength(2));
     presas[1].ok([{ ...MEDICAO, valor_protocolado_centavos: 2000000 }]);
     await waitFor(() => expect(faixa().textContent).toMatch(/20\.000,00/));
