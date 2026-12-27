@@ -3,7 +3,7 @@ import { brl } from "./formato";
 import { api, mensagemDeErro } from "./api";
 import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
-import { tituloMedicao } from "./medicao";
+import { notaAindaVai, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
@@ -423,9 +423,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     </table>
   );
 
-  const faltaPdf = (n: NotaVinculada) => (
+  // o PDF falta para o envio: depois dele nao e' pendencia, e a linha so' o diz a quem ainda pode anexar
+  const ainda = notaAindaVai(medicao.estado);
+  const faltaPdf = (n: NotaVinculada) => (ainda || anexarNaLinha) && (
     <span className="k-tabela__sub">
-      <Selo pequeno tom="alerta">falta o PDF</Selo>
+      <Selo pequeno tom={ainda ? "alerta" : "neutro"}>{ainda ? "falta o PDF" : "sem o PDF"}</Selo>
       {anexarNaLinha && <>{" "}
         <Botao pequeno aria-label={`Anexar o PDF da Nota ${numeroNota(n)}`} aria-disabled={ocupado || undefined}
           onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}

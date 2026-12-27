@@ -223,6 +223,23 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(within(linha).getByRole("button", { name: "Anexar o PDF da Nota 2288" })).toBeTruthy();
   });
 
+  it.each(["protocolada", "recebida"])("na medição %s o PDF que não há não é mais pendência: sem alerta, e nada para quem não anexa", async estado => {
+    const semPdf = { documento_id: null, origem_nota: "rm", leitura: null, confirmacao: "confirmada" };
+    for (const dados of [comNota(semPdf), { ...DADOS, esperadas: [], faltam: 0, notas: [nota(semPdf)] }]) {
+      api.mockResolvedValueOnce(dados);
+      montar(<Notas medicao={{ ...medicao, estado }} podeEditar feito aoMudar={() => {}} />);
+      const linha = within(within(await screen.findByRole("table")).getAllByRole("row").at(-1)!);
+      expect(linha.queryByText("falta o PDF")).toBeNull();
+      expect(linha.getByText("sem o PDF").className).toContain("k-selo--neutro");
+      expect(linha.getByRole("button", { name: "Anexar o PDF da Nota 2288" })).toBeTruthy();
+      cleanup(); api.mockReset();
+      api.mockResolvedValueOnce(dados);
+      montar(<Notas medicao={{ ...medicao, estado }} podeEditar={false} feito aoMudar={() => {}} />);
+      expect(texto(await screen.findByRole("table"))).not.toMatch(/o PDF/);
+      cleanup(); api.mockReset();
+    }
+  });
+
   it("a nota justificada mostra o selo e o texto, sem o campo", async () => {
     api.mockResolvedValueOnce(comNota({ ...ISS_DIVERGE, justificativa: "Alíquota nova do município" }));
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);

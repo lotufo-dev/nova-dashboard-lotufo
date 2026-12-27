@@ -109,9 +109,16 @@ export function antesDoProtocolo(estado: string): boolean {
   return ["prevista", "espelho_gerado", "espelho_enviado", "nota_emitida"].includes(estado);
 }
 
+const PROTOCOLADAS = ["protocolada", "nf_emitida", "recebida"];
+
+/** A nota ainda vai ao orgao: a medicao nao foi protocolada nem encerrada. */
+export function notaAindaVai(estado: string): boolean {
+  return ![...PROTOCOLADAS, "cancelada", "desistida"].includes(estado);
+}
+
 /** Depois do protocolo o valor e' o protocolado (congelado no protocolo); antes, o valor da medicao. */
 export function rotuloDoValor(estado: string): string {
-  return ["protocolada", "nf_emitida", "recebida"].includes(estado) ? "protocolado" : "valor da medição";
+  return PROTOCOLADAS.includes(estado) ? "protocolado" : "valor da medição";
 }
 
 /** Notas que divergem do espelho e ainda nao foram justificadas: o campo, o do espelho e o da nota. */
