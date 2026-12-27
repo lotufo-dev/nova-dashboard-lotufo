@@ -14,6 +14,7 @@ import type { Medicao } from "./Medicoes";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela } from "./pecasKit";
 import { fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 
 // As janelas do "Mais ações" e o "Preparar PDF para assinatura" da pagina da medicao refeita no kit (prototipo aprovado
 // em 03/12/2026, prototipos/medicao/final-kit, janelas.js): cada uma desenha a Janela do kit inteira (titulo, "<obra> ·
@@ -89,17 +90,9 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   const rotulo = aprovado ? "Valor aprovado" : "Valor solicitado";
   const rotuloDe = (x: Medicao) => (metades && metades.length > 1 ? `${rotulo} ${x.tipo === "reajuste" ? "do reajuste" : `da ${nomeDaMetade(x)}`}` : rotulo);
 
-  /** O valor colado em formato que o servidor recusa: o campo segura o erro (CampoValor, C3) e recebe o foco. */
-  function coladoRecusado(): boolean {
-    const entrada = document.getElementById(`${id}-valor`) as HTMLInputElement | null;
-    if (!entrada?.validity.customError) return false;
-    entrada.focus();
-    return true;
-  }
-
   async function salvar() {
     setTentou(true);
-    if (coladoRecusado()) return;
+    if (coladoRecusado(`${id}-valor`)) return;
     const mudou = (x: Medicao) => (valores[x.id] ?? "") !== brlCampo(centavos(x)) || (aprovado && (datas[x.id] ?? "") !== (x.atestado_em ?? ""));
     const mudadas = lista.filter(mudou);
     const gravar = mudadas.length ? mudadas : [alvo];
@@ -131,7 +124,7 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
             <div className="k-segmentos" role="group" aria-labelledby={`${id}-metade`}>
               {lista.map(x => (
                 <button key={x.id} type="button" className="k-segmentos__opcao" aria-pressed={x.id === alvo.id}
-                  onClick={() => { if (!coladoRecusado()) setQual(x.id); }}>
+                  onClick={() => { if (!coladoRecusado(`${id}-valor`)) setQual(x.id); }}>
                   {x.tipo === "reajuste" ? "Reajuste" : `${x.numero}ª medição`}
                 </button>
               ))}
@@ -699,6 +692,7 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
   async function salvar() {
     setTentou(true);
     if (!valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
+    if (coladoRecusado(`${id}-valor`)) return;
     if ((sug?.bases.length ?? 0) > 1 && !base) { document.getElementById(`${id}-base`)?.focus(); return; }
     const fd = new FormData();
     fd.append("valor", valor);

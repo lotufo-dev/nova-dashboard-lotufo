@@ -23,6 +23,7 @@ import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 
 // Passo 1 da pagina da medicao, "Planilha e carta", no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js:
 // pPlanilha0 e prevista; janelas.js: enviar-sistema e dar-baixa). A planilha registrada e nao enviada e' o passo da vez:
@@ -570,6 +571,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
       if (primeiro !== "oficio" && primeiro !== "planilha") document.getElementById(`${id}-${primeiro}`)?.focus();
       return;
     }
+    if (coladoRecusado(`${id}-valor`)) return;
     const fd = new FormData();
     fd.append("motivo", motivo.trim());
     fd.append("periodo_inicio", inicio);
@@ -652,7 +654,7 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
   async function registrar() {
     setTentou(true);
     if (falta.valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
-    if (falta.planilha) return;
+    if (coladoRecusado(`${id}-valor`) || falta.planilha) return;
     const fd = new FormData();
     fd.append("valor", valor);
     if (base) fd.append("data_base_mes", base);

@@ -228,6 +228,24 @@ describe("CampoValor: edição pelo tipo do evento", () => {
   });
 });
 
+describe("CampoValor: o valor que muda por fora do campo", () => {
+  afterEach(cleanup);
+  it("tira a recusa do que se colou antes; o sinal sozinho continua sem valer", () => {
+    function PorFora() {
+      const [v, setV] = useState("");
+      return <><label htmlFor="v">Valor</label><CampoValor id="v" name="v" value={v} comSinal onChange={setV} /><button type="button" onClick={() => setV("10,00")}>ler</button></>;
+    }
+    render(<PorFora />);
+    colar("8900000.00");
+    expect(campo().validity.customError).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "ler" }));
+    expect(campo().validity.customError).toBe(false);
+    editar("", "deleteContentBackward");
+    editar("-", "insertText", "-");
+    expect(campo().validity.customError).toBe(true);
+  });
+});
+
 describe("digitosParaBrl e coladoParaBrl", () => {
   it("convertem em texto, sem float", () => {
     expect(digitosParaBrl("")).toBe("");

@@ -361,6 +361,14 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.change(entradaOficio, { target: { files: [new File(["%PDF-1.4"], "oficio-rev01.pdf", { type: "application/pdf" })] } });
     fireEvent.change(entradaPlanilha, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
     expect(within(form).getByText("oficio-rev01.pdf")).toBeTruthy();
+    // o valor colado que o campo recusa nao vai calado com o antigo
+    const valor = within(form).getByLabelText(/Valor solicitado/);
+    fireEvent.paste(valor, { clipboardData: { getData: () => "11000.00" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(valor);
+    fireEvent.change(valor, { target: { value: "12.345,60" } });
+    fireEvent.change(valor, { target: { value: "12.345,67" } });
     fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];

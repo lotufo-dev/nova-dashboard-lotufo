@@ -26,6 +26,7 @@ import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
 import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 import { PedidoDaResposta } from "./RespostaAoPedido";
+import { coladoRecusado } from "./valorColado";
 
 // Passo 2, "Análise do órgão", da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js,
 // pAnalise e blocoProcesso). Na vez: os fatos do envio (enviada em, oficio, versao), a localizacao do processo no SIGA
@@ -149,6 +150,7 @@ function JanelaUsarVersao({ medicaoId, planilha, aoFechar, aoUsada }: {
   async function usar() {
     setTentou(true);
     if (falta) { document.getElementById(`${p}-valor`)?.focus(); return; }
+    if (coladoRecusado(`${p}-valor`)) return;
     const ok = await agir(() => api<{ versao: number }>(
       `/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}/usar`,
       { method: "POST", body: JSON.stringify({ valor }) }), r => `${rotuloVersao((r as { versao: number }).versao)} registrada.`);
@@ -385,7 +387,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
   async function registrar() {
     setTentou(true);
     if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
-    if (erros.oficio || !planilha) return;
+    if (coladoRecusado(`${p}-valor`) || erros.oficio || !planilha) return;
     const fd = new FormData();
     fd.append("motivo", motivo.trim());
     fd.append("periodo_inicio", inicio);

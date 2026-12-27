@@ -49,6 +49,7 @@
 .nm-doc__arquivo { display: flex; align-items: center; justify-content: flex-end; gap: var(--k-espaco-3); min-width: 0; }
 .nm-doc__arquivo > .k-botao { flex: none; }
 .nm-doc__nome, .nm-doc__erro { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ta-texto-14); line-height: 20px; }
+.nm-doc__recusa { display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; text-align: right; }
 .nm-doc__nome { color: var(--ta-cinza-700); }
 .nm-doc__erro { color: var(--ta-vermelho-700); }
 .nm-doc__erro .k-icone { margin-right: var(--k-espaco-1); vertical-align: -2px; }

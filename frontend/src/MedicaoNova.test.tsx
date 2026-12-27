@@ -730,6 +730,45 @@ describe("O campo que veio do arquivo acompanha o arquivo, até a pessoa digitar
     expect(campo("Valor solicitado").value).toBe("490.000,00");
   });
 
+  const colar = (rotulo: string, t: string) => fireEvent.paste(campo(rotulo), { clipboardData: { getData: () => t } });
+
+  it("com o valor ou o reajuste colado recusado, o registro não sai e o foco vai ao campo; a planilha lida libera", async () => {
+    responder({ reajuste: COM_BASE });
+    apiForm.mockImplementation(async () => ({ medicao: lido(50000001, "v1.xlsx"), reajuste: { ...lido(0, ""), valor_centavos: null, motivo: "sem aba" } }));
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    preencher("100.000,00");
+    colar("Valor solicitado", "250000.00");
+    await registrar();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(campo("Valor solicitado"));
+    fireEvent.change(campo("Valor solicitado"), { target: { value: "250.000,00" } });
+    colar("Reajuste", "5000.00");
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(campo("Reajuste"));
+    // o campo vazio com a recusa: o valor que chega da planilha tira o aviso
+    fireEvent.change(campo("Valor solicitado"), { target: { value: "" } });
+    colar("Valor solicitado", "250000.00");
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(campo("Valor solicitado").value).toBe("500.000,01"));
+    expect(campo("Valor solicitado").validity.customError).toBe(false);
+  });
+
+  it("a troca por um arquivo recusado diz qual continua anexado", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    const linha = () => document.getElementById("nm-planilha")!.closest("tr")!;
+    anexar(pdf("v1.pdf"));
+    anexar(new File(["PK"], "v2.xlsm"));
+    expect(within(linha()).getByText("Formato não aceito: .xlsm. Use .xlsx ou PDF.")).toBeTruthy();
+    expect(within(linha()).getByText("Continua anexado: v1.pdf")).toBeTruthy();
+    anexar(pdf("v3.pdf"));
+    expect(texto(linha())).not.toContain("Continua anexado");
+  });
+
   const eml = (dia: string, nome = `${dia}.eml`) => new File([`From: obra@exemplo.com.br\r\nDate: ${dia} Dec 2026 10:15:00 -0400\r\n\r\nSegue.`], nome, { type: "message/rfc822" });
   const anexarEml = async (f: File) => { await act(async () => { fireEvent.change(document.getElementById("nm-eml")!, { target: { files: [f] } }); }); };
   async function externoPorEmail() {

@@ -125,6 +125,13 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
     const [entrada] = revisao.querySelectorAll<HTMLInputElement>("input[type=file]");
     fireEvent.change(entrada, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    // o valor colado que o campo recusa nao vai calado com o antigo
+    const valor = within(revisao).getByLabelText(/Valor solicitado/);
+    fireEvent.paste(valor, { clipboardData: { getData: () => "11000.00" } });
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(valor);
+    fireEvent.paste(valor, { clipboardData: { getData: () => "11.000,01" } });
     fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];

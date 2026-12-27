@@ -80,6 +80,9 @@ export default function CampoValor({ id, name, value, onChange, className = "ent
   const ref = useRef<HTMLInputElement>(null);
   const tudoSelecionado = useRef(false);   // o campo inteiro estava selecionado quando a composicao comecou
   const [erro, setErro] = useState("");
+  // o valor que mudou por fora (a leitura da planilha, "Usar o calculado") tira o aviso do que se colou antes
+  const [doCampo, setDoCampo] = useState(value);
+  if (value !== doCampo) { setDoCampo(value); setErro(""); }
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -93,6 +96,7 @@ export default function CampoValor({ id, name, value, onChange, className = "ent
     if (typeof r === "object") { setErro(ERRO_COLADO); return; }
     // issue #589: o sinal sozinho nao e' valor; o formulario nao envia ate' entrar o digito (ou o sinal sair)
     setErro(r === "-" ? ERRO_SO_SINAL : "");
+    setDoCampo(r);
     onChange(r);
   };
   return (

@@ -16,6 +16,7 @@ import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janel
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 import "./medicaoNova.css";
 
 // A Nova medicao no kit (#925, prototipo final aprovado pelo dono em 03/12/2026, prototipos/nova-medicao/final-kit):
@@ -719,6 +720,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     const e = validar();
     const primeiro = ORDEM.find(([k]) => e[k]);
     if (primeiro) { document.getElementById(primeiro[1])?.focus(); return; }
+    if (coladoRecusado("nm-valor", "nm-reajuste")) return;
     const grande = Object.keys(grandes)[0];
     if (grande) { document.getElementById(`${grande === REAJUSTE_XLSX.chave ? REAJUSTE_XLSX.id : `nm-doc-${grande}`}-anexar`)?.focus(); return; }
     if (lendo) return;
@@ -1359,6 +1361,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     if (e.numero) { document.getElementById("nm-m-numero")?.focus(); return; }
     if (e.competencia) { document.getElementById("nm-m-competencia")?.focus(); return; }
     if (e.valor) { document.getElementById("nm-reajuste")?.focus(); return; }
+    if (coladoRecusado("nm-reajuste")) return;
     setRegistrando(true); setRecusa(null);
     const corpo: Record<string, unknown> = { numero: Number(numero), tipo, competencia };
     if (tipo === "reajuste") { corpo.valor = reaj.valor; if (reaj.dataBase) corpo.data_base_mes = reaj.dataBase; }
