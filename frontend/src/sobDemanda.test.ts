@@ -227,6 +227,23 @@ describe("os arquivos das outras telas vêm na folga", () => {
     expect(pedidos()).toEqual(["/o.js"]);
   });
 
+  it("o navegador que não guarda o que baixa (o aparelho sem o certificado instalado) não baixa nada à toa; o que guarda, sim", async () => {
+    document.head.innerHTML = '<link rel="modulepreload" href="/assets/grande.js"><link rel="modulepreload" href="/assets/pequeno.js">';
+    const baixar = vi.mocked(fetch).getMockImplementation()!;
+    let guarda = false;
+    vi.mocked(fetch).mockImplementation((url, init) => (init?.cache === "only-if-cached"
+      ? guarda ? Promise.resolve(new Response("")) : Promise.reject(new TypeError("Failed to fetch")) : baixar(url, init)));
+    const perguntou = ["/assets/pequeno.js", { cache: "only-if-cached", mode: "same-origin" }];      // sem ir ao servidor
+    guardarNaFolga(["ObraPagina"]);
+    await passar(10_000);
+    expect(vi.mocked(fetch).mock.calls).toEqual([perguntou]);
+    guarda = true;
+    cancelar = guardarNaFolga(["ObraPagina"]);
+    await passar(2_000 + FOLGA_MS);
+    expect(vi.mocked(fetch).mock.calls).toEqual([perguntou, perguntou, ["/o.js", { priority: "low" }]]);
+    document.head.innerHTML = "";
+  });
+
   it("com a economia de dados ligada, ou sem a lista na página (no desenvolvimento), não baixa nada", async () => {
     vi.stubGlobal("navigator", { connection: { saveData: true } });
     guardarNaFolga(["ObraPagina"]);
