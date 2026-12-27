@@ -1882,6 +1882,36 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(corpos.at(-1)).toMatchObject({ numero_oficio: "074", descartar_carta: true }));
   });
 
+  it("o nº digitado se esquece quando o envio nasce ou se abre; o registro por fora leva o nº da carta, e não o recusado", async () => {
+    const semEnvio: Envio = { ...PRONTO, familia: "mtpar", orgao: "MTPAR", protocolo_id: null };
+    responder(det({ pendencias: [], envio: PRONTO, situacao_protocolo: "montado", carta: { oficio: "CT-073-EX-2026", paginas: ["Carta"] } }), (caminho, opts) => {
+      if (caminho !== "/api/notas/envio/iniciar") return undefined;
+      return JSON.parse(String(opts!.body)).numero_oficio === "073" ? { protocolo_id: 7 } : new ApiErro(409, "O ofício CT-073-EX-2026 já tem a carta montada", { codigo: "CARTA_PRONTA" });
+    });
+    const passo = (e: Envio) => (
+      <EnvioNotaTa envios={[e]} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+    const { rerender } = render(passo(semEnvio), { wrapper: ProvedorMensagens });
+    const digitar = async (n: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: /Nº do ofício/ }), { target: { value: n } });
+      expect(recarregarPergunta()).toBe(true);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" })); });
+    };
+    await digitar("074");
+    fireEvent.click(await screen.findByRole("button", { name: "Abrir esse envio" }));
+    rerender(passo({ ...semEnvio, protocolo_id: 7 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Registrar envio externo" }));
+    expect((janela.getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("CT-073-EX-2026");
+    expect(recarregarPergunta()).toBe(false);
+    cleanup();
+    // o que nasce daqui, com a pessoa ja' em outra pagina quando a lista volta
+    const tela = render(passo(semEnvio), { wrapper: ProvedorMensagens });
+    await digitar("073");
+    tela.unmount();
+    expect(recarregarPergunta()).toBe(false);
+  });
+
   it("órgão que pede ofício: o nº do ofício antes do e-mail, sem começar sozinho", async () => {
     responder(det());
     const mtpar = { ...ENVIO, familia: "mtpar", orgao: "MT-PAR", protocolo_id: null };

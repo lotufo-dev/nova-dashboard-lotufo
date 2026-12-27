@@ -374,7 +374,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const janelaAberta = useRef(false), noCorpoDaJanela = useRef<HTMLDivElement>(null);
   useEffect(() => { janelaAberta.current = confirmar !== null; });
   const [fora, setFora] = useState(false);
-  const [oficio, setOficio] = useGuardado(parteDoRascunho(rascunho, "oficio"));
+  const guardaDoOficio = parteDoRascunho(rascunho, "oficio");
+  const [oficio, setOficio] = useGuardado(guardaDoOficio);
+  // o nº so' serve para comecar o envio: comecado (daqui ou por um colega, com outro nº), vale o da carta
+  useEffect(() => { if (pid !== null) esquecerRascunho(guardaDoOficio); }, [pid, guardaDoOficio]);
   const [tentouOficio, setTentouOficio] = useState(false);
   const [versaoCert, setVersaoCert] = useState(0);
   const [naFila, setNaFila] = useState(0);
@@ -640,7 +643,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     setTentouOficio(true);
     if (!oficio.trim()) { document.getElementById(`${base}-oficio`)?.focus(); return; }
     void agir("oficio", () => iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio, false, descartarCarta), comecou(envio.medicao_ids, oficio),
-      { leva: oficio, formulario: true, feito: recarregarEnvios }, () => comecarComOficio(true));
+      { leva: oficio, formulario: true, feito: () => { esquecerRascunho(guardaDoOficio); return recarregarEnvios(); } }, () => comecarComOficio(true));
   }
 
   // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta. `aoEntrar`: com o envio ja' lido de novo, ou
@@ -749,7 +752,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (recusa.descartar) {
       return (
         <Aviso tom="ruim" papel="alert" acoes={<>
-          <Botao pequeno onClick={() => { setRecusa(null); void reler(); }}>{pid === null ? "Abrir esse envio" : "Manter a carta"}</Botao>
+          <Botao pequeno onClick={() => { setRecusa(null); void (pid === null ? recarregarEnvios() : reler()); }}>{pid === null ? "Abrir esse envio" : "Manter a carta"}</Botao>
           <Botao tom="perigo" pequeno disabled={ocupado} onClick={recusa.descartar}>Descartar a carta</Botao></>}>{recusa.motivo}</Aviso>
       );
     }
@@ -1196,7 +1199,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       )}
       {fora && (
         <RegistrarFora envios={registraveis} medicaoId={medicaoId} comSiga={comSiga}
-          oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
+          oficioInicial={(pid === null ? oficio.trim() : det?.carta?.oficio) || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
           aoRecarregar={() => void aoMudar()} aoFechar={() => setFora(false)}
           aoFeito={a => { duvida.resolvida(); setFora(false); void aoMudar(a); }} />
