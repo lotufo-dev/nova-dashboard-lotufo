@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 
 import pytest
@@ -3077,6 +3078,80 @@ def test_valor_inteiro_e_diferenca_no_mesmo_termo_so_entram_um_sabendo_do_outro(
         cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte, zero, inteiro, _estorno("tarde", -1_00)]))
     cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte, zero, inteiro, _estorno("tarde", -1_00, corrige="inteiro")]))
     assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 2_499_03
+
+
+def _vigente(conn):
+    return contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] - _contrato()["valor_original_centavos"]
+
+
+def test_diferenca_corrigida_continua_diferenca(conn):
+    """A correcao da diferenca, com o mesmo sinal, troca so' a diferenca: o termo com um valor inteiro novo, ou anulado, por
+    cima dela e' recusado como seria com a primeira."""
+    antes = [CARGA, _estorno("d1", -30_01), _estorno("d2", -20_03, corrige="d1")]
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    assert _vigente(conn) == 3_000_01 - 20_03
+    for valor in (80_05, 0):
+        with pytest.raises(ValueError, match=r"d2 já acerta o valor de carga pela diferença; .*corrige: d2 e delta_valor: 0,00"):
+            cadastro_aplicar.aplicar(conn, 1, _inst([*antes, _estorno("inteiro", valor)]))
+    zero = _estorno("d2-zero", 0, corrige="d2")
+    cadastro_aplicar.aplicar(conn, 1, _inst([*antes, zero, _estorno("inteiro", 80_05)]))
+    assert _vigente(conn) == 80_05
+
+
+def test_estorno_errado_e_corrigido_anula_o_termo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, _estorno("d1", -2_000_01), _estorno("d2", -3_000_01, corrige="d1")]))
+    t, = contratos_mod.termos_que_valem(conn, 1)
+    assert (_vigente(conn), t["anulado"]) == (0, True)
+
+
+def _obedece(conn, antes, novo):
+    """Registra `novo` fazendo o que cada recusa manda, como faz quem opera o cadastro. Devolve as recusas."""
+    novos, recusas = [novo], []
+    while len(recusas) < 8:
+        try:
+            cadastro_aplicar.aplicar(conn, 1, _inst([*antes, *novos]))
+            return recusas
+        except ValueError as e:
+            m = str(e)
+        recusas.append(m)
+        if zero := re.search(r"aditivo_valor com corrige: ([\w-]+) e delta_valor: 0,00", m):
+            antes = [*antes, _estorno(f"zero-{len(recusas)}", 0, corrige=zero[1])]
+        elif partes := dict(re.findall(r"(o valor|o fim da execução) \(corrige: ([\w-]+)\)", m)):
+            novos = [{**novo, "chave": "so-valor", "tipo": "aditivo_valor", "nova_execucao_fim": None, "corrige": partes["o valor"]},
+                     {**novo, "chave": "so-prazo", "tipo": "aditivo_prazo", "natureza": None, "delta_valor_centavos": 0,
+                      "corrige": partes["o fim da execução"]}]
+        else:
+            novos = [{**novo, "corrige": re.search(r"corrige: ([\w-]+)\)", m)[1]}]
+    raise AssertionError(recusas)
+
+
+@pytest.mark.parametrize("acertos", [
+    ["prazo>termo", "dif>termo"], ["prazo>termo", "dif>termo", "dif2>dif"], ["prazo>termo", "valor>termo", "dif>valor"],
+    ["prazo>termo", "valor>termo", "dif>valor", "dif2>dif"], ["dif>termo", "prazo>dif"], ["valor>termo", "dif>valor", "prazo>dif"],
+    ["dif>termo", "dif2>termo", "prazo>termo"]])
+def test_obedecer_as_recusas_da_o_valor_que_se_lancou(conn, acertos):
+    """O termo acertado em partes e pela diferenca e' lancado de novo por inteiro: o valor nao entra no lugar da diferenca
+    nem no do zero que a anulou."""
+    termo = {**CARGA, "chave": "termo", "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
+    antes = [termo]
+    for acerto in acertos:
+        chave, corrige = acerto.split(">")
+        antes.append({**_estorno(chave, {"valor": 80_05, "dif": -10_03, "dif2": -20_07}.get(chave, 0), corrige=corrige), **(
+            {"tipo": "aditivo_prazo", "natureza": None, "nova_execucao_fim": "2027-08-30"} if chave == "prazo" else {})})
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    recusas = _obedece(conn, antes, {**termo, "chave": "de-novo", "corrige": "termo", "data": "2026-11-11",
+                                     "delta_valor_centavos": 75_07})
+    t, = contratos_mod.termos_que_valem(conn, 1)
+    assert (_vigente(conn), t["data_assinatura"], t["nova_execucao_fim"]) == (75_07, "2026-11-11", "2027-06-30"), recusas
+
+
+def test_supressao_acertada_para_menos_guarda_a_data_dela(conn):
+    """O termo com numero proprio que reduz outro tem a sua data: o acerto dele, lancado depois, nao a muda."""
+    reduz = {**TA_CERTO, "chave": "ta-reduz", "numero": "019/2024/01/10", "corrige": "ta-certo", "delta_valor_centavos": -600_03}
+    acerto = {**reduz, "chave": "acerto", "numero": None, "corrige": "ta-reduz", "delta_valor_centavos": 200_01, "data": "2026-12-10"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_CERTO, reduz, acerto]))
+    assert [(t["chaves"][-1], t["data_assinatura"], t["delta_valor_centavos"]) for t in contratos_mod.termos_que_valem(conn, 1)] == [
+        ("ta-certo", TA_CERTO["data"], 3_000_01), ("ta-reduz", reduz["data"], -400_02)]
 
 
 def test_segunda_correcao_de_valor_por_caminho_indireto_e_recusada(conn):

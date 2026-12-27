@@ -1773,7 +1773,16 @@ def test_valor_da_correcao_zero_anula_e_a_diferenca_avisa(tmp_path):
     assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(prazo, {**corr, "delta_valor": "0,00"})))
     # a diferenca (sinal contrario) soma e nao avisa, a nao ser que passe do valor do termo
     assert avisos(ta, {**corr, "delta_valor": "-450,01"}) == avisos(ta, {**corr, "delta_valor": "-500,01"}) == []
-    assert ["desconta mais do que o termo soma" in a for a in avisos(ta, {**corr, "delta_valor": "-500,03"})] == [True]
+    assert ["desconta mais do que ele soma" in a for a in avisos(ta, {**corr, "delta_valor": "-500,03"})] == [True]
+    errado, certo = {**corr, "delta_valor": "-30,01"}, {**corr, "chave": "ta-03-ret2", "corrige": "ta-03-ret"}
+    assert avisos(ta, errado, {**certo, "delta_valor": "-20,03"}) == []
+    assert ["desconta mais do que ele soma" in a for a in avisos(ta, errado, {**certo, "delta_valor": "-530,03"})] == [True]
+    assert ["corrige a diferença ta-03-ret com o sinal contrário" in a
+            for a in avisos(ta, errado, {**certo, "delta_valor": "400,03"})] == [True]
+    # onde ha' reajuste a correcao substitui: o estorno descontaria o termo duas vezes
+    reaj = {**ta, "natureza": "reajuste"}
+    for x in ({**reaj, "chave": "ta-03-ret", "corrige": "ta-03"}, corr):
+        assert ["onde há reajuste" in a for a in avisos(reaj, {**x, "delta_valor": "-500,01"}) if "sinal" in a] == [True]
     # o misto que nao diz o valor e o apostilamento que nao tira o valor avisam
     misto = {**corr, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
     assert ["sem dizer o valor" in a for a in avisos(ta, {**misto, "delta_valor": "0,00"})] == [True]

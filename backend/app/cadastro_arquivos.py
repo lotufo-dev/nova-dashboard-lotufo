@@ -971,9 +971,7 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     for i in correcao_aditivo.misto_sem_valor(aditivos):
         avisos.append(f"{c['nome_curto']}: {chave[i]} corrige {aditivos[i]['corrige_chave']} sem dizer o valor: o valor "
                       "corrigido continua contando")
-    for i in correcao_aditivo.pela_diferenca(aditivos, sai):
-        avisos.append(f"{c['nome_curto']}: {chave[i]} corrige {aditivos[i]['corrige_chave']} pela diferença e desconta mais "
-                      "do que o termo soma: confira o valor (para anular, delta_valor: 0,00)")
+    avisos += [f"{c['nome_curto']}: {texto}" for texto in correcao_aditivo.avisos_da_diferenca(aditivos, sai)]
     for i, j in correcao_aditivo.valores_que_somam(aditivos, sai):
         x, y = aditivos[i]["chave_cadastro"], aditivos[j]["chave_cadastro"]
         avisos.append(f"{c['nome_curto']}: {x} corrige {y} com outra natureza e outro número: os dois valores contam no "

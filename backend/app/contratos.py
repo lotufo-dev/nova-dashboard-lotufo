@@ -91,7 +91,7 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
     """Os aditivos assinados do contrato, em ordem de assinatura, sem o que outro aditivo corrigiu (`corrige_chave`,
     migracao 059). Instrumento aplicado nao se altera: a correcao e' um instrumento novo, que substitui no corrigido so'
     o que ela traz -- o valor, o fim da execucao, o fim da vigencia. O valor de sinal contrario ao corrigido e' a
-    diferenca, e os dois somam (`correcao_aditivo.diferencas`). O de prazo que corrige um misto troca a data e o
+    diferenca, e os dois somam (`correcao_aditivo.cadeias_do_valor`). O de prazo que corrige um misto troca a data e o
     valor do misto fica. Numa cadeia (TA3 corrige TA2, que corrige TA1) vale o ultimo que diz cada coisa. A conta e' a de
     `correcao_aditivo.resolver`; a do valor de reajuste e' a mesma do motor (`reajuste.aditivo_de_reajuste`).
 
