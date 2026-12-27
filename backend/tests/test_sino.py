@@ -83,7 +83,7 @@ def _resposta(usuario_id, medicao_id, recebida_em, mensagem):
         eid = conn.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto) "
                            "VALUES ('planilha', ?, 'eng@exemplo.com.br', '[]', '[]', 'Planilha')", (usuario_id,)).lastrowid
         rid = conn.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em) "
-                           "VALUES (?, ?, ?, 'fiscal@exemplo.com.br', ?)", (medicao_id, eid, mensagem, recebida_em)).lastrowid
+                           "VALUES (?, ?, ?, 'fiscal@orgao-a.exemplo.com.br', ?)", (medicao_id, eid, mensagem, recebida_em)).lastrowid
     conn.close()
     return rid
 

@@ -32,6 +32,10 @@ export type RespostaOrgao = {
   notas?: NotaDaResposta[];
   /** quem escreveu foi o servidor de e-mail: "nao_entregue" (voltou) ou "aviso" (atraso, retransmissao) */
   aviso_automatico?: "nao_entregue" | "aviso" | null;
+  /** quem escreveu e' do dominio de quem enviou (um colega): nao e' o orgao */
+  da_empresa?: boolean;
+  /** a resposta automatica de quem esta' fora */
+  ausencia?: boolean;
 };
 
 export type AtendimentoDoPedido = {

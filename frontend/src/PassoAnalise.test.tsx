@@ -392,6 +392,15 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
     expect(lista.textContent).not.toContain("Segue a nota.");
   });
 
+  it("a mensagem de um colega e a resposta automática dizem o que são, e não passam por resposta do órgão", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
+      ? [{ ...R(2, "2026-11-11T13:00:00Z", "Vou conferir."), da_empresa: true }, { ...R(1, "2026-11-10T14:00:00Z", "Estou fora."), ausencia: true }] : { processos: [] });
+    ver(ENVIADA);
+    const [colega, fora] = within(await screen.findByRole("list", { name: "Respostas por e-mail" })).getAllByRole("listitem");
+    expect(within(colega).getByText("Da empresa")).toBeTruthy();
+    expect(within(fora).getByText("Resposta automática")).toBeTruthy();
+  });
+
   it("sem resposta registrada a lista não aparece; chega uma leitura nova e a lista é relida", async () => {
     ver(ENVIADA);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/respostas-orgao"));

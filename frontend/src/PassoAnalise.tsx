@@ -330,7 +330,8 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
                 <article className="k-cartao k-mensagem">
                   <div className="k-mensagem__cabeca">
                     <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}
-                      {origem && <span className="k-mensagem__endereco">{origem}</span>}</span>
+                      {origem && <span className="k-mensagem__endereco">{origem}</span>}
+                      {(r.da_empresa || r.ausencia) && <Selo pequeno>{r.ausencia ? "Resposta automática" : "Da empresa"}</Selo>}</span>
                     <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
                   </div>
                   <CorpoResposta texto={r.trecho} />

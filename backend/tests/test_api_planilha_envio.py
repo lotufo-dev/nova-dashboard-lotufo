@@ -942,7 +942,7 @@ def test_resposta_fica_nao_vista_para_quem_enviou_ate_ela_marcar(api, tmp_path):
     # uma linha por medicao (duas respostas da mesma conversa nao viram dois avisos), com o que o aviso escreve
     esperado = [{"medicao_id": mid, "contrato_id": cid, "orgao": "SINFRA", "obra": "Obra SINFRA", "obra_numero": None, "numero": 1,
                  "tipo": "execucao", "respostas": 2, "ate": ids[1], "recebida_em": "2026-11-11T09:00:00Z",
-                 "grupo": "resposta", "nao_entregue": False,
+                 "grupo": "resposta", "nao_entregue": False, "quem": "Fiscal do contrato",
                  "faturamento": False}]                    # #996: a resposta ao espelho leva ao passo Notas
     assert cl.get("/api/correio/respostas/nao-vistas").json() == esperado
     # a leitura seguinte nao traz nada novo, e a resposta continua nao vista (o aviso nao depende de `novas`)
@@ -1842,3 +1842,27 @@ def test_numero_da_carta_pronta_se_sugere_e_o_digitado_diferente_ou_ja_usado_avi
     # sem a lista confirmada, o e-mail com o nº trocado nao sai
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="071", pendencias_previa=[]))
     assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+
+
+def test_mensagem_do_colega_e_ausencia_automatica_nao_viram_resposta_do_orgao(api, tmp_path):
+    """Na conversa da planilha, o colega do mesmo dominio e a resposta automatica de quem esta' fora nao sao o orgao: o sino
+    diz quem escreveu, e a ausencia nao avisa ninguem."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa, assunto="Resposta automática: medição", texto="Estou fora até segunda.")
+    cl.post("/api/correio/respostas/ler")
+    itens = lambda: [i for i in cl.get("/api/sino").json()["itens"] if i["tipo"] == "resposta"]
+    assert itens() == []
+    _resposta_simulada(tmp_path, conversa, nome="002", de="colega@lotufo.com", recebida_em="2026-11-11T09:00:00Z")
+    cl.post("/api/correio/respostas/ler")
+    (i,) = itens()
+    assert (i["titulo"], i["grupo"]) == ("Fiscal do contrato escreveu na conversa com o órgão", "empresa")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-11T10:00:00Z")
+    cl.post("/api/correio/respostas/ler")
+    do_orgao = next(i for i in itens() if i["grupo"] == "resposta")
+    assert do_orgao["titulo"].endswith("respondeu") and len(itens()) == 2
+    assert [(r["da_empresa"], r["ausencia"]) for r in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()] == [
+        (False, False), (True, False), (False, True)]
+    # o visto de um aviso nao apaga o outro
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": do_orgao["ate"], "grupo": "resposta"}).status_code == 200
+    assert [x["grupo"] for x in itens()] == ["empresa"]

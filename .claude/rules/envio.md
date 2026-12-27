@@ -88,6 +88,8 @@ paths:
   16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
   e-mail do próprio sistema não conta, nem o aviso automático do servidor de e-mail (`correio.aviso_automatico`), nem a
   resposta automática de ausência de um colega.
+  O sino só diz que o órgão respondeu quando foi ele: a mensagem de um colega, do domínio de quem enviou, avisa com o
+  nome de quem escreveu, e a resposta automática de quem está fora não avisa ninguém (`respostas_orgao._GRUPO`).
   Esse aviso (não entregue, atraso) fica na medição com selo próprio e não é resposta: não se classifica, os anexos
   dele não viram versão nem nota, e o sino diz "E-mail não entregue" numa linha própria, com o
   próprio visto, sem dizer que alguém respondeu. O e-mail da nota que voltou também fica no alto da página da medição

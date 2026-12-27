@@ -80,6 +80,7 @@ def _linha(r) -> dict:
         d["anexos"] = []
     # quem escreveu foi o servidor de e-mail, nao o orgao: a tela diz o que ele avisou, sem pedir classificacao
     d["aviso_automatico"] = correio.tipo_do_aviso(d.get("remetente"), d.get("assunto"))
+    d["ausencia"] = bool(_AUSENCIA.match(d.get("assunto") or ""))
     return d
 
 
@@ -147,7 +148,7 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
     e-mail que levou esta medicao junto com outra (#957)."""
     linhas = [_linha(r) for r in conn.execute(
         f"SELECT {', '.join('r.' + c.strip() for c in _CAMPOS.split(','))}, e.tipo AS envio_tipo, "
-        "u.nome AS classificada_por FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
+        f"u.nome AS classificada_por, e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_DA_EMPRESA} AS da_empresa FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
         "LEFT JOIN usuarios u ON u.id=r.classificada_por "
         f"WHERE {_DA_MEDICAO} ORDER BY r.recebida_em DESC, r.id DESC", (medicao_id, medicao_id))]
     ids = [x["id"] for x in linhas]
@@ -168,7 +169,7 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
     out = []
     for x in linhas:
         aberto = x["id"] in abertos
-        out.append({**x, "planilhas": planilhas.get(x["id"], []), "arquivos": anexados.get(x["id"], []),
+        out.append({**x, "da_empresa": bool(x["da_empresa"]), "planilhas": planilhas.get(x["id"], []), "arquivos": anexados.get(x["id"], []),
                     "notas": notas_lidas.get(x["id"], []), "pedido_aberto": aberto,
                     # #1017: como o pedido fechou (sem trocar a classificacao) e se ele se responde pelo sistema
                     "atendimento": None if aberto else atendimento(conn, medicao_id, x["id"]),
@@ -266,9 +267,20 @@ def _dominio(email: str) -> str:
 
 
 # As linhas do sino de uma medicao: o que pessoas escreveram e o que o servidor de e-mail avisou (nao entregue, atraso)
-# do e-mail ao orgao e do espelho. Cada uma tem o seu passo e o seu visto
-_GRUPO = (f"CASE WHEN NOT {correio.sql_aviso_automatico('r.remetente')} THEN 'resposta' "
-          f"WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'devolucao_espelho' ELSE 'devolucao' END")
+# do e-mail ao orgao e do espelho. Cada uma tem o seu passo e o seu visto. A de um colega, do dominio de quem enviou, nao e'
+# do orgao ('empresa'), e a resposta automatica de quem esta' fora nao e' de ninguem ('ausencia')
+_DOMINIO = "lower(substr({0}, instr({0}, '@')+1))"
+_DA_EMPRESA = f"{_DOMINIO.format('r.remetente')}={_DOMINIO.format('e.remetente')}"
+_GRUPO = (f"CASE WHEN {correio.sql_aviso_automatico('r.remetente')} THEN "
+          f"CASE WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'devolucao_espelho' ELSE 'devolucao' END "
+          "WHEN ausencia(r.assunto) THEN 'ausencia' "
+          f"WHEN e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_DA_EMPRESA} THEN 'empresa' ELSE 'resposta' END")
+
+
+def _com_ausencia(conn):
+    """A funcao `ausencia` de `_GRUPO`: o assunto e' o da resposta automatica de quem esta' fora."""
+    conn.create_function("ausencia", 1, lambda assunto: bool(_AUSENCIA.match(assunto or "")), deterministic=True)
+    return conn
 
 
 def nao_vistas(conn, usuario_id: int) -> list[dict]:
@@ -278,7 +290,7 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
     depois continua avisando. Resposta registrada antes do cadastro da pessoa nao avisa (migracao 117)."""
     from app import medicoes
     saida = []
-    for r in conn.execute(
+    for r in _com_ausencia(conn).execute(
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
             "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
             f"MIN(e.tipo='espelho') AS so_faturamento, {_GRUPO} AS grupo, "
@@ -287,7 +299,7 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "JOIN usuarios u ON u.id=? "
             "WHERE r.criado_em >= u.criado_em AND NOT EXISTS (SELECT 1 FROM medicao_respostas_vistas v "
-            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id, grupo "
+            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id, grupo HAVING grupo<>'ausencia' "
             "ORDER BY MAX(r.recebida_em) DESC, MAX(r.id) DESC", (usuario_id,)):
         orgao, _ = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
         # o espelho vai ao faturamento (#957, P11): quem responde ali e' ele, nao o orgao
@@ -299,7 +311,10 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
                       "ate": r["ate"], "recebida_em": r["recebida_em"],
                       # `nao_entregue`: ao menos um endereco voltou (o aviso pode ser so' de atraso)
                       "grupo": r["grupo"],
-                      "nao_entregue": r["grupo"] != "resposta" and any(
+                      # a mensagem do colega diz quem escreveu
+                      "quem": conn.execute("SELECT COALESCE(NULLIF(remetente_nome, ''), remetente) FROM medicao_respostas_orgao "
+                                           "WHERE id=?", (r["ate"],)).fetchone()[0],
+                      "nao_entregue": r["grupo"].startswith("devolucao") and any(
                           map(correio.assunto_de_nao_entrega, (r["assuntos"] or "").split("\n")))})
     return saida
 
@@ -309,6 +324,7 @@ def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int, grupo: str |
     dela no sino junta (`nao_vistas` agrupa por `r.medicao_id` e `grupo`; sem grupo, todas); devolve quantas marcou. A resposta do e-mail que levou
     esta medicao junto com outra, gravada na outra, segue com o aviso da outra. A resposta continua na pagina da medicao e continua
     avisando as outras pessoas que ainda nao a viram."""
+    _com_ausencia(conn)
     with db.mutacao(conn):
         return conn.execute(
             "INSERT OR IGNORE INTO medicao_respostas_vistas (resposta_id, usuario_id) "
