@@ -93,6 +93,8 @@ type RespostaSalvar = {
   tirada_de?: string[];
   /** A certidao entrou, mas a que vale e' outra: a frase do servidor diz qual e, se for o caso, "use Trocar o PDF". */
   vale_outra?: string | null;
+  /** O PDF desta certidao tinha sumido da pasta e voltou para ela: os dados da resposta sao os que ja' estavam salvos. */
+  arquivo_de_volta?: boolean;
   /** A folha do DP: o mes (e a empresa) em que o arquivo estava anexado, e de onde saiu. */
   saiu_de?: SaiuDe | null;
 };
@@ -323,7 +325,8 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       } else {
         mensagem = `Salva: ${r.entidade} · ${ROTULO_TIPO[r.tipo ?? ""] ?? r.tipo} · válida até ${fmtDataPura(r.validade ?? "")}`
           + (r.leitura === "manual" ? " · informada manualmente" : "")
-          + (r.tirada_de?.length ? `. Este PDF saiu de ${r.tirada_de.join(" e de ")}` : "");
+          + (r.tirada_de?.length ? `. Este PDF saiu de ${r.tirada_de.join(" e de ")}` : "")
+          + (r.arquivo_de_volta ? ". O arquivo voltou para a certidão que já estava salva, e os dados dela não mudaram" : "");
       }
       if (r.saiu_de) mensagem += `. ${fraseSaiuDe(r.saiu_de)}`;
       const valeOutra = r.vale_outra ? `${r.vale_outra}.` : undefined;

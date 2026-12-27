@@ -22,6 +22,7 @@ from app.permissoes import exigir
 
 router = APIRouter()
 MAX_INT64 = 9223372036854775807
+ARQUIVO_DE_VOLTA = "O arquivo não estava mais na pasta do sistema e foi guardado de novo"
 
 
 class _PdfLongo(HTTPException):
@@ -146,10 +147,14 @@ def gravar(arquivo: UploadFile = File(...),
         em_outro = documentos.mesmo_pdf_em_outro_lugar(conn, dados, sha)
         tirada_de = documentos.lugares(conn, [i for i in revogar if i in em_outro])
     except ValueError as v:
-        cid = documentos.devolver_arquivo(conn, usuario["id"], dados, sha, pdf)
-        if cid is None:
+        recebeu = documentos.devolver_arquivo(conn, usuario["id"], dados, sha, pdf)
+        if recebeu is None:
             raise HTTPException(409, str(v))
-        return _salva(conn, cid, dados, sha, ocr, False, [])
+        # em outra empresa ou outro tipo, a pergunta continua: foi engano la', ou o PDF vale nas duas?
+        if (recebeu["entidade_id"], recebeu["tipo_id"]) != (dados["entidade_id"], dados["tipo_id"]):
+            raise HTTPException(409, f"{v}. {ARQUIVO_DE_VOLTA}")
+        cid = recebeu.pop("id")
+        return {**_salva(conn, cid, recebeu, sha, ocr, False, []), "arquivo_de_volta": True}
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
     try:
         cid = documentos.gravar_certidao(conn, usuario["id"], dados, f"certidoes/{sha}.pdf", sha,
@@ -165,6 +170,8 @@ def _salva(conn, cid: int, dados: dict, sha: str, ocr: bool, corrigido: bool, ti
     leitura = conn.execute("SELECT leitura FROM certidoes WHERE id=?", (cid,)).fetchone()[0]
     return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": corrigido, "tirada_de": tirada_de,
             "vale_outra": documentos.aviso_na_frente(conn, dados, sha),
+            # a certidao ja' estava salva, sem o arquivo na pasta: o PDF voltou para ela, e os dados sao os dela
+            "arquivo_de_volta": False,
             **{k: v for k, v in dados.items() if k != "evidencia"}}
 
 

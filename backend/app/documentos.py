@@ -580,16 +580,25 @@ def _sem_arquivo(certidao) -> bool:
     return certidao["arquivo"].startswith("certidoes/") and not arquivos.caminho_seguro(certidao["arquivo"]).is_file()
 
 
-def devolver_arquivo(conn, usuario_id: int, dados: dict, sha256: str, pdf: bytes) -> int | None:
-    """A certidao ja' salva igual, com este mesmo PDF, cujo arquivo sumiu da pasta: ele volta para la'. None quando nao ha'
-    arquivo a devolver (e a repetida e' recusada como sempre)."""
-    cid = linha_igual(conn, dados, sha256)
-    if cid is None or not _sem_arquivo(r := conn.execute("SELECT arquivo FROM certidoes WHERE id=?", (cid,)).fetchone()):
-        return None
-    arquivos.gravar_bytes("certidoes", pdf, "pdf")
-    with db.mutacao(conn):
-        auditoria.registrar(conn, usuario_id, "certidao.arquivo_de_volta", "certidao", cid, None, {"arquivo": r["arquivo"]})
-    return cid
+def devolver_arquivo(conn, usuario_id: int, dados: dict, sha256: str, pdf: bytes) -> dict | None:
+    """O arquivo de uma certidao que vale sumiu da pasta e a pessoa anexou este mesmo PDF: ele volta para la', mesmo que a
+    leitura de agora traga outros dados (alguem ja' tinha corrigido a certidao) ou que ela seja de outra empresa ou tipo.
+    Devolve `id` e os dados da certidao que o recebeu, como ela esta' salva: a igual a' de agora, senao a da mesma empresa e
+    tipo, senao a do outro lugar. None quando nao ha' arquivo a devolver (e a repetida e' recusada como sempre)."""
+    igual = linha_igual(conn, dados, sha256)
+    ids = [*([] if igual is None else [igual]), *mesmo_pdf_vigente(conn, dados, sha256),
+           *mesmo_pdf_vigente(conn, dados, sha256, qualquer=True)]
+    for cid in dict.fromkeys(ids):
+        r = conn.execute("SELECT c.id, c.arquivo, c.entidade_id, c.tipo_id, t.chave AS tipo, t.nome AS tipo_nome, c.emissao, "
+                         "c.validade, c.natureza, c.numero FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id WHERE c.id=?",
+                         (cid,)).fetchone()
+        if not _sem_arquivo(r):
+            continue
+        arquivos.gravar_bytes("certidoes", pdf, "pdf")
+        with db.mutacao(conn):
+            auditoria.registrar(conn, usuario_id, "certidao.arquivo_de_volta", "certidao", cid, None, {"arquivo": r["arquivo"]})
+        return {**{k: r[k] for k in r.keys() if k != "arquivo"}, "entidade": _nome(entidades.detalhe(conn, r["entidade_id"]))}
+    return None
 
 
 def com_outro_pdf(conn, dados: dict, sha256: str, troca: bool) -> list[dict]:
