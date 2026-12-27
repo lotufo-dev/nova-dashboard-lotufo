@@ -331,7 +331,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   // ------------------------------------------------------------------ a vez, so' leitura (diretoria)
   const devolucao = s.falha_entrega && (
     <>
-      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && " Corrija o destinatário."}</Aviso>
+      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && (s.falha_endereco === false
+        ? " O endereço existe: a caixa pode estar cheia ou ter recusado a mensagem. Reenvie ou confira com o órgão." : " Corrija o destinatário.")}</Aviso>
       <TabelaEnvios envios={envios} />
     </>
   );
@@ -482,7 +483,7 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
         <>
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
           <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${rev}`}</Botao>
-          {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
+          {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{!d.envio_planilha.falha_entrega ? "Enviar ao órgão" : d.envio_planilha.falha_endereco === false ? "Reenviar" : "Corrigir e reenviar"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>
       )}>

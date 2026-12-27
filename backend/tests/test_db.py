@@ -522,3 +522,18 @@ def test_reconstrucao_roda_com_o_gatilho_contra_exclusao_presente(migracao, tabe
 
     assert _contagens(conn)[tabela] == antes
     conn.close()
+
+
+def test_migracao_130_guarda_as_devolucoes_de_antes_sem_codigo(tmp_path, monkeypatch):
+    """A devolucao do banco antigo fica inteira, e o endereco dela segue como errado (`destinatarios.endereco_errado`)."""
+    from app import destinatarios
+    conn, pasta = _banco_antes_de("130_codigo_da_devolucao.sql", tmp_path, monkeypatch)
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("INSERT INTO medicao_planilha_devolucoes (envio_id, planilha_id, resposta_id, destinatario) "
+                 "VALUES (1, 2, 3, 'destino@exemplo.com.br')")
+    conn.commit()
+    _aplicar(conn, pasta, "130_codigo_da_devolucao.sql")
+    r = dict(conn.execute("SELECT envio_id, planilha_id, resposta_id, destinatario, codigo FROM medicao_planilha_devolucoes").fetchone())
+    assert r == {"envio_id": 1, "planilha_id": 2, "resposta_id": 3, "destinatario": "destino@exemplo.com.br", "codigo": None}
+    assert destinatarios.endereco_errado(r["codigo"])
+    conn.close()

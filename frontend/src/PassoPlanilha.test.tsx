@@ -61,6 +61,14 @@ const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
 describe("Passo Planilha e carta: a vez", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
+  it("devolução por caixa cheia não manda corrigir o endereço certo", async () => {
+    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", falha_endereco: false }));
+    passo({ podeEditar: true });
+    expect(await screen.findByText(/voltou sem entrega\. O endereço existe: a caixa pode estar cheia/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reenviar" })).toBeTruthy();
+    expect(screen.queryByText(/Corrija o destinatário/)).toBeNull();
+  });
+
   it.each([true, false])("devolução mostra o histórico e respeita a permissão para editar (%s)", async (podeEditar) => {
     servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", envios: [
       { planilha_id: 31, versao: 1, numero_oficio: "CT-337", enviado_em: "2026-09-01 13:00:00",

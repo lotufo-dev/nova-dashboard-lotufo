@@ -1836,3 +1836,65 @@ def test_anexos_acima_do_email_recusam_com_o_tamanho_e_a_saida(api, monkeypatch)
     assert r.status_code == 422 and r.json()["detail"].startswith("Os anexos somam 0,0 MB, e o e-mail leva até 0 MB: "), r.text
     assert r.json()["detail"].endswith("sem as abas de memória, ou envie por fora e registre o envio externo")
     assert _linha("SELECT count(*) AS n FROM envios")["n"] == 0
+
+
+def _voltou(cl, cid, tmp_path, codigo, numero=1, assunto="Não entregue: CT-337"):
+    """A planilha foi so' ao protocolo do orgao, sem copia, e voltou com este codigo."""
+    mid, pv = _pronta(cl, cid, numero=numero)
+    destino = pv["para"][0]
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    corpo = _corpo(pv, para=[destino], copia=[])
+    eid = cl.post(url, json=corpo).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], de="postmaster@" + destino.partition("@")[2],
+                       recebida_em=conv["enviado_em"] + "Z", assunto=assunto, texto=f"A mensagem não foi entregue. 552 {codigo} {destino}")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
+    return mid, url, corpo, destino
+
+
+@pytest.mark.parametrize("codigo, errado", [("5.2.2", False), ("5.3.4", False), ("5.7.1", False),
+                                            ("5.1.1", True), ("5.2.1", True), ("5.4.1", True), ("5.4.310", True)])
+def test_caixa_cheia_nao_tira_o_endereco_certo_da_obra(api, tmp_path, codigo, errado):
+    """So' o codigo de endereco diz que ele esta' errado. Nos outros a medicao volta para reenviar, e o mesmo endereco vale e
+    continua sugerido, nesta e nas proximas."""
+    cl, cid, _ = api
+    mid, url, corpo, destino = _voltou(cl, cid, tmp_path, codigo)
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert (_medicao(cl, mid)["estado"], s["falha_entrega"], s["falha_endereco"]) == ("planilha_gerada", destino, errado)
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert (destino in pv["para"]) is not errado
+    r = cl.post(url, json=_corpo(pv, para=[destino], copia=[]))
+    assert r.status_code == (422 if errado else 200), r.text
+    _, proxima = _pronta(cl, cid, numero=2)
+    assert (destino in proxima["para"]) is not errado
+
+
+def test_endereco_posto_de_volta_num_envio_seguinte_volta_a_sugestao(api, tmp_path):
+    cl, cid, _ = api
+    _, url, _, destino = _voltou(cl, cid, tmp_path, "5.1.1")
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert cl.post(url, json=_corpo(pv, para=["novo@exemplo.com.br"], copia=[])).status_code == 200
+    mid2, pv2 = _pronta(cl, cid, numero=2)
+    assert destino not in pv2["para"]
+    assert cl.post(f"/api/medicoes/{mid2}/envio-planilha", json=_corpo(pv2, para=[destino], copia=[])).status_code == 200
+    _, pv3 = _pronta(cl, cid, numero=3)
+    assert destino in pv3["para"]
+
+
+@pytest.mark.parametrize("assunto, volta", [("Não entregue: RES: CT-337", False), ("Undeliverable: RE: CT-337", False),
+                                            ("Delivery Status Notification (Failure)", False), ("Não entregue: CT-337", True)])
+def test_cobranca_que_volta_nao_desfaz_o_envio_que_chegou(api, tmp_path, assunto, volta):
+    """A planilha chegou. No dia seguinte alguem cobra na mesma conversa, pelo Outlook, e a cobranca volta por caixa cheia."""
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    destino = "destino@exemplo.com.br"
+    eid = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, para=[destino], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, remetente, strftime('%Y-%m-%dT%H:%M:%SZ', enviado_em, '+1 day') AS cobrou, "
+                  "strftime('%Y-%m-%dT%H:%M:%SZ', enviado_em, '+1 day', '+1 minute') AS voltou FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], nome="001", de=conv["remetente"], recebida_em=conv["cobrou"],
+                       assunto="RES: CT-337", texto="Prezados, alguma posição sobre a medição?")
+    _resposta_simulada(tmp_path, conv["conversa_id"], nome="002", de="postmaster@exemplo.com.br", recebida_em=conv["voltou"],
+                       assunto=assunto, texto=f"A mensagem para {destino} não foi entregue: caixa cheia. 552 5.2.2")
+    cl.post("/api/correio/respostas/ler")
+    d = _medicao(cl, mid)
+    assert (d["estado"], bool(d["envio_planilha"]["falha_entrega"])) == (("planilha_gerada", True) if volta else ("planilha_enviada", False))

@@ -18,6 +18,7 @@ O cadastro nao guarda a data de cada endereco: o endereco que a pessoa tira desd
 como antes desta regra, e o que saiu do cadastro (fora o fiscal) segue no e-mail ate' a pessoa o tirar uma vez."""
 import datetime
 import json
+import re
 
 from app import ac_da_carta, carta
 
@@ -67,13 +68,29 @@ def sem_quem_saiu(conn, contrato_id: int, *listas: list[str], menos=()) -> list[
     return [[x for x in lista if x.strip().lower() not in fora] for lista in listas]
 
 
+# Os codigos (RFC 3463) que dizem que o endereco nao existe ou foi desativado; o 5.4.1, o 5.4.4 e o 5.4.310 sao os da Microsoft
+# para a caixa e o dominio que nao existem. Nos outros (caixa cheia, mensagem grande, recusa do servidor) ele esta' certo.
+_ENDERECO_ERRADO = re.compile(r"5\.(?:1\.\d+|2\.1|4\.(?:1|4|310))")
+
+
+def endereco_errado(codigo: str | None) -> bool:
+    """Se a devolucao com este codigo diz que o endereco esta' errado. A de antes de o codigo ser guardado conta como tal."""
+    return not codigo or _ENDERECO_ERRADO.fullmatch(codigo) is not None
+
+
 def sem_os_devolvidos(conn, contrato_id: int, *listas: list[str]) -> list[list[str]]:
-    """As listas de e-mail sem o endereco que ja' devolveu a planilha/carta nesta obra, que o cadastro pode continuar
-    sugerindo. No lugar dele entra o que a pessoa pos no reenvio, menos o fiscal, que cada etapa sugere por si."""
-    no_lugar = {}
-    for r in conn.execute("SELECT d.destinatario, d.envio_id, p.medicao_id FROM medicao_planilha_devolucoes d "
+    """As listas de e-mail sem o endereco errado que ja' devolveu a planilha/carta nesta obra, que o cadastro pode continuar
+    sugerindo. No lugar dele entra o que a pessoa pos no reenvio, menos o fiscal, que cada etapa sugere por si. O que ela pos
+    de volta num envio seguinte da planilha, que nao voltou, vale de novo."""
+    no_lugar, depois = {}, da_planilha(conn, contrato_id)
+    for r in conn.execute("SELECT d.destinatario, d.envio_id, d.codigo, p.medicao_id FROM medicao_planilha_devolucoes d "
                           "JOIN medicao_planilhas p ON p.id=d.planilha_id JOIN medicoes m ON m.id=p.medicao_id "
                           "WHERE m.contrato_id=? ORDER BY d.envio_id", (contrato_id,)).fetchall():
+        if not endereco_errado(r["codigo"]) or any(
+                e["id"] > r["envio_id"] and r["destinatario"] in {x.strip().lower() for x in _lista(e["para"]) + _lista(e["copia"])}
+                for e in depois):
+            no_lugar.pop(r["destinatario"], None)
+            continue
         reenvio = conn.execute("SELECT v.para FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
                                "WHERE e.medicao_id=? AND v.id>? ORDER BY v.id LIMIT 1", (r["medicao_id"], r["envio_id"])).fetchone()
         no_lugar[r["destinatario"]] = _lista(reenvio["para"]) if reenvio else []

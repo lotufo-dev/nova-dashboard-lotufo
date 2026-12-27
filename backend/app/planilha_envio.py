@@ -177,19 +177,34 @@ def carta_opcional(conn, contrato_id: int) -> bool:
     return bool(lista) and 1 not in lista
 
 
-def _falha_entrega(conn, mid: int) -> str | None:
-    """O endereco devolvido, apenas enquanto faltar reenviar a medicao."""
+def _falha_entrega(conn, mid: int) -> dict:
+    """O endereco devolvido (`falha_entrega`) e se o motivo foi ele estar errado (`falha_endereco`), apenas enquanto faltar
+    reenviar a medicao."""
     r = conn.execute(
-        "SELECT d.destinatario FROM medicao_planilha_devolucoes d "
+        "SELECT d.destinatario, d.codigo FROM medicao_planilha_devolucoes d "
         "JOIN medicao_planilhas p ON p.id=d.planilha_id JOIN medicoes m ON m.id=p.medicao_id "
         "WHERE m.id=? AND m.estado='planilha_gerada' ORDER BY d.envio_id DESC LIMIT 1", (mid,)).fetchone()
-    return r[0] if r else None
+    return {"falha_entrega": r["destinatario"] if r else None,
+            "falha_endereco": bool(r and destinatarios.endereco_errado(r["codigo"]))}
 
 
 def a_reenviar(conn) -> set[int]:
     return {r[0] for r in conn.execute(
         "SELECT DISTINCT m.id FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
         "JOIN medicoes m ON m.id=p.medicao_id WHERE m.estado='planilha_gerada'")}
+
+
+def _voltou_o_envio(conn, conversa_id: str, envio, assunto: str | None) -> bool:
+    """A devolucao e' do proprio envio, e nao de uma cobranca ou de um encaminhamento posterior na mesma conversa (a
+    distincao de `respostas_orgao._devolucoes_da_nota`). O aviso que nao repete o assunto nao diz qual voltou: com mensagem de
+    quem enviou, pelo Outlook, no meio, fica como aviso e o envio nao se desfaz."""
+    from app import respostas_orgao
+    if not respostas_orgao._devolucoes_da_nota([(envio["voltou_em"], assunto, None)], [], envio, json.loads(envio["para"])):
+        return False
+    return bool(respostas_orgao._ASSUNTO_DEVOLVIDO.match(assunto or "")) or conn.execute(
+        f"SELECT 1 FROM medicao_mensagens_proprias p WHERE p.conversa_id=? AND p.remetente=? AND {respostas_orgao._DE_FORA_DO_SISTEMA} "
+        "AND julianday(p.enviada_em) BETWEEN ? AND ?",
+        (conversa_id, envio["remetente"].lower(), envio["enviado"], envio["voltou_em"])).fetchone() is None
 
 
 def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) -> bool:
@@ -209,6 +224,7 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     texto = re.split(r"(?im)^[ \t]*(?:>|\-+\s*(?:original message|mensagem original)|"
                      r"(?:from|de|original message headers|cabeçalhos de mensagem originais):)",
                      msg["texto"] or "", maxsplit=1)[0]
+    codigo = None
     acoes = re.findall(r"(?im)^[ \t]*action:[ \t]*(\S+)", texto)
     status = re.findall(r"(?im)^[ \t]*status:[ \t]*(\S+)", texto)
     if acoes and [a.lower() for a in acoes] != ["failed"]:
@@ -216,12 +232,15 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     if status:
         if len(status) != 1 or not re.fullmatch(r"5\.\d{1,3}\.\d{1,3}", status[0]):
             return False
-    elif not re.search(r"\b5\d\d[ -]+5\.\d{1,3}\.\d{1,3}\b", texto):
+        codigo = status[0]
+    elif smtp := re.search(r"\b5\d\d[ -]+(5\.\d{1,3}\.\d{1,3})\b", texto):
+        codigo = smtp[1]
+    else:
         return False
     mid = envio["medicao_id"]
     r = conn.execute(
-        "SELECT e.id, e.planilha_id, e.numero_oficio, e.justificativa, v.para, v.copia, v.cco, v.remetente, "
-        "m.planilha_enviada_em FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
+        "SELECT e.id, e.planilha_id, e.numero_oficio, e.justificativa, v.para, v.copia, v.cco, v.remetente, v.assunto, "
+        "julianday(v.enviado_em) AS enviado, julianday(?) AS voltou_em, m.planilha_enviada_em FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
         "JOIN medicoes m ON m.id=e.medicao_id WHERE e.medicao_id=? AND v.id=? AND v.conversa_id=? "
         "AND m.estado='planilha_enviada' AND m.planilha_envio_origem='sistema' AND e.envio_reservado_em IS NULL "
         "AND julianday(?)>=julianday(v.enviado_em) "
@@ -234,8 +253,11 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
         "                AND (envio_id IS NOT NULL OR envio_reservado_em IS NOT NULL)) "
         f"AND NOT EXISTS (SELECT 1 FROM audit_log WHERE acao='{envio_reserva.ACAO_ENCERRAR}' AND entidade='medicao' "
         "                AND entidade_id=CAST(m.id AS TEXT)) "
-        f"AND {_NAO_REDIRECIONADO}", (mid, envio["envio_id"], envio["conversa_id"], msg["recebida_em"])).fetchone()
+        f"AND {_NAO_REDIRECIONADO}", (msg["recebida_em"], mid, envio["envio_id"], envio["conversa_id"],
+                                      msg["recebida_em"])).fetchone()
     if not r or json.loads(r["copia"]) or json.loads(r["cco"] or "[]"):
+        return False
+    if not _voltou_o_envio(conn, envio["conversa_id"], r, msg["assunto"]):
         return False
     para = json.loads(r["para"])
     if len(para) != 1:
@@ -276,8 +298,8 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     # A tentativa fica no historico com o envio original e o aviso. A linha da versao volta
     # a aceitar uma unica reserva, sob o mesmo lock. O proximo clique precisa corrigir o destino.
     conn.execute("INSERT INTO medicao_planilha_devolucoes "
-                 "(envio_id, planilha_id, resposta_id, numero_oficio, justificativa, destinatario) VALUES (?,?,?,?,?,?)",
-                 (envio["envio_id"], r["planilha_id"], resposta_id, r["numero_oficio"], r["justificativa"], endereco))
+                 "(envio_id, planilha_id, resposta_id, numero_oficio, justificativa, destinatario, codigo) VALUES (?,?,?,?,?,?,?)",
+                 (envio["envio_id"], r["planilha_id"], resposta_id, r["numero_oficio"], r["justificativa"], endereco, codigo))
     conn.execute("UPDATE medicao_planilha_envios SET envio_id=NULL, numero_oficio=NULL, justificativa=NULL WHERE id=?",
                  (r["id"],))
     conn.execute("UPDATE medicoes SET estado='planilha_gerada', planilha_enviada_em=NULL, planilha_envio_origem=NULL "
@@ -348,7 +370,7 @@ def situacao(conn, medicao_id: int) -> dict:
     return {"disponivel": motivo is None, "motivo": sem_pacote if no_portal else motivo,
             "pacote": sem_pacote is None,
             "pendencias_pacote": _pendencias(conn, m)["lista"] if no_portal and sem_pacote is None else [],
-            "envios": envios(conn, medicao_id), "falha_entrega": _falha_entrega(conn, medicao_id),
+            "envios": envios(conn, medicao_id), **_falha_entrega(conn, medicao_id),
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
             "pecas_do_orgao": [{k: x[k] for k in CAMPOS_DA_PECA} for x in _ordem(pedidas)],
             # #953: onde o sistema monta a carta, o que vai no oficio se anexa em PDF e entra no PDF montado
@@ -1070,10 +1092,11 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
         motivo = _recusa(conn, _medicao(conn, medicao_id))
         if motivo:
             raise ValueError(motivo)
-        if _falha_entrega(conn, medicao_id):
+        if _falha_entrega(conn, medicao_id)["falha_entrega"]:
             recusados = {r[0] for r in conn.execute(
-                "SELECT d.destinatario FROM medicao_planilha_devolucoes d "
-                "JOIN medicao_planilhas p ON p.id=d.planilha_id WHERE p.medicao_id=?", (medicao_id,))}
+                "SELECT d.destinatario, d.codigo FROM medicao_planilha_devolucoes d "
+                "JOIN medicao_planilhas p ON p.id=d.planilha_id WHERE p.medicao_id=?", (medicao_id,))
+                if destinatarios.endereco_errado(r["codigo"])}
             if recusados.intersection(x.strip().lower() for x in [*para, *copia, *(cco or [])]):
                 raise ValueError("A entrega falhou nesse endereço. Corrija o destinatário antes de reenviar.")
         conn.execute(f"INSERT OR IGNORE INTO {TABELA} (medicao_id, planilha_id) VALUES (?,?)",
