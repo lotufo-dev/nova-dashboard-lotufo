@@ -296,7 +296,8 @@ def _linha(conn, protocolo_id: int) -> dict:
 # --- criar e pecas ---------------------------------------------------------------------------------
 
 def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list[int],
-          numero_oficio: str | None) -> int:
+          numero_oficio: str | None, herdado_de: int | None = None) -> int:
+    """`herdado_de`: o protocolo de onde vem o numero, quando o envio se refaz; se o ano dele foi digitado vem junto."""
     c = _contrato(conn, contrato_id)
     familia, regras, o = _orgao(conn, c)
     e = _etapa(familia, etapa)
@@ -321,6 +322,7 @@ def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list
         sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
                              (c["entidade_id"],)).fetchone()["sigla_oficio"] if c.get("entidade_id") else "LT"
         canon = oficios.canonico(numero_oficio or "", sigla, tempo.hoje_local().year)
+    ano_digitado = oficios.digitou_o_ano(numero_oficio) if herdado_de is None else oficios.ano_digitado(conn, "protocolo", herdado_de)
     with db.mutacao(conn):
         pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, numero_oficio, usuario_id) "
                            "VALUES (?,?,?,?,?)", (contrato_id, etapa, natureza, canon, usuario_id)).lastrowid
@@ -328,7 +330,7 @@ def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list
             conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?,?)", (pid, mid))
         auditoria.registrar(conn, usuario_id, "protocolo.criar", "protocolo", pid, None,
                             {"etapa": etapa, "medicoes": ids, "numero_oficio": canon,
-                             **({"ano_digitado": oficios.digitou_o_ano(numero_oficio)} if canon else {})})
+                             **({"ano_digitado": ano_digitado} if canon else {})})
     return pid
 
 

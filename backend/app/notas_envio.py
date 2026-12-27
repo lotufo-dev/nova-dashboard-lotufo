@@ -536,10 +536,11 @@ def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], num
                 return p["id"]
         if manter and ativos:
             return min(ativos)
-        anterior = next((p["numero_oficio"] for p in ativos.values() if p["numero_oficio"]), None)
+        anterior = None if numero_oficio else next((p for p in ativos.values() if p["numero_oficio"]), None)
         for p in ativos.values():
             protocolo.descartar(conn, usuario_id, p["id"], "Envio recomposto na página Notas")
-        return protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, numero_oficio or anterior)
+        return protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, anterior["numero_oficio"] if anterior else numero_oficio,
+                               herdado_de=anterior["id"] if anterior else None)
 
 
 def _paginas(conn, p: dict, familia: str, regras: dict, hoje: datetime.date) -> list[str]:

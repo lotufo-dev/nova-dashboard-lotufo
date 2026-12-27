@@ -258,6 +258,33 @@ def test_envio_por_fora_nao_diz_qual_folha_do_dp_foi(api, monkeypatch):
     assert gravado and any("08/2026" in g for g in gravado) and not any("07/2026" in g for g in gravado)
 
 
+@pytest.mark.parametrize("digitado, numero", [("480", "CT-480-LT-2026"), ("480/2027", "CT-480-LT-2027")])
+def test_numero_da_carta_segue_a_data_tambem_depois_de_juntar_outra_nota(api, monkeypatch, digitado, numero):
+    """Em janeiro, com a carta de dezembro: juntar outra nota refaz o envio com o numero ja' dado, e so' o ano que a pessoa
+    digitou fica como esta'. Juntar duas vezes da' no mesmo."""
+    cl, c, ids = api
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2027, 1, 5))
+    outras = []
+    for n in (24, 25):
+        outras.append(c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, "
+                                "valor_protocolado_centavos, nota_emitida_em) VALUES (?,?,'execucao','2026-10','nota_emitida',"
+                                "500000,'2026-11-15')", (ids["vg"], n)).lastrowid)
+        c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, tamanho) "
+                  "SELECT ?, fonte, tipo_doc, ?, ?, ?, arquivo, sha256, tamanho FROM medicao_documentos WHERE medicao_id=? "
+                  "AND tipo_doc='nfs' LIMIT 1", (outras[-1], f"NFS 999{n}.pdf", f"999{n}", f"pdf:{n}", ids["vg_exec"]))
+    c.commit()
+    mids = [ids["vg_exec"], ids["vg_reaj"]]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["vg"], "medicao_ids": mids,
+                                                    "numero_oficio": digitado}).json()["protocolo_id"]
+    for outra in outras:                    # "Juntar neste e-mail": a tela manda as medicoes, sem o numero
+        mids.append(outra)
+        r = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["vg"], "medicao_ids": mids})
+        assert r.status_code == 200 and r.json()["protocolo_id"] != pid, r.text
+        pid = r.json()["protocolo_id"]
+    r = cl.post(f"/api/protocolos/{pid}/montar", json={"refazer_texto": True, "data": "2026-12-30"})
+    assert r.status_code == 200 and r.json()["numero_oficio"] == numero, r.text
+
+
 def test_sinfra_corpo_pelos_anexos_regularidade_com_nome_novo_e_sem_cno(svc):
     c, ids = svc
     pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"], ids["sinfra_reaj"]])
