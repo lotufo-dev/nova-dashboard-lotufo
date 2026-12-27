@@ -27,7 +27,7 @@ export type ItemEnvio = {
   // numero; sem nota ligada, uma linha sem numero). `cancelada`: a impressao diz que a nota foi cancelada, e falta a nova
   sem_pdf?: { numero: string | null; natureza: string; medicao_id: number; valor_centavos: number | null; cancelada?: boolean }[];
   // e os PDFs de nota anexados que ficam fora do e-mail porque o numero nao foi lido nem digitado
-  sem_leitura?: { arquivo: string; natureza: string; medicao_id: number }[];
+  sem_leitura?: { arquivo: string; natureza: string; medicao_id: number; outra_empresa?: boolean }[];
 };
 // `numero` nulo: o PDF anexado que a leitura nao entendeu e que nao esta' ligado a nenhuma nota; vale o nome do arquivo
 export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null };

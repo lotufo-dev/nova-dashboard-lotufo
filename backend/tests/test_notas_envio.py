@@ -3647,7 +3647,8 @@ def test_pdf_de_nota_sem_leitura_fica_fora_do_envio_com_aviso_e_confirmacao(api,
     item = next(i for i in envio["itens"] if i["chave"] == "notas")
     assert (envio["situacao"], envio["aviso"], item["estado"]) == ("pendente", "PDF de nota sem leitura", "falta")
     assert item["detalhe"].endswith("; PDF sem leitura: NFS nova.pdf")
-    assert item["sem_leitura"] == [{"arquivo": "NFS nova.pdf", "natureza": "execucao", "medicao_id": mid}] and item["sem_pdf"] == []
+    assert item["sem_leitura"] == [{"arquivo": "NFS nova.pdf", "natureza": "execucao", "medicao_id": mid, "outra_empresa": False}]
+    assert item["sem_pdf"] == []
     pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
                                                     "numero_oficio": "361"}).json()["protocolo_id"]
     protocolo.montar(c, 1, pid, hoje=HOJE)
@@ -3694,6 +3695,14 @@ def test_consorcio_completo_nao_avisa_do_pdf_sem_leitura_que_a_frc_dispensa(conn
     assert aviso["mensagem"] == (
         "14ª Medição: o PDF rascunho.pdf não foi lido e não vai no e-mail. Se é a nota da Lotufo, informe o número, a data e "
         "o valor dele no passo Notas. Se é a de outra consorciada, anexe o PDF original dela")
+    # quem ja' respondeu no passo Notas nao e' perguntado de novo: so' falta o PDF que o sistema le
+    notas.dizer_de_outra_empresa(conn, usuario, mid, conn.execute("SELECT MAX(id) FROM medicao_documentos").fetchone()[0])
+    aviso, = protocolo.notas_sem_leitura(conn, ms)
+    assert aviso["outra_empresa"] and aviso["mensagem"] == (
+        "14ª Medição: o PDF rascunho.pdf não foi lido e não vai no e-mail. É de outra empresa do consórcio: anexe o PDF "
+        "original dela no passo Notas")
+    envio, = [e for e in notas_envio.a_enviar(conn)["envios"] if mid in e["medicao_ids"]]
+    assert [x["outra_empresa"] for i in envio["itens"] if i["chave"] == "notas" for x in i["sem_leitura"]] == [True]
     test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC[:1])
     assert protocolo.notas_sem_leitura(conn, ms) == []
 

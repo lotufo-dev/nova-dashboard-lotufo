@@ -253,8 +253,8 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         curtos.append("PDF de nota sem leitura")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
                   "detalhe": detalhe, "estado": "falta" if sem_nota or esperam or sem_o_pdf or sem_leitura else "ok",
-                  "sem_leitura": [{"arquivo": x["nome"], "natureza": tipo_de[x["medicao_id"]], "medicao_id": x["medicao_id"]}
-                                  for x in sem_leitura],
+                  "sem_leitura": [{"arquivo": x["nome"], "natureza": tipo_de[x["medicao_id"]], "medicao_id": x["medicao_id"],
+                                   "outra_empresa": x["outra_empresa"]} for x in sem_leitura],
                   "sem_pdf": [*(x for m in sem_nota for x in _notas_sem_pdf(conn, m)), *esperam,
                               *(x for m in ms if (so := {y["nota_id"] for y in sem_o_pdf if y["medicao_id"] == m["id"]})
                                 for x in _notas_sem_pdf(conn, m, so))]})

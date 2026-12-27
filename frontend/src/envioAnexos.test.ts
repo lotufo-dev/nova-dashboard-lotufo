@@ -76,6 +76,13 @@ describe("gruposDeAnexos", () => {
     expect(notas.linhas[2].acao).toEqual({ tipo: "notas", rotulo: "Informar dados" });
   });
 
+  it("o PDF sem leitura já dito de outra empresa do consórcio pede o original dela, e não os dados", () => {
+    const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta", sem_pdf: [],
+      sem_leitura: [{ arquivo: "NFS parceira.pdf", natureza: "execucao", medicao_id: 10, outra_empresa: true }] }] });
+    const linha = gruposDeAnexos(e, null, null)[0].linhas[2];
+    expect([linha.texto, linha.apoio, linha.acao]).toEqual(["NFS parceira.pdf · medição", "de outra empresa, sem leitura: falta o PDF original", { tipo: "notas" }]);
+  });
+
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {
     const e = envio({ itens: [{ chave: "frc:10", rotulo: "FRC assinada", estado: "falta", bloqueia: true, detalhe: "FRC fora do cadastro", medicao_id: 10 },
       { chave: "regularidade:alfa", rotulo: "Regularidade mensal", estado: "ok", detalhe: "10/2026", entidade_id: 1 }] });

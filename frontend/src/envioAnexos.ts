@@ -77,9 +77,11 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
     apoio: n.cancelada ? "cancelada: falta a nova" : n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta",
     // o PDF da cancelada seria recusado, e a nova chega pelo faturamento ou pelo passo Notas
     acao: n.cancelada ? undefined : { tipo: "notas" } }));
+  // a de outra empresa do consórcio só vale pelo PDF que o sistema lê: quem já disse que é dela não tem o que informar
   semLeitura.forEach((n, k) => linhas.push({
-    chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`, apoio: "sem leitura, fora do e-mail", estado: "falta",
-    acao: { tipo: "notas", rotulo: "Informar dados" } }));
+    chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`,
+    apoio: n.outra_empresa ? "de outra empresa, sem leitura: falta o PDF original" : "sem leitura, fora do e-mail", estado: "falta",
+    acao: n.outra_empresa ? { tipo: "notas" } : { tipo: "notas", rotulo: "Informar dados" } }));
   if (itemNotas && itemNotas.estado !== "ok" && semPdf.length + semLeitura.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }
