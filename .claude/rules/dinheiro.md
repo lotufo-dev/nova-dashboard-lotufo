@@ -48,6 +48,9 @@ Os termos (pedido, aprovado, faturado, medido, cota, valor cheio, vínculo) est�
 
 - **Centavos inteiros.** Só `app/dinheiro.py` arredonda, uma vez, no fim.
 - **Cheio e cota.** A medição guarda o valor cheio; a cota é derivada na leitura. O contrato também guarda o cheio (valor original e aditivos), com o percentual da cota ao lado (#1022).
+- **Reajuste que desconta.** A soma ou a tela que lê o aprovado usa `medicoes.SQL_APROVADO` (com o pedido na falta dele,
+  `SQL_VALOR`; na tela, `aprovadoDe`), e a que compara a execução com a nota, `medicoes.valor_do_par`. O aprovado gravado não tem
+  o desconto do espelho: só serve para corrigi-lo e para o aceite da diferença.
 - **Valor congela, correção é evento.** O pedido congela no envio da planilha/carta e o valor protocolado congela
   no protocolo. Corrigir é registrar um evento novo, nunca sobrescrever. O valor que veio do espelho muda gerando
   o espelho de novo; depois do protocolo, por reapresentação.
