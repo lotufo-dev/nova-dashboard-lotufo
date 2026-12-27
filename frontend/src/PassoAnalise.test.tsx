@@ -87,7 +87,8 @@ describe("passo feito: o boletim registrado e a diferença (issue #288)", () => 
     fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(api).toHaveBeenCalledWith("/api/medicoes/5/diferenca-aceita",
-      { method: "POST", body: JSON.stringify({ justificativa: "glosa de itens não executados" }) });
+      { method: "POST", body: JSON.stringify({ justificativa: "glosa de itens não executados",
+        visto: { boletim_id: M.boletins![0].id, aprovado_centavos: M.valor_atestado_centavos, pedido_centavos: M.valor_protocolado_centavos } }) });
   });
 });
 

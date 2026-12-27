@@ -163,7 +163,7 @@ describe("JanelaCancelarOuDesistir", () => {
     expect(ato.className).toContain("k-botao--perigo");
     fireEvent.click(ato);
     await waitFor(() => expect(api).toHaveBeenCalled());
-    expect(corpoEnviado()).toEqual({ estado: "cancelada" });
+    expect(corpoEnviado()).toEqual({ estado: "cancelada", estado_visto: "protocolada" });     // o estado que a janela mostrava
   });
 
   it("a desistência do reajuste leva o motivo quando escrito", async () => {
@@ -174,7 +174,7 @@ describe("JanelaCancelarOuDesistir", () => {
     fireEvent.change(within(janela).getByLabelText("Motivo (opcional)"), { target: { value: "Competência sem cobrança" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Registrar desistência" }));
     await waitFor(() => expect(api).toHaveBeenCalled());
-    expect(corpoEnviado()).toEqual({ estado: "desistida", motivo: "Competência sem cobrança" });
+    expect(corpoEnviado()).toEqual({ estado: "desistida", estado_visto: "prevista", motivo: "Competência sem cobrança" });
   });
 });
 

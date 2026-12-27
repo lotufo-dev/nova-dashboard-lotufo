@@ -252,7 +252,7 @@ export function JanelaCancelarOuDesistir({ m, salvando, agir, aoFechar, erro, es
 
   async function salvar() {
     const ok = await agir(() => api(`/api/medicoes/${m.id}/estado`, {
-      method: "POST", body: JSON.stringify(motivo.trim() ? { estado, motivo: motivo.trim() } : { estado }),
+      method: "POST", body: JSON.stringify({ estado, estado_visto: m.estado, ...(motivo.trim() ? { motivo: motivo.trim() } : {}) }),
     }), cancelar ? "Medição cancelada." : "Desistência registrada.");
     if (ok) aoFechar();
   }

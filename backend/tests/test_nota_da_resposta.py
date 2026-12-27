@@ -310,6 +310,27 @@ def test_validar_sem_nota_esperando_e_recusado(conn, integra):
         notas.validar(conn, U, mid)
 
 
+def test_validar_nao_vale_para_a_nota_que_a_janela_nao_mostrou(conn, integra, _texto, sim):
+    """A nota que chega (pela resposta do faturamento, sem ninguem clicar) com a janela aberta, e a que muda de conferencia,
+    esperam a pessoa ler."""
+    _, mid, saidas = integra
+    _texto(_nota_como({**saidas[0], "iss": saidas[0]["iss"] + 3}, 2224))
+    notas.anexar_pdf(conn, U, mid, PDF, "NFS 2224.pdf")
+    vistas = [{"nota_id": x["nota_id"], "diferencas": x["diferencas"]} for x in notas.a_validar(conn, mid)]
+    assert len(vistas) == 1 and vistas[0]["diferencas"]
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(_vg(saidas, inss=saidas[1]["inss"] - 300_000), 3102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    with pytest.raises(medicoes.Mudou, match="chegou a NF 3102"):
+        notas.validar(conn, U, mid, True, vistas)
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE validada_em IS NOT NULL").fetchone()[0] == 0
+    agora = [{"nota_id": x["nota_id"], "diferencas": x["diferencas"]} for x in notas.a_validar(conn, mid)]
+    with pytest.raises(medicoes.Mudou, match="mudou a conferência da NF 2224"):
+        notas.validar(conn, U, mid, True, [{**agora[0], "diferencas": []}, *agora[1:]])
+    assert len(notas.validar(conn, U, mid, True, agora)["validadas"]) == 2
+
+
 def test_dois_validar_ao_mesmo_tempo_valida_uma_vez(conn, integra, _texto, sim):
     _, mid, saidas = integra
     _cba_anexada(conn, mid, saidas, _texto)

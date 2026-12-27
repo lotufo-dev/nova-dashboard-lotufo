@@ -130,7 +130,7 @@ describe("Notas: a tabela das notas esperadas", () => {
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
     fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
     await waitFor(() => expect(posts()).toEqual([["/api/medicoes/1/notas/validar",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmar: false }) })]]));
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmar: false, vistas: [{ nota_id: 5, diferencas: [] }] }) })]]));
     expect(await screen.findByText("Notas validadas.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalled();
@@ -148,8 +148,24 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(posts()).toEqual([]);
     fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" }));
     await waitFor(() => expect(posts()).toEqual([["/api/medicoes/1/notas/validar",
-      expect.objectContaining({ body: JSON.stringify({ confirmar: true }) })]]));
+      expect.objectContaining({ body: JSON.stringify({ confirmar: true, vistas: [{ nota_id: 5, diferencas: ISS_ACIMA }] }) })]]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a nota que chega com a janela aberta não se valida junto: a recusa diz qual, e a janela passa a mostrá-la", async () => {
+    const MUDOU = "As notas a validar mudaram enquanto esta página estava aberta: chegou a NF 2289. Confira e valide de novo";
+    let dados = comNota(ISS_DIVERGE, { a_validar: [aValidar(2, ISS_ACIMA)] });
+    api.mockImplementation(async (url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") throw new ApiErro(409, MUDOU);
+      return url.endsWith("/notas") ? dados : {};
+    });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    dados = comNota(ISS_DIVERGE, { a_validar: [aValidar(2, ISS_ACIMA), { ...aValidar(2, ISS_ACIMA), nota_id: 6, numero: 2289 }] });
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" }));
+    expect(await within(janela).findByText(MUDOU)).toBeTruthy();
+    expect(await within(janela).findByRole("table", { name: "Nota 2289: espelho e nota" })).toBeTruthy();
   });
 
   it("grupo 3 (valor bruto, tomador ou município): a janela não deixa seguir e diz o que fazer", async () => {

@@ -376,9 +376,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
-              aoRegistrar={envioId => {
+              aoRegistrar={(envioId, porEnviar) => {
                 setConfirmacao(""); setRecusa("");
-                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() });
+                mostrar({ titulo: porEnviar ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
+                  texto: porEnviar ? `A ${rotuloVersao(porEnviar)} entrou enquanto esta página estava aberta e ainda precisa ser enviada.` : undefined, desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() });
                 depois();
               }} />
           )}
@@ -419,7 +420,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
-  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void; aoRegistrar: (envioId?: number) => void;
+  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
+  /** `porEnviar`: a revisao que entrou enquanto a pessoa registrava o envio da versao que via */
+  aoRegistrar: (envioId?: number, porEnviar?: number | null) => void;
 }) {
   const id = useId();
   const [data, setData] = useState(hojeLocal());
@@ -453,17 +456,18 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
     const fd = new FormData();
     fd.append("enviado_em", data);
     fd.append("meio", meio);
+    fd.append("versao", String(vigente.versao));        // o envio e' da versao que esta' na tela
     if (oficio.trim()) fd.append("numero_oficio", oficio.trim());
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
-    let r: { envio_auditoria_id?: number };
+    let r: { envio_auditoria_id?: number; versao_por_enviar?: number | null };
     try {
-      r = await envio.enviar<{ envio_auditoria_id?: number }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
+      r = await envio.enviar<typeof r>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
     } catch (e) {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
       return;
     }
-    aoRegistrar(r?.envio_auditoria_id);
+    aoRegistrar(r?.envio_auditoria_id, r?.versao_por_enviar);
   }
 
   return (

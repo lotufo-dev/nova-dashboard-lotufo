@@ -901,10 +901,14 @@ def _versao_enviada(conn, medicao_id: int) -> int:
     return maior
 
 
+_DA_VERSAO = ("valor_protocolado_centavos", "periodo_inicio", "periodo_fim")     # o que a medicao leva da versao
+
+
 def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, dict]:
     """Recusas do "enviado por fora" (ValueError), sem gravar nada: a rota chama antes de ler o .eml e
     `registrar_envio_externo` de novo sob o lock. Devolve (medicao, versao vigente da planilha/carta).
-    Na 1a vez a medicao esta' em `planilha_gerada`; depois, so' uma revisao ainda nao enviada vai (E3)."""
+    Na 1a vez a medicao esta' em `planilha_gerada`; depois, so' uma revisao ainda nao enviada vai (E3).
+    `dados["versao"]`: a que a pessoa tinha na tela, e e' dela o envio; a revisao que entrou no meio continua por enviar."""
     try:
         data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
     except (TypeError, ValueError):
@@ -914,8 +918,8 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if not (dados.get("meio") or "").strip():
         raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
-    vigente = conn.execute("SELECT id, versao FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
-                           (medicao_id,)).fetchone()
+    vigente = conn.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=? AND versao<=COALESCE(?, versao) "
+                           "ORDER BY versao DESC LIMIT 1", (medicao_id, dados.get("versao"))).fetchone()
     if vigente is None:
         raise ValueError("Esta medição não tem planilha/carta registrada para enviar")
     if m["estado"] not in ESTADOS_ENVIO:
@@ -924,8 +928,8 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] == "planilha_enviada" and vigente["versao"] == versao_recebida(conn, medicao_id):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta veio do órgão na resposta do e-mail: "
                          "para enviar de novo, registre uma revisão")
-    if m["estado"] == "planilha_enviada" and vigente["versao"] <= max(_versao_enviada(conn, medicao_id), 1):
-        raise ValueError(f"A versão {vigente['versao']} da planilha/carta já foi enviada: para enviar de novo, "
+    if m["estado"] == "planilha_enviada" and vigente["versao"] <= (enviada := max(_versao_enviada(conn, medicao_id), 1)):
+        raise ValueError(f"A versão {enviada} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
     # a versao que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios da mesma
     reservada = conn.execute("SELECT 1 FROM medicao_planilha_envios WHERE planilha_id=? AND envio_id IS NULL "
@@ -997,10 +1001,11 @@ def oficio_da_carta(pdf: bytes | None) -> str | None:
     return f"{numero}/{ano}"
 
 
-def oficio_da_carta_vigente(conn, medicao_id: int) -> str | None:
-    """#1079: o nº lido da carta da versao vigente da planilha/carta (o envio por fora sem o nº digitado)."""
-    r = conn.execute("SELECT arquivo FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
-                     (medicao_id,)).fetchone()
+def oficio_da_carta_vigente(conn, medicao_id: int, versao: int | None = None) -> str | None:
+    """#1079: o nº lido da carta da versao vigente da planilha/carta, ou da `versao` que a pessoa enviou (o envio por fora
+    sem o nº digitado)."""
+    r = conn.execute("SELECT arquivo FROM medicao_planilhas WHERE medicao_id=? AND versao<=COALESCE(?, versao) "
+                     "ORDER BY versao DESC LIMIT 1", (medicao_id, versao)).fetchone()
     if r is None or not r["arquivo"]:
         return None
     try:
@@ -1075,6 +1080,8 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
         with db.mutacao(conn):
             try:
                 m, vigente = conferir_envio_externo(conn, medicao_id, dados)     # de novo, sob o lock
+                nova = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=? AND versao>?",
+                                    (medicao_id, vigente["versao"])).fetchone()[0]      # a revisao que entrou no meio
                 campos = oficio_e_processo(conn, m, dados, datetime.date.fromisoformat(data))
                 protocolo_ = campos["numero_protocolo"]
                 rel = None
@@ -1089,6 +1096,13 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                 antes, reajuste_id = None, None
                 if m["estado"] == "planilha_gerada":
                     antes = {k: m[k] for k in ("estado", "planilha_enviada_em", "planilha_envio_origem")}
+                    if nova is not None:
+                        # o pedido e' o da versao que foi ao orgao, como no envio pelo sistema, e nao o da revisao
+                        antes |= {k: m[k] for k in _DA_VERSAO}
+                        conn.execute("UPDATE medicoes SET valor_protocolado_centavos=?, periodo_inicio=?, periodo_fim=? "
+                                     "WHERE id=? AND estado='planilha_gerada'",
+                                     (vigente["valor_pedido_centavos"], vigente["periodo_inicio"], vigente["periodo_fim"],
+                                      medicao_id))
                     # o pedido congela pelo estado, como no envio pelo sistema; `congelada` e' do protocolo da nota
                     # (ele tambem congela o valor original do contrato)
                     cur = conn.execute(
@@ -1145,9 +1159,10 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
     # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
+    # `versao_por_enviar`: a revisao que entrou enquanto a pessoa registrava, e que ela ainda nao viu;
     # `eml`: o que a Nova medicao (`registrar_com_envio`) limpa se a transacao de fora voltar atras
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
-            "envio_auditoria_id": envio_id,
+            "envio_auditoria_id": envio_id, "versao_por_enviar": nova,
             "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
 
 
@@ -1248,6 +1263,10 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int |
                                (antes_ev["estado"], antes_ev.get("planilha_enviada_em"),
                                 antes_ev.get("planilha_envio_origem"), medicao_id))
             db.exigir_uma_linha(cur, "A medição mudou enquanto o envio era desfeito: confira e tente de novo")
+            if "valor_protocolado_centavos" in antes_ev:        # o envio era de versao anterior a' vigente: volta o dela
+                conn.execute("UPDATE medicoes SET valor_protocolado_centavos=?, periodo_inicio=?, periodo_fim=? WHERE id=?",
+                             (*(antes_ev[k] for k in _DA_VERSAO), medicao_id))
+                feito.update({k: antes_ev[k] for k in _DA_VERSAO})
             feito.update(estado=antes_ev["estado"], planilha_enviada_em=antes_ev.get("planilha_enviada_em"),
                          planilha_envio_origem=antes_ev.get("planilha_envio_origem"))
         if reajuste_id is not None:

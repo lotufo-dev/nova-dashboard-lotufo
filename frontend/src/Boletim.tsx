@@ -84,6 +84,13 @@ type RespostaBoletim = { par?: { medicao_id: number; tipo: string; numero: numbe
   /** a capa e' de outro contrato: a frase do servidor */
   outra_obra?: string | null };
 
+/** O aceite logo depois do registro vale para o boletim que acabou de entrar, e so' para ele. */
+function vistoNoRegistro(resposta: unknown) {
+  const r = resposta as { id?: number; aprovado_centavos?: number; pedido_centavos?: number | null } | null;
+  return typeof r?.id === "number" && typeof r.aprovado_centavos === "number" && typeof r.pedido_centavos === "number"
+    ? { visto: { boletim_id: r.id, aprovado_centavos: r.aprovado_centavos, pedido_centavos: r.pedido_centavos } } : {};
+}
+
 export function confirmacaoBoletim(m: Medicao, resposta: unknown): string {
   const { par, outra_obra: outraObra } = (resposta as RespostaBoletim | null) ?? {};
   if (par && "medicao_id" in par) {
@@ -245,7 +252,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
       if (!aceitar) { aoConcluir(); return; }
       if (erros.motivo) { focarPrimeiro(); return; }
       const ok = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
-        method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
+        method: "POST", body: JSON.stringify({ justificativa: motivo.trim(), ...vistoNoRegistro(gravado.resposta) }),
       }), () => `${confirmacaoBoletim(m, gravado.resposta)} Diferença aceita.`);
       if (ok) aoConcluir();
       return;
@@ -265,7 +272,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     if (!aceitar) { aoConcluir(); return; }
     setGravado({ resposta: respostaServidor });
     const ok2 = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
-      method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
+      method: "POST", body: JSON.stringify({ justificativa: motivo.trim(), ...vistoNoRegistro(respostaServidor) }),
     }), () => `${confirmacaoBoletim(m, respostaServidor)} Diferença aceita.`);
     if (ok2) aoConcluir();
   }
@@ -509,8 +516,10 @@ export function JanelaAceiteDiferenca({ m, titulo, obra, salvando, agir, aoFecha
   async function salvar() {
     setTentou(true);
     if (falta) { document.getElementById(`${p}-motivo`)?.focus(); return; }
+    const b = boletimVigente(m);
     const ok = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
-      method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
+      method: "POST", body: JSON.stringify({ justificativa: motivo.trim(),
+        ...(b && pedido !== null && aprovado !== null ? { visto: { boletim_id: b.id, aprovado_centavos: aprovado, pedido_centavos: pedido } } : {}) }),
     }), "Diferença aceita.");
     if (ok) aoFechar();
   }

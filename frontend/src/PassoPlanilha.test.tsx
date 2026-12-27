@@ -119,8 +119,8 @@ describe("Passo Planilha e carta: a vez", () => {
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
     expect(url).toBe("/api/medicoes/5/planilhas/envio-externo");
-    expect([fd.get("enviado_em"), fd.get("meio"), fd.get("numero_oficio"), fd.get("numero_protocolo"), fd.get("eml")])
-      .toEqual(["2026-09-02", "Balcão do órgão", "301/2026", "https://siga.exemplo.gov.br/processo/123", null]);
+    expect([fd.get("versao"), fd.get("enviado_em"), fd.get("meio"), fd.get("numero_oficio"), fd.get("numero_protocolo"), fd.get("eml")])
+      .toEqual(["1", "2026-09-02", "Balcão do órgão", "301/2026", "https://siga.exemplo.gov.br/processo/123", null]);
     const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
     expect(aoMudar).toHaveBeenCalledTimes(1);
     // relido, o passo ja' e' o feito: a tabela dos envios
@@ -131,6 +131,16 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
     expect(await screen.findByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
     expect(aoMudar).toHaveBeenCalledTimes(2);
+  });
+
+  it("a revisão que entrou com a página aberta: a mensagem diz de que versão é o envio e qual falta enviar", async () => {
+    servidor(() => detalhe());
+    apiForm.mockResolvedValue({ versao: 1, envio_auditoria_id: 77, versao_por_enviar: 2 });
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await screen.findByText("Envio da Versão 1 registrado.")).toBeTruthy();
+    expect(screen.getByText("A Versão 2 entrou enquanto esta página estava aberta e ainda precisa ser enviada.")).toBeTruthy();
   });
 
   it("data futura não sai; a recusa do servidor aparece no formulário, sem a mensagem flutuante", async () => {

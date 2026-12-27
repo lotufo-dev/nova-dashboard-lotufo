@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
-import { api, mensagemDeErro } from "./api";
+import { api, ApiErro, mensagemDeErro } from "./api";
 import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { notaAindaVai, tituloMedicao } from "./medicao";
@@ -199,7 +199,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       await fn();
       await carregar();
       aoMudar();
-    } catch (e) { setRecusa({ onde: qual, texto: mensagemDeErro(e) }); } finally { setAcao(null); }
+    } catch (e) {
+      setRecusa({ onde: qual, texto: mensagemDeErro(e) });
+      // o servidor recusou porque a medicao ja' e' outra: a lista (e a janela aberta) passa a mostrar a de agora
+      if (e instanceof ApiErro && e.status === 409) carregar().catch(() => {});
+    } finally { setAcao(null); }
   };
 
   const emBranco = (nome: string, r: Anexado): Manual =>
@@ -331,10 +335,12 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   // abre a janela que nao deixa seguir. O servidor confere o mesmo (409 no grupo 3 e no 2 sem a confirmacao).
   const aValidar = dados?.a_validar ?? [];
   const grupoValidar = aValidar.reduce<number>((g, x) => Math.max(g, x.grupo), 0);
+  // a nota que chegou com a janela aberta pode ser das que nao seguem: a janela acompanha a lista
+  const janelaValidar = validando !== null && grupoValidar === 3 ? 3 : validando;
   const enviarValidar = async (confirmar: boolean) => {
     await agir("validar", async () => {
       const r = await api<{ estado: string }>(`/api/medicoes/${medicao.id}/notas/validar`,
-        { method: "POST", body: JSON.stringify({ confirmar }) });
+        { method: "POST", body: JSON.stringify({ confirmar, vistas: aValidar.map(x => ({ nota_id: x.nota_id, diferencas: x.diferencas })) }) });
       setValidando(null);
       mensagem({ titulo: "Notas validadas.", texto: r.estado !== "nota_emitida" ? rotuloBloco
         : faltaValidar ?? "A medição segue para o Envio da nota." });
@@ -742,7 +748,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         </Janela>
       )}
 
-      {validando === 2 && (
+      {janelaValidar === 2 && (
         <Janela titulo="Validar as notas" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
           pe={<>
             <Botao onClick={() => setValidando(null)}>Cancelar</Botao>
@@ -761,7 +767,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         </Janela>
       )}
 
-      {validando === 3 && (
+      {janelaValidar === 3 && (
         <Janela titulo="A nota não segue" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
           pe={<Botao onClick={() => setValidando(null)}>Fechar</Botao>}>
           <div className="k-pilha k-pilha--4">

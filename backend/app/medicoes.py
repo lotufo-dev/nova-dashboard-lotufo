@@ -93,6 +93,11 @@ def estado_no_fluxo(conn, contrato_id: int, tipo: str, etapa: str) -> str:
     return "prevista"
 
 
+class Mudou(ValueError):
+    """O pedido partiu de uma pagina aberta antes: o que a pessoa lia ja' nao e' o que esta' gravado. A rota responde 409, a
+    frase diz o que mudou e a tela se rele."""
+
+
 def nome_medicao(numero, tipo: str) -> str:
     """"Medição 32 de execução" para mensagem de erro."""
     return f"Medição {numero} de {ROTULO_TIPO.get(tipo, tipo)}"
@@ -833,9 +838,12 @@ def diferenca_aceita(conn, medicao_id: int) -> dict | None:
     return {**dict(r), "diferenca_centavos": r["aprovado_centavos"] - r["pedido_centavos"]}
 
 
-def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, justificativa: str | None) -> int:
+def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, justificativa: str | None,
+                      visto: dict | None = None) -> int:
     """Aceita a diferenca do boletim vigente abaixo do pedido, com justificativa: o aviso "aprovado abaixo do pedido"
-    some para a operacao e a diretoria. Evento append-only (migracao 073) ligado ao boletim vigente."""
+    some para a operacao e a diretoria. Evento append-only (migracao 073) ligado ao boletim vigente. `visto`: o boletim, o
+    aprovado e o pedido que a janela mostrava; se ja' sao outros, o aceite seria de um corte que a pessoa nao leu
+    (`Mudou`)."""
     justificativa = (justificativa or "").strip()
     if len(justificativa) < MIN_JUSTIFICATIVA_DIFERENCA:
         raise ValueError(f"Informe a justificativa (ao menos {MIN_JUSTIFICATIVA_DIFERENCA} caracteres)")
@@ -855,6 +863,12 @@ def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
         aprovado, pedido = m["valor_atestado_centavos"], m["valor_protocolado_centavos"]
         if pedido is None or aprovado is None:
             raise ValueError("Sem o pedido da medição não há como aceitar a diferença")
+        boletim = conn.execute("SELECT MAX(id) FROM medicao_atestos WHERE medicao_id=? AND arquivo IS NOT NULL",
+                               (medicao_id,)).fetchone()[0]
+        if visto is not None and visto != {"boletim_id": boletim, "aprovado_centavos": aprovado, "pedido_centavos": pedido}:
+            from app.dinheiro import format_brl
+            raise Mudou(f"O boletim desta medição mudou enquanto esta página estava aberta: o aprovado agora é "
+                        f"{format_brl(aprovado)}, para um pedido de {format_brl(pedido)}. Confira a diferença e aceite de novo")
         if conn.execute("SELECT 1 FROM medicao_diferencas_aceitas WHERE atesto_id=? AND pedido_centavos=?",
                         (vigente, pedido)).fetchone():
             raise ValueError("A diferença deste boletim já foi aceita")
@@ -1296,9 +1310,10 @@ def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
 
 
 def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str | None,
-                 data: str | None = None, origem: str | None = None) -> None:
+                 data: str | None = None, origem: str | None = None, estado_visto: str | None = None) -> None:
     """`origem` (issue #203): quem o servidor sabe que fez a transicao ("manual" pela rota de estado, "corte" pelo
-    comando do corte), gravada na auditoria; quem digita o motivo nao a controla."""
+    comando do corte), gravada na auditoria; quem digita o motivo nao a controla. `estado_visto`: o estado que a tela
+    mostrava a quem encerra; se ja' e' outro, a janela nao disse o que devia (a nota que foi ao orgao, por exemplo)."""
     if data is not None and novo not in COLUNA_DATA:
         raise ValueError(f"O estado {novo} não tem data de marco (só nota emitida, lançada no RM e recebida)")
     with db.mutacao(conn):
@@ -1312,6 +1327,10 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
             if atual == "prevista" and novo == "protocolada":
                 dica = " (protocolar é pelo registro de protocolo, que congela o valor)"
             raise ValueError(f"Transição inválida: {atual} → {novo}{dica}")
+        if estado_visto is not None and estado_visto != atual:
+            raise Mudou(f"Esta medição mudou enquanto a página estava aberta: agora está {rotulo_estado(atual)}"
+                        f"{', com a nota já enviada ao órgão' if atual in ESTADOS_DE_NOVO_PROTOCOLO else ''}. "
+                        "Confira a página e, se ainda for o caso, repita")
         if novo in ("cancelada", "desistida"):
             from app import envio_reserva   # import local, como em conferir_espelho_da_planilha
             envio_reserva.recusar_medicao_em_envio(

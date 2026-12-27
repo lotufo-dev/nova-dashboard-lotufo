@@ -307,7 +307,8 @@ describe("JanelaAceiteDiferenca (issue #288)", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/5/diferenca-aceita");
-    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados" });
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados",
+      visto: { boletim_id: 9, aprovado_centavos: 1200001, pedido_centavos: 1234567 } });      // o corte que a janela mostrou
   });
 
   it("a capa do SMO divergente do cadastro é aceita junto (issue #286)", () => {

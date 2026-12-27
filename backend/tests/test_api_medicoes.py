@@ -1617,6 +1617,62 @@ def test_reajuste_negativo_recusa_o_boletim_e_diz_que_desconta_na_nota(client_ad
     assert _registrar_boletim(client_admin, positivo, valor="1.000,01").status_code == 201
 
 
+# --- a pagina aberta desde antes: o clique vale para o que a pessoa lia -----------------------------------------------
+
+def test_envio_por_fora_e_da_versao_que_a_tela_mostrava_e_a_revisao_do_meio_segue_por_enviar(client_admin):
+    cid = _contrato(client_admin)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]                         # versao 1: R$ 12.345,67
+    r = client_admin.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha("oficio corrigido"),
+                          data={"motivo": "corrigido por outra pessoa", "periodo_inicio": "2026-07-02",
+                                "periodo_fim": "2026-07-31", "valor": "11.000,01"})
+    assert r.status_code == 201, r.text
+    antes = client_admin.get(f"/api/medicoes/{mid}").json()
+    r = _enviar_por_fora(client_admin, mid, versao=1)
+    assert r.status_code == 201 and (r.json()["versao"], r.json()["versao_por_enviar"]) == (1, 2), r.text
+    d = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert (d["estado"], d["valor_protocolado_centavos"]) == ("planilha_enviada", 12_345_67)    # o que o orgao recebeu
+    assert [e["versao"] for e in d["envio_planilha"]["envios"]] == [1]
+    # o Desfazer volta o pedido da revisao, que era o de antes
+    desfaz = client_admin.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={
+        "envio_auditoria_id": r.json()["envio_auditoria_id"]})
+    assert desfaz.status_code == 200, desfaz.text
+    volta = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert [volta[k] for k in ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim")] == [
+        antes[k] for k in ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim")]
+    # de novo, e a revisao ainda se registra; a versao 1, com a 2 ja' no orgao, nao
+    assert _enviar_por_fora(client_admin, mid, versao=1).status_code == 201
+    assert _enviar_por_fora(client_admin, mid, versao=2, enviado_em="2026-08-04").json()["versao_por_enviar"] is None
+    velha = _enviar_por_fora(client_admin, mid, versao=1, enviado_em="2026-08-04")
+    assert velha.status_code == 422 and "A versão 2 da planilha/carta já foi enviada" in velha.json()["detail"]
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["valor_protocolado_centavos"] == 12_345_67
+
+
+def test_aceite_da_diferenca_vale_so_para_a_que_a_janela_mostrava(client_admin):
+    mid = _planilha_enviada(client_admin)                                                # pedido 12.345,67
+    b1 = _registrar_boletim(client_admin, mid, valor="12.000,01").json()
+    lido = {"boletim_id": b1["id"], "aprovado_centavos": 12_000_01, "pedido_centavos": 12_345_67}
+    b2 = _registrar_boletim(client_admin, mid, valor="9.000,01", numero="SMO 15/2026", texto="outro").json()
+
+    def aceitar(**visto):
+        return client_admin.post(f"/api/medicoes/{mid}/diferenca-aceita",
+                                 json={"justificativa": "glosa pequena do item 3.1", "visto": visto})
+    r = aceitar(**lido)
+    assert r.status_code == 409 and "aprovado agora é R$ 9.000,01" in r.json()["detail"], r.text
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["diferenca_aceita"] is None
+    assert aceitar(**{**lido, "boletim_id": b2["id"], "aprovado_centavos": 9_000_01}).status_code == 201
+
+
+def test_cancelar_com_a_pagina_de_antes_recusa_e_diz_onde_a_medicao_esta(client_admin):
+    """A janela de quem nao recarregou nao diz que a nota ja' foi ao orgao: o cancelamento volta para a pessoa conferir."""
+    mid = _inserir_medicao(_contrato(client_admin), 7, "execucao", "protocolada", 1_234_567_89)
+
+    def cancelar(visto):
+        return client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada", "estado_visto": visto})
+    r = cancelar("nota_emitida")
+    assert r.status_code == 409 and "agora está protocolada, com a nota já enviada ao órgão" in r.json()["detail"], r.text
+    assert cancelar("protocolada").status_code == 200
+
+
 def test_capa_de_outro_numero_nao_vai_ao_par(client_admin, monkeypatch):
     _capa_lida(monkeypatch)                                       # a capa e' da 7a
     cid = _contrato(client_admin)

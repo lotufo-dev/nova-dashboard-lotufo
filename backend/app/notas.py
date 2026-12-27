@@ -943,7 +943,20 @@ def motivo_da_trava(nota: dict, estado: str) -> str:
             + (". Se o valor foi digitado errado, solte o PDF de novo no passo Notas e informe os dados" if nota.get("digitada") else ""))
 
 
-def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> dict:
+def _conferir_vistas(pend: list[dict], vistas: list[dict]) -> None:
+    """`vistas`: as notas e as diferencas que a tela mostrava a quem valida. A nota que chegou, ou que passou a divergir de
+    outro jeito, desde entao nao se valida sem ser lida (`medicoes.Mudou`)."""
+    lidas = {v["nota_id"]: v["diferencas"] for v in vistas}
+    novas = [str(x["numero"]) for x in pend if x["nota_id"] not in lidas]
+    mudaram = [str(x["numero"]) for x in pend if x["nota_id"] in lidas and lidas[x["nota_id"]] != json.loads(json.dumps(x["diferencas"]))]
+    partes = [f"{'chegou a NF' if len(novas) == 1 else 'chegaram as NFs'} {', '.join(novas)}"] if novas else []
+    partes += [f"mudou a conferência {'da NF' if len(mudaram) == 1 else 'das NFs'} {', '.join(mudaram)}"] if mudaram else []
+    if partes:
+        raise medicoes.Mudou(f"As notas a validar mudaram enquanto esta página estava aberta: {' e '.join(partes)}. "
+                             "Confira e valide de novo")
+
+
+def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False, vistas: list[dict] | None = None) -> dict:
     """O "Validar" do passo Notas: as notas que esperam (`a_validar`) seguem para o Envio da nota. Grupo 3 recusa
     (NaoSegue); grupo 2 so' com `confirmar` (ConfirmarDiferencas), e a auditoria grava quem confirmou e as diferencas.
     Grava a conferencia de agora na nota e fecha `nota_emitida` quando nao falta nota."""
@@ -956,6 +969,8 @@ def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> di
         pend = a_validar(conn, medicao_id)
         if not pend:
             raise ValueError(NADA_A_VALIDAR)
+        if vistas is not None:
+            _conferir_vistas(pend, vistas)
         travadas = [x for x in pend if x["grupo"] == 3]
         if travadas:
             raise NaoSegue(" ".join(motivo_da_trava(x, m["estado"]) for x in travadas))
