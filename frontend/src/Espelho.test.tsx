@@ -567,6 +567,20 @@ describe("Espelho", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
   });
 
+  it("com o e-mail ao faturamento saindo, a janela não se descarta nem aceita mudança, e diz que se pode sair da página", async () => {
+    envioComAprovado([], 55000003);
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation((...a: unknown[]) => (String(a[0]).endsWith("/enviar") ? new Promise(() => {}) : servidor(...a)));
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+    const descartar = janela.getByRole("button", { name: "Descartar" }) as HTMLButtonElement;
+    expect([descartar.disabled, janela.getByLabelText(/^Assunto/).matches(":disabled")]).toEqual([false, false]);
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    expect(await janela.findByText(/^Pode sair desta página/)).toBeTruthy();
+    expect([descartar.disabled, janela.getByLabelText(/^Assunto/).matches(":disabled"), janela.getByLabelText(/^Corpo/).matches(":disabled")]).toEqual([true, true, true]);
+  });
+
   it("o aprovado mudou antes de abrir a janela: ela já avisa, e Gerar novamente abre o formulário com o de agora", async () => {
     envioComAprovado(MUDOU(55000003), 55000003);
     montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);

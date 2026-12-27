@@ -5,6 +5,7 @@ import EspelhoEntradas from "./EspelhoEntradas";
 import { api, ApiErro, mensagemDeErro } from "./api";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { Baixar, BarraDoEnvio, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
+import { PODE_SAIR } from "./AndamentoEnvio";
 import { envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
@@ -20,7 +21,7 @@ import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem } from ".
 import { useNaVista } from "./naVista";
 import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
 import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
-         Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
+         LadoRodape, Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
 
 // Espelho de NF (spec §3 passos 1-2), no passo Espelhos da pagina da medicao, no kit (prototipo aprovado em 03/12/2026,
 // final-kit/passos.js pEspelhos e janelas.js 'faturamento' e 'espelho-fora'). A pessoa confere os valores da regra da obra;
@@ -1037,7 +1038,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
   useNaVista(erro, () => respostaDoEnvio.current);     // no fim do corpo, que rola, com o Enviar no rodape'
   const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState(false);
-  useRascunho(JSON.stringify(m) !== JSON.stringify(inicial));   // e-mail editado e ainda nao enviado
+  useRascunho(!ocupado && JSON.stringify(m) !== JSON.stringify(inicial));   // e-mail editado e ainda nao enviado; saindo, fechar nao o perde
   useEffect(() => {
     let vivo = true;
     Promise.resolve().then(() => api<{ remetente: string | null }>("/api/correio/remetente"))
@@ -1093,10 +1094,11 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
     </Campo>
   );
   return (
-    <Janela titulo="Enviar ao faturamento" largura="larga" formulario aoFechar={aoFechar}
+    <Janela titulo="Enviar ao faturamento" largura="larga" formulario guarda={ocupado} aoFechar={aoFechar}
       texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao} · ${previa.anexos.length === 1 ? "1 arquivo" : `${previa.anexos.length} arquivos`} .docx`}
       pe={<>
-        <Botao onClick={aoFechar}>Descartar</Botao>
+        {ocupado && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
+        <Botao disabled={ocupado} onClick={aoFechar}>Descartar</Botao>
         <Botao tom="cheio" icone="correio" manda={previa} ocupado={ocupado} gerundio="Enviando…" onClick={() => void enviar()}>Enviar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
@@ -1107,6 +1109,8 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
             {mudou.map(x => `${mudou.length > 1 ? `${x.medicao}: o` : "O"} espelho leva ${brl(x.espelho_centavos)}, e o aprovado agora é ${brl(x.aprovado_centavos)}.`).join(" ")}
           </Aviso>
         )}
+        {/* com o e-mail saindo, o que se mudasse aqui nao iria nele */}
+        <Trava fechada={ocupado}>
         <Grade n={2}>
           <Campo rotulo="De" id={`${base}-de`}>
             <input id={`${base}-de`} className="k-campo__entrada" readOnly value={remetente ?? "sua conta Microsoft"} />
@@ -1141,6 +1145,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
             <span className="k-marcar__texto">Confirmo o envio com o valor do espelho, diferente do aprovado</span>
           </label>
         )}
+        </Trava>
         {(erro || reservado) && (
           <div ref={respostaDoEnvio} className="k-pilha k-pilha--4">
             {/* do e-mail que ja' saiu, a frase vem com o botao de concluir, logo abaixo */}
