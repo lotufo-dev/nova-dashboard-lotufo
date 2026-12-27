@@ -27,6 +27,7 @@ o assinado, a carta pronta do contrato sem texto e as cartas que vao no e-mail (
 """
 import datetime
 import json
+import re
 import string
 
 from app import ac_da_carta, arquivos, assinatura, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
@@ -53,6 +54,7 @@ COM_CARTA = ("execucao", "projeto")      # as medicoes que tem planilha/carta pr
 SEM_TEXTO = "Texto da carta não cadastrado para esta obra"
 TETO_LINHAS = 12            # destinatario e "A/C": blocos curtos no alto da carta
 TETO_LINHA = 300
+TETO_REFERENCIA = 1000      # a referencia sugerida traz o objeto do contrato por extenso, que o cadastro nao limita
 TETO_CORPO = 20000
 
 
@@ -222,19 +224,28 @@ def _periodos(conn, m: dict) -> list[str]:
                               if x.get("periodo_inicio") and x.get("periodo_fim") else "" for x in linhas))
 
 
-def _periodo_de_antes(texto: str, periodos: list[str]) -> str | None:
+_PERIODO = "{}([^0-9]{{1,20}}){}"
+
+
+def _cita_periodo(texto: str, periodo: str) -> re.Match | None:
+    """As duas datas do periodo no texto, com qualquer ligacao entre elas ("a", "até", "à", outro espaco): o grupo 1."""
+    return re.search(_PERIODO.format(*periodo.split(" a ")), texto)
+
+
+def _periodo_de_antes(texto: str, periodos: list[str]) -> re.Match | None:
     """O periodo de uma versao anterior que o texto cita sem citar o da vigente; None se nao ha'."""
-    if not periodos[0] or periodos[0] in texto:
+    if not periodos[0] or _cita_periodo(texto, periodos[0]):
         return None
-    return next((x for x in periodos[1:] if x and x in texto), None)
+    return next((m for x in periodos[1:] if x and (m := _cita_periodo(texto, x))), None)
 
 
 def _com_o_periodo_da_versao(texto: dict, periodos: list[str]) -> dict:
     """O texto conferido da carta anterior, com o periodo da versao vigente no lugar do de antes."""
     out = dict(texto)
     for k in TETO_TEXTO:
-        while (velho := _periodo_de_antes(out[k], periodos)):
-            out[k] = out[k].replace(velho, periodos[0])
+        if velho := _periodo_de_antes(out[k], periodos):        # em todo lugar do texto, com a ligacao de cada um
+            out[k] = re.sub(_PERIODO.format(velho[0][:10], velho[0][-10:]),
+                            lambda m: m[1].join(periodos[0].split(" a ")), out[k])
     return out
 
 
@@ -365,6 +376,22 @@ def _ac_ainda_vale(conn, c: dict, texto: dict, do_cadastro: list[str]) -> bool:
     return _ac_sugerido(conn, c, texto) == do_cadastro
 
 
+def _vocativo(cadastro: dict, f: dict | None) -> str:
+    """O do texto da obra; sem ele, o do tratamento do fiscal."""
+    return cadastro.get("vocativo") or {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get(
+        (f or {}).get("tratamento"), "Prezados Senhores,")
+
+
+def _vocativo_era_o_sugerido(conn, c: dict, a: dict, campos: dict) -> bool:
+    """Se a carta `a` saiu com o vocativo que o cadastro sugeria na epoca (o que a auditoria conta), e nao com um que a
+    pessoa escreveu: so' ele da' lugar ao de agora."""
+    quando = ac_da_carta.marco(conn, "medicao.carta_montada", "medicao", a["medicao_id"], a["id"])
+    if quando is None:
+        return False
+    da_epoca = _vocativo(ac_da_carta.texto_do_contrato(conn, c, quando[0]) or {}, ac_da_carta.fiscal(conn, c["id"], *quando[:2]))
+    return json.loads(a["texto"])["vocativo"] == carta.preencher(da_epoca, campos)
+
+
 def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tuple[list[str], list[str], str]:
     """Destinatario, "A/C" e vocativo: o do cadastro do contrato; sem ele, o do orgao e o fiscal vigente (como na carta
     de pleito). O "A/C" mudado na ultima carta montada do contrato vence os dois (Q11), ate' o cadastro mudar."""
@@ -380,9 +407,7 @@ def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tu
     ac, texto = _ac_do_cadastro(conn, c, cadastro, hoje), json.loads(ultima["texto"]) if ultima else None
     if texto and _ac_ainda_vale(conn, c, texto, ac):
         ac = texto["ac"]
-    vocativo = cadastro.get("vocativo") or {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get(
-        (f or {}).get("tratamento"), "Prezados Senhores,")
-    return cadastro.get("destinatario") or regras.get("carta_destinatario") or [o["nome"]], ac, vocativo
+    return cadastro.get("destinatario") or regras.get("carta_destinatario") or [o["nome"]], ac, _vocativo(cadastro, f)
 
 
 def sugeridas(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
@@ -669,8 +694,8 @@ def _de_outra_planilha(conn, v: dict, arq: dict) -> bool:
 
 def _partes(conn, m: dict, c: dict, papel: str, v: dict | None, outra_planilha: bool = False) -> tuple[list[dict], list[dict]]:
     """(partes, faltam) do PDF montado depois da carta: o PDF da planilha, o da planilha de reajuste (na carta que
-    leva o reajuste) e os documentos "vai no oficio" (#462), na ordem do cadastro do orgao. A carta so' do reajuste
-    leva so' a planilha de reajuste (Q10). O PDF impresso de outra versao da planilha fica de fora, como a planilha de
+    leva o reajuste) e os documentos "vai no oficio" (#462), na ordem do cadastro do orgao. A carta do reajuste que
+    sai com a da medicao leva so' a planilha de reajuste (Q10). O PDF impresso de outra versao da planilha fica de fora, como a planilha de
     reajuste em .xlsx (`planilha_envio._reajuste_da_versao`), salvo com `outra_planilha`. `faltam`: {rotulo, exigido} do
     que ficou de fora."""
     from app import pleitos, planilha_envio
@@ -690,7 +715,8 @@ def _partes(conn, m: dict, c: dict, papel: str, v: dict | None, outra_planilha: 
         parte("planilha_pdf", True)
     if leva_reajuste:
         parte("reajuste_pdf", papel == "reajuste")     # na carta junta, o reajuste pode estar na planilha da medicao
-    if leva_medicao and c.get("orgao_id"):
+    # os documentos da medicao vao na carta dela; o reajuste atrasado (#966) so' tem a do reajuste, e leva os dele
+    if (leva_medicao or m["tipo"] == "reajuste") and c.get("orgao_id"):
         familia, regras, _ = pleitos._orgao(conn, c)
         no_oficio = tipos_no_oficio(familia, regras, c)
         pecas = [dict(r) for r in conn.execute(
@@ -730,7 +756,7 @@ def _desatualizada(conn, m: dict, c: dict, v: dict, a: dict) -> bool:
     return a["planilha_id"] != v["id"] or a["base_sha256"] != _base(v["id"], _partes_da_carta(conn, m, c, a["papel"], v, a)[0])
 
 
-TETO_TEXTO = {"referencia": TETO_LINHA, "assunto": TETO_LINHA, "vocativo": TETO_LINHA, "corpo": TETO_CORPO}
+TETO_TEXTO = {"referencia": TETO_REFERENCIA, "assunto": TETO_LINHA, "vocativo": TETO_LINHA, "corpo": TETO_CORPO}
 
 
 def _texto_conferido(dados: dict) -> dict:
@@ -816,6 +842,12 @@ def _sem_campo(a: dict) -> str | None:
     return (f"{assinatura._paginas(paginas)} com o nome da diretoria e sem "
             + ("a assinatura: se ela assina ali, ponha o campo no DocuSign e assine de novo" if voltou else
                "o campo de assinatura: se ela assina ali, ponha o campo no DocuSign"))
+
+
+def _letra(a: dict) -> str | None:
+    """Os simbolos do texto conferido que a letra da carta nao desenha."""
+    t = json.loads(a["texto"] or "{}")
+    return carta.aviso_sem_desenho([*t.get("destinatario", []), *t.get("ac", []), *(t.get(k) for k in TETO_TEXTO)])
 
 
 def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: bytes) -> tuple[int, str]:
@@ -935,8 +967,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         if desat:
             pend.append({"codigo": "carta_desatualizada", "mensagem": DESATUALIZADA.format(rotulo=rotulo)})
         elif velho := next((x for k in TETO_TEXTO if (x := _periodo_de_antes(texto[k], periodos))), None):
-            pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(rotulo=rotulo, velho=velho,
-                                                                                      agora=periodos[0])})
+            pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(
+                rotulo=rotulo, velho=" ".join(velho[0].split()), agora=periodos[0])})
         hoje = tempo.hoje_local()
         if ac_mudou := (_ac_mudou(conn, m, c, v, a, _ac_do_cadastro(conn, c, cadastro, hoje))
                         or _ac_de_antes(conn, m, c, v, cadastro, papel, texto["ac"], hoje)):
@@ -946,6 +978,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
         if not desat and (sem_campo := _sem_campo(a)):
             pend.append({"codigo": "carta_sem_campo", "mensagem": f"{rotulo}: {sem_campo}"})
+        if letra := _letra(a):
+            pend.append({"codigo": "carta_letra", "mensagem": f"{rotulo}: {letra}"})
         partes, faltam = _partes_da_carta(conn, m, c, papel, v, a)
         for x in faltam:
             if x["exigido"]:
@@ -969,6 +1003,7 @@ def _resumo(a: dict | None, desatualizada: bool, ac_mudou: str | None = None) ->
             "assinada_em": tempo.iso_utc(a["assinado_em"]) if a["assinado_em"] else None,
             "conferencia": conferencia_cartas.ler(a["conferencia"]) if a["assinado_arquivo"] else None,
             "sem_campo": None if desatualizada or a["origem"] != "montada" else _sem_campo(a),
+            "letra": _letra(a) if a["origem"] == "montada" else None,
             "ac_mudou": ac_mudou, "desatualizada": desatualizada}
 
 
@@ -1002,7 +1037,9 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         if ultima:
             de_antes = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m))
             fiscal_mudou = not _ac_ainda_vale(conn, c, de_antes, do_cadastro)
-            texto = {k: sug[k] if fiscal_mudou and k in ("ac", "vocativo") else de_antes[k] for k in texto}
+            do_sistema = {*(("ac", "vocativo") if fiscal_mudou else ()),
+                          *(("vocativo",) if _vocativo_era_o_sugerido(conn, c, ultima, _campos(conn, c, m)) else ())}
+            texto = {k: sug[k] if k in do_sistema else de_antes[k] for k in texto}
         if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
             texto.update({k: anterior[k] for k in ("destinatario", "ac")})
         anterior = anterior or (texto if ultima else None)

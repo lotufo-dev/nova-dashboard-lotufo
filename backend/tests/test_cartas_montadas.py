@@ -3,6 +3,7 @@ com as ancoras do DocuSign, o assinado, a carta pronta da obra sem texto e o que
 import hashlib
 import io
 import json
+import re
 
 import pypdf
 import pypdfium2 as pdfium
@@ -433,6 +434,24 @@ def test_troca_de_fiscal_no_cadastro_vale_na_carta_seguinte(api, ac, carta_antig
     # o A/C mudado depois da troca volta a valer para as proximas (Q11)
     assert _montar(cl, proxima, numero="405", ac=["A/C: Setor de Protocolo"]).status_code == 200
     assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
+
+
+def test_tratamento_corrigido_no_cadastro_vale_ao_montar_de_novo(api):
+    """So' o tratamento muda (Senhor para Senhora): o A/C e' o mesmo, e a carta montada de novo comecava com o vocativo
+    errado. O que a pessoa escreveu no lugar do sugerido fica."""
+    cl, aplicar = api
+    errado = {**FISCAL, "tratamento": "Senhor"}
+    cid = aplicar(carta_medicao=_carta(), fiscais=[errado])
+    mid, a_mao = _medicao(cl, cid), _medicao(cl, cid, numero=5)
+    assert _montar(cl, mid).status_code == 200
+    assert _montar(cl, a_mao, numero="405", vocativo="Prezados Senhores,").status_code == 200
+    vocativo = lambda m: _estado(cl, m)["cartas"][0]["vocativo"]                     # noqa: E731
+    assert vocativo(mid) == "Prezado Senhor,"
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert vocativo(mid) == "Prezada Senhora," and vocativo(a_mao) == "Prezados Senhores,"
+    # o vocativo do texto da obra tambem se corrige no cadastro
+    aplicar(carta_medicao=_carta(vocativo="Ilustríssima Senhora,"), fiscais=[FISCAL])
+    assert vocativo(mid) == "Ilustríssima Senhora," and vocativo(a_mao) == "Prezados Senhores,"
 
 
 def test_fiscal_tirado_do_cadastro_sai_da_carta_e_do_email(api):
@@ -1078,6 +1097,20 @@ def test_pagina_com_o_nome_da_diretoria_e_sem_campo_e_apontada(api):
     voltou = _anexar_assinada(cl, mid, _assinar(montado, a_mao={2}))
     assert voltou["conferencia"]["ok"] and voltou["sem_campo"] is None
     assert "carta_sem_campo" not in _codigos(cl, mid)
+
+
+def test_simbolo_que_o_pdf_nao_desenha_e_apontado_na_tela_e_na_janela_de_envio(api):
+    """Texto colado com um simbolo que a letra da carta nao tem: ele some do PDF, e so' o registro do servidor sabia. A
+    tabulacao do Excel sai como espaco, sem aviso."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    m = _montar(cl, mid, corpo="Concreto (m3)\t10\t850,00\n\n✓ Conferido ☑\n\nAtenciosamente,").json()
+    aviso = ("O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓ ☑. Troque-os no texto e monte a carta de novo")
+    assert m["cartas"][0]["montada"]["letra"] == aviso
+    assert {"codigo": "carta_letra", "mensagem": f"Carta da medição: {aviso}"} in _previa(cl, mid).json()["pendencias"]
+    assert "10 850,00" in re.sub(r"\s+", " ", _paginas(cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content)[0])
+    m = _montar(cl, mid, corpo="Conferido.\n\nAtenciosamente,").json()
+    assert m["cartas"][0]["montada"]["letra"] is None and "carta_letra" not in _codigos(cl, mid)
 
 
 def test_carta_com_todos_os_campos_nao_aponta_pagina_nenhuma(api):

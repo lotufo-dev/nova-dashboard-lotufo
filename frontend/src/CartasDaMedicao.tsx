@@ -19,7 +19,9 @@ export type Conferencia = { situacao: "conferindo" } | { situacao: "nao_terminou
   | { situacao: "terminou"; ok: boolean; avisos: { codigo: string; mensagem: string }[] };
 export type CartaMontada = { id: number; origem: "montada" | "pronta"; numero_oficio: string | null; na_carta: string | null;
   data: string | null; paginas: number | null; montada_em: string | null; assinada: boolean; assinada_em: string | null;
-  desatualizada: boolean; conferencia?: Conferencia | null; sem_campo?: string | null; ac_mudou?: string | null };
+  desatualizada: boolean; conferencia?: Conferencia | null; sem_campo?: string | null; ac_mudou?: string | null;
+  /** os simbolos do texto que a letra do PDF nao desenha */
+  letra?: string | null };
 export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; ac_sugerido?: string[]; ac_aviso?: string | null; referencia: string;
   assunto: string; vocativo: string; corpo: string; numero_oficio: string | null; na_carta: string | null;
   montada: CartaMontada | null; faltam: { rotulo: string; exigido: boolean }[] };
@@ -213,6 +215,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           {e.cartas.map(c => c.montada?.ac_mudou && <Aviso key={`${c.papel}-ac`} tom="alerta" linha>{c.montada.ac_mudou}</Aviso>)}
           {e.cartas.map(c => c.ac_aviso && <Aviso key={`${c.papel}-ac-aviso`} tom="alerta" linha>{c.ac_aviso}</Aviso>)}
           {e.cartas.map(c => c.montada?.sem_campo && <Aviso key={`${c.papel}-sem-campo`} tom="alerta" linha>{`${c.rotulo}: ${c.montada.sem_campo}`}</Aviso>)}
+          {e.cartas.map(c => c.montada?.letra && <Aviso key={`${c.papel}-letra`} tom="alerta" linha>{`${c.rotulo}: ${c.montada.letra}`}</Aviso>)}
           {e.cartas.flatMap(c => c.faltam.filter(f => f.exigido).map(f => (
             <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${noMeio(f.rotulo)}`}</Aviso>
           )))}
@@ -251,6 +254,14 @@ const noMeio = (t: string) => (/^\p{Lu}{2}/u.test(t) ? t : t.charAt(0).toLowerCa
 
 const linhas = (t: string) => t.split("\n").map(x => x.trim()).filter(Boolean);
 
+const conta = (n: number) => n.toLocaleString("pt-BR");
+/** Os tetos da API (`api_cartas_medicao.CartaIn`). O campo nao leva `maxLength`: o navegador cortaria calado o que se cola. */
+const passou = (t: string, cabem: number) => (t.length > cabem ? `${conta(t.length)} letras; cabem ${conta(cabem)}.` : undefined);
+function linhasDemais(t: string): string | undefined {
+  const l = linhas(t), longa = l.find(x => x.length > 300);
+  return l.length > 12 ? `${l.length} linhas; cabem 12.` : longa && `Linha com ${conta(longa.length)} letras; cabem 300.`;
+}
+
 /** "Montar PDF": o texto da carta para conferir e editar, o numero (com o aviso do numero ja' usado, que nao trava) e a
  *  data (a de hoje; a pessoa troca). "Baixar prévia" baixa o PDF so' da carta; "Montar PDF" grava a montagem. */
 function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
@@ -277,7 +288,20 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
   const erroNumero = tentou ? faltaNumero : undefined;
   const faltaData = data > hojeLocal() ? "A data da carta não pode ser futura." : anoImpossivel(data);
   const erroData = tentou ? faltaData : undefined;
-  const falta = faltaNumero ? "numero" : faltaData ? "data" : null;
+  // o que passa do teto aparece na hora; o que falta, depois do clique. A chave e' o fim do id do campo
+  const demais: Record<string, string | undefined> = { dest: linhasDemais(destinatario), ac: linhasDemais(ac), ref: passou(referencia, 1000),
+    assunto: passou(assunto, 300), voc: passou(vocativo, 300), corpo: passou(corpo, 20000) };
+  const vazio: Record<string, string | undefined> = { dest: destinatario.trim() ? undefined : "Informe o destinatário.",
+    ref: referencia.trim() ? undefined : "Informe a referência.", assunto: assunto.trim() ? undefined : "Informe o assunto.",
+    voc: vocativo.trim() ? undefined : "Informe o vocativo.", corpo: corpo.trim() ? undefined : "Escreva o texto da carta." };
+  const erroDe = (k: string) => demais[k] ?? (tentou ? vazio[k] : undefined);
+  const invalido = (k: string) => (erroDe(k) ? { "aria-invalid": true as const, "aria-describedby": `${id}-${k}-erro` } : {});
+  /** O primeiro campo que segura a carta, com o cursor nele; falso, nada segura. */
+  function faltaCampo(): boolean {
+    const k = faltaNumero ? "numero" : faltaData ? "data" : Object.keys(demais).find(x => demais[x] ?? vazio[x]);
+    if (k) document.getElementById(`${id}-${k}`)?.focus();
+    return !!k;
+  }
 
   useEffect(() => {
     const n = numero.trim();
@@ -298,7 +322,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 
   function previa() {
     setTentou(true);
-    if (falta) { document.getElementById(`${id}-${falta}`)?.focus(); return; }
+    if (faltaCampo()) return;
     setRecusa("");
     void pdf.baixar(p => baixarArquivoJson(`/api/medicoes/${mid}/cartas/${carta.papel}/previa`, pedidoDeAgora.current(), "carta-previa.pdf", p),
       { nome: "carta-previa.pdf" });
@@ -306,7 +330,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 
   async function montar() {
     setTentou(true);
-    if (falta) { document.getElementById(`${id}-${falta}`)?.focus(); return; }
+    if (faltaCampo()) return;
     setMontando(true); setRecusa("");
     try {
       const r = await api<EstadoCartas & { numero_oficio: string }>(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`,
@@ -338,25 +362,25 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
           <Aviso tom="alerta" titulo={`Nº ${conferido.na_carta} já usado`}>{conferido.usos.join("; ")}</Aviso>
         )}
         <Grade n={2}>
-          <Campo rotulo="Destinatário" id={`${id}-dest`} tipo="area" obrigatorio>
-            <textarea id={`${id}-dest`} className="k-campo__entrada" rows={3} value={destinatario} onChange={ev => setDestinatario(ev.target.value)} />
+          <Campo rotulo="Destinatário" id={`${id}-dest`} tipo="area" obrigatorio erro={erroDe("dest")}>
+            <textarea id={`${id}-dest`} {...invalido("dest")} className="k-campo__entrada" rows={3} value={destinatario} onChange={ev => setDestinatario(ev.target.value)} />
           </Campo>
-          <Campo rotulo="A/C" id={`${id}-ac`} tipo="area">
-            <textarea id={`${id}-ac`} className="k-campo__entrada" rows={3} value={ac} onChange={ev => setAc(ev.target.value)} />
+          <Campo rotulo="A/C" id={`${id}-ac`} tipo="area" erro={erroDe("ac")}>
+            <textarea id={`${id}-ac`} {...invalido("ac")} className="k-campo__entrada" rows={3} value={ac} onChange={ev => setAc(ev.target.value)} />
           </Campo>
         </Grade>
         {carta.ac_aviso && <Aviso tom="alerta" linha>{carta.ac_aviso}</Aviso>}
-        <Campo rotulo="Referência" id={`${id}-ref`} obrigatorio largo>
-          <input id={`${id}-ref`} className="k-campo__entrada" maxLength={300} value={referencia} onChange={ev => setReferencia(ev.target.value)} />
+        <Campo rotulo="Referência" id={`${id}-ref`} obrigatorio largo erro={erroDe("ref")}>
+          <input id={`${id}-ref`} {...invalido("ref")} className="k-campo__entrada" value={referencia} onChange={ev => setReferencia(ev.target.value)} />
         </Campo>
-        <Campo rotulo="Assunto" id={`${id}-assunto`} obrigatorio largo>
-          <input id={`${id}-assunto`} className="k-campo__entrada" maxLength={300} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+        <Campo rotulo="Assunto" id={`${id}-assunto`} obrigatorio largo erro={erroDe("assunto")}>
+          <input id={`${id}-assunto`} {...invalido("assunto")} className="k-campo__entrada" value={assunto} onChange={ev => setAssunto(ev.target.value)} />
         </Campo>
-        <Campo rotulo="Vocativo" id={`${id}-voc`} obrigatorio largo>
-          <input id={`${id}-voc`} className="k-campo__entrada" maxLength={300} value={vocativo} onChange={ev => setVocativo(ev.target.value)} />
+        <Campo rotulo="Vocativo" id={`${id}-voc`} obrigatorio largo erro={erroDe("voc")}>
+          <input id={`${id}-voc`} {...invalido("voc")} className="k-campo__entrada" value={vocativo} onChange={ev => setVocativo(ev.target.value)} />
         </Campo>
-        <Campo rotulo="Texto" id={`${id}-corpo`} tipo="area" obrigatorio largo>
-          <textarea id={`${id}-corpo`} className="k-campo__entrada" rows={12} maxLength={20000} value={corpo} onChange={ev => setCorpo(ev.target.value)} />
+        <Campo rotulo="Texto" id={`${id}-corpo`} tipo="area" obrigatorio largo erro={erroDe("corpo")}>
+          <textarea id={`${id}-corpo`} {...invalido("corpo")} className="k-campo__entrada" rows={12} value={corpo} onChange={ev => setCorpo(ev.target.value)} />
         </Campo>
         {carta.faltam.length > 0 && (
           <Aviso tom="alerta" titulo="Fora do PDF">{carta.faltam.map(f => f.rotulo).join("; ")}</Aviso>

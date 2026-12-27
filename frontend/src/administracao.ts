@@ -290,7 +290,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "protocolo.link": "Link adicionado ao protocolo", "protocolo.link_removido": "Link removido do protocolo",
   "envio.liberar": "Envio liberado à mão", "envio.concluir": "Registro do envio concluído", "envio.encerrar": "Envio encerrado: o e-mail consta nos Enviados", "notas.envio_externo": "Envio externo da nota registrado", "frc.gerar": "FRC gerada",
   "pleito.criar": "Pleito criado", "pleito.anexo": "Anexo do pleito", "pleito.anexo_removido": "Anexo do pleito removido", "pleito.anexo_restaurado": "Remoção do anexo do pleito desfeita",
-  "pleito.montar": "Pleito montado", "pleito.assinado": "Pleito assinado", "pleito.enviar": "Carta de reajuste ou prazo enviada",
+  "pleito.montar": "Pleito montado", "pleito.corrigir": "Nº, dias ou justificativa do pleito corrigidos", "pleito.assinado": "Pleito assinado", "pleito.enviar": "Carta de reajuste ou prazo enviada",
   "pleito.envio_externo": "Envio externo da carta registrado", "prorrogacao.resposta": "Resposta do órgão à prorrogação registrada",
   "pleito.descartar": "Pleito descartado", "pleito.curva_s": "Curva S do pleito gerada",
   "pleito.curva_s_removida": "Curva S do pleito retirada", "pleito.previsao": "Previsão do pleito", "pleito.resposta": "Resposta do pleito",

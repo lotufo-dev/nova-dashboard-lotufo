@@ -355,7 +355,7 @@ def test_o_settings_versionado_recusa_force_push(ferramenta):
 
 # --- 5. pacotes importados constam no pyproject ----------------------------------------------------
 
-NOME_DO_PACOTE = {"PIL": "pillow", "argon2": "argon2-cffi", "fpdf": "fpdf2", "yaml": "pyyaml"}
+NOME_DO_PACOTE = {"PIL": "pillow", "argon2": "argon2-cffi", "fontTools": "fonttools", "fpdf": "fpdf2", "yaml": "pyyaml"}
 VEM_COM_OUTRO = {"starlette", "pydantic",       # do fastapi, que diz a faixa deles
                  "defusedxml"}                  # do fpdf2
 

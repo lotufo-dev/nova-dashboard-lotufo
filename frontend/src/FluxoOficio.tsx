@@ -1,8 +1,9 @@
 import { useRascunho } from "./rascunho";
 import { useEffect, useRef, useState } from "react";
-import { CaixaJustificativa } from "./CaixaAviso";
+import CaixaAviso, { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
+import { AvisoNumeroUsado, cartaMudou, DIAS_FORA, diasValidos, JanelaCorrigirOficio, soAlgarismos } from "./CorrigirOficio";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
@@ -31,7 +32,7 @@ type Pendencia = { codigo: string; mensagem: string };
 type Conferencia = { ok: boolean; avisos: { codigo: string; mensagem: string }[]; paginas_montado: number;
   certificado: number };
 export type Pleito = {
-  id: number; tipo: TipoPleito; rotulo: string; origem: "sistema" | "cadastro"; numero_oficio: string | null;
+  id: number; contrato_id?: number; tipo: TipoPleito; rotulo: string; origem: "sistema" | "cadastro"; numero_oficio: string | null;
   data_base_mes: string | null; ciclo: number | null; dias: number | null; justificativa: string | null;
   situacao: string; corpo_carta: string | null; corpo_padrao?: string | null; erro_carta?: string;
   montado_paginas: number | null; assinado_arquivo: string | null; nome_documento: string | null;
@@ -41,6 +42,10 @@ export type Pleito = {
   exigidos: { tipo: string; rotulo: string }[];
   /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
+  /** o e-mail do sistema que levou a carta; o PDF anexado no registro do envio feito por fora */
+  envio_id?: number | null; envio_externo_arquivo?: string | null;
+  /** o conteudo da carta montada e o da assinada: mudaram, a previa aberta se rele */
+  montado_sha256?: string | null; assinado_sha256?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
@@ -62,8 +67,15 @@ export function cadeiaDoPleito(p: Pleito): string[] {
   for (const r of p.reemissoes ?? []) out.push(`${r.reemissao === "reiteracao" ? "Reiterado" : "Reemitido"} pelo ${elo(r)}`);
   return out;
 }
-type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
-  anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[] };
+/** A carta que foi ao orgao (a do e-mail do sistema, ou o PDF do registro por fora), na linha do oficio enviado. */
+export function BaixarCartaEnviada({ p }: { p: Pleito }) {
+  if (p.situacao !== "enviado" || !(p.envio_id || p.envio_externo_arquivo)) return null;
+  const oficio = p.numero_oficio ?? "sem número";
+  return <Baixar cara="botao" pequeno href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento ?? `${oficio}.pdf`} aria-label={`Baixar a carta ${oficio}`}>Baixar a carta</Baixar>;
+}
+
+type Previa = { carta?: string | null; para: string[]; copia: string[]; assunto: string; corpo: string;
+  anexos: { nome: string; tamanho: number; sha256: string }[]; total: number; limite: number; pendencias: Pendencia[] };
 
 const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (pleitos.MIN_JUSTIFICATIVA)
 /** A conexao caiu durante o envio e o servidor nao confirmou que o oficio saiu: ele pode estar enviando ainda. */
@@ -126,6 +138,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   const [oficio, setOficio] = useState("");
   const [dias, setDias] = useState(tipo === "prazo" && sugestao?.dias ? String(sugestao.dias) : "");
   const [justificativa, setJustificativa] = useState("");
+  const [erroDias, setErroDias] = useState(false);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const avisar = useMensagem();
@@ -133,6 +146,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   async function criar(ev: React.FormEvent) {
     ev.preventDefault();
     if (ocupado) return;
+    if (tipo === "prazo" && !diasValidos(dias)) { setErroDias(true); document.getElementById("prazo-dias")?.focus(); return; }
     setOcupado(true); setErro("");
     try {
       const novo = reemite
@@ -156,16 +170,17 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
           <input name="numero_oficio" autoComplete="off" spellCheck={false} required maxLength={40} autoFocus
             value={oficio} onChange={e => setOficio(e.target.value)} />
         </Campo>
+        <AvisoNumeroUsado contratoId={contratoId} numero={oficio} parado={ocupado} />
         {tipo === "prazo" && (
           <>
-            {/* max: o teto do pedido na API (api_pleitos.CriarIn.dias, 3.650 dias) */}
-            <Campo rotulo="Dias de prorrogação" id="prazo-dias"
+            {/* nada de type="number": a roda do mouse em cima do campo mudava os dias, calada, e a carta pedia outros */}
+            <Campo rotulo="Dias de prorrogação" id="prazo-dias" erro={erroDias && !diasValidos(dias) ? DIAS_FORA : undefined}
               ajuda={sugestao ? (sugestao.dias !== null
                 ? `Sugestão: ${sugestao.dias} ${sugestao.dias === 1 ? "dia" : "dias"} (saldo ${brl(sugestao.saldo_centavos)}, `
                   + `ritmo ${brl(sugestao.ritmo_centavos)}/mês de ${fmtCompetencia(sugestao.de)} a ${fmtCompetencia(sugestao.ate)})`
                 : `Sem sugestão de dias. ${sugestao.motivo ?? ""}`) : undefined}>
-              <input name="dias" autoComplete="off" spellCheck={false} type="number" inputMode="numeric" min={1} max={3650} required
-                value={dias} onChange={e => setDias(e.target.value)} />
+              <input name="dias" autoComplete="off" spellCheck={false} inputMode="numeric" maxLength={4} required
+                value={dias} onChange={e => setDias(soAlgarismos(e.target.value))} />
             </Campo>
             <Campo rotulo="Justificativa" id="prazo-just" variante="area" ajuda="Vai na seção “2. DO PEDIDO” da carta.">
               <textarea name="justificativa" autoComplete="off" rows={5} required value={justificativa}
@@ -189,7 +204,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // `contexto`: o que o rotulo do servidor nao diz e a tela precisa (no Reajuste, o ciclo do pleito)
   p: Pleito; podeEditar: boolean; aoMudar: () => void; desfecho?: string; contexto?: string;
 }) {
-  const [corpo, setCorpo] = useState(p.corpo_carta || p.corpo_padrao || "");
+  const textoLido = p.corpo_carta || p.corpo_padrao || "";
+  const [corpo, setCorpo] = useState(textoLido);
+  const corpoDeAgora = useRef(corpo);
+  corpoDeAgora.current = corpo;
   const [ato, setAto] = useState<Ato | null>(null);               // em curso: so' o botao dele gira; os outros esperam
   // `reserva`: o envio do oficio que ficou retido (409): a recusa vem com o aviso que o resolve
   const [recusada, setRecusada] = useState<{ ato: Ato | "assinado"; motivo: string; reserva: Reserva | null } | null>(null);
@@ -199,11 +217,32 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [justificativa, setJustificativa] = useState("");
   const [tentou, setTentou] = useState(false);   // clicou em Enviar: so' ai' o campo mostra o que falta
   const [descartando, setDescartando] = useState(false);
+  const [corrigindo, setCorrigindo] = useState(false);
   const [motivo, setMotivo] = useState("");
+  const [trocarAssinada, setTrocarAssinada] = useState(false);     // a pergunta antes de montar por cima da carta assinada
   const avisar = useMensagem();
-  useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
+  const [relendo, setRelendo] = useState(false);
+  const [previaNova, setPreviaNova] = useState(false);            // a previa aberta se releu: diz que os anexos ou o que falta mudaram
+  const agora = useRef({ montada: p.montado_sha256, previa });
+  agora.current = { montada: p.montado_sha256, previa };
+  const vezDaPrevia = useRef(0);
+  // a releitura traz o texto de agora, menos por cima do que se escreveu e nao se montou: ai' o de la' aparece ao lado
+  const lido = useRef({ id: p.id, texto: textoLido });
+  const [outroTexto, setOutroTexto] = useState(false);
+  useEffect(() => {
+    const antes = lido.current;
+    lido.current = { id: p.id, texto: textoLido };
+    if (antes.id === p.id && antes.texto === textoLido) return;
+    if (antes.id === p.id && ![antes.texto.trim(), textoLido.trim()].includes(corpoDeAgora.current.trim())) { setOutroTexto(true); return; }
+    setCorpo(textoLido); setOutroTexto(false);
+  }, [p.id, textoLido]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
-  useRascunho(editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim());   // carta editada e ainda nao montada
+  const mudou = editavel && corpo.trim() !== textoLido.trim();   // carta editada e ainda nao montada
+  useRascunho(mudou);
+  // o PDF ja' montado nao e' o da caixa: baixar, assinar ou enviar agora levaria o texto de antes
+  const naoMontada: Pendencia | null = mudou && p.nome_documento ? { codigo: "texto_mudou",
+    mensagem: `O texto da carta mudou e ainda não está no PDF: monte a carta de novo${p.assinado_arquivo
+      ? " (o PDF assinado deixa de valer e a carta nova precisa ser assinada)" : ""}` } : null;
 
   // um envio por botao: a ficha do assinado nao fala pela da peca
   const peca = useEnvioDeArquivo();
@@ -246,6 +285,34 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       aoDesfazer: () => { setSemVolta(null); aoMudar(); return naPagina.current; },
     });
   };
+  /** A previa e' o retrato do oficio de quando abriu: mudou o que vai no e-mail, ela se rele no lugar, e pede a justificativa
+   *  outra vez. O que a pessoa escreveu no e-mail fica (`ComporEmail`, `acompanha`). */
+  async function relerPrevia() {
+    const vez = ++vezDaPrevia.current;
+    setRelendo(true);
+    try {
+      const nova = await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" });
+      if (vez !== vezDaPrevia.current) return;
+      // a carta dela ainda nao e' a do cartao: ele se rele primeiro, e a previa vai atras
+      if ((nova.carta ?? null) !== (agora.current.montada ?? null)) { aoMudar(); return; }
+      const antes = agora.current.previa;
+      if (!antes) return;
+      setPrevia(aberta => aberta && nova);
+      const oQueVai = (x: Previa) => JSON.stringify([x.anexos, x.pendencias]);
+      if (oQueVai(antes) !== oQueVai(nova)) { setJustificativa(""); setTentou(false); setPreviaNova(true); }
+    } catch (e) {
+      if (vez === vezDaPrevia.current) setRecusada({ ato: "enviar", motivo: `A prévia não se atualizou. ${mensagem(e)}`, reserva: null });
+    } finally { if (vez === vezDaPrevia.current) setRelendo(false); }
+  }
+  const noEmail = [p.montado_sha256, p.assinado_sha256, p.numero_oficio, ...p.anexos.map(a => a.id), ...p.pendencias.map(x => x.mensagem)].join();
+  const reler = useRef(relerPrevia);
+  reler.current = relerPrevia;
+  const lidoNoEmail = useRef(noEmail);
+  useEffect(() => {
+    if (lidoNoEmail.current === noEmail) return;
+    lidoNoEmail.current = noEmail;
+    if (agora.current.previa) void reler.current();
+  }, [noEmail]);
   // resolvido o envio retido: concluido o registro, a previa nao tem mais o que mandar; so' liberado, ela fica com o e-mail escrito
   const avisoRetido = (envio: EnvioReservadoLido, recusa409?: Reserva) => podeEditar && (
     <AvisoEnvioRetido envio={envio} recusa={recusa409} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
@@ -269,7 +336,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const fecharDescarte = () => { setDescartando(false); setRecusada(null); };
   /** O arquivo sobe assim que se escolhe: o nome, a porcentagem e o motivo da recusa ficam na ficha de `envio`. */
   async function anexar(qual: "anexos" | "assinado", envio: EnvioDeArquivo, f: File, feito: string, extras: Record<string, string> = {}) {
-    if (ocupado) return;
+    if (ocupado || (qual === "assinado" && naoMontada)) return;
     const fd = new FormData();
     fd.append("arquivo", f);
     for (const [k, v] of Object.entries(extras)) fd.append(k, v);
@@ -287,26 +354,37 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
   const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
-    await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) });
+    try { await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null, assinada_vista: p.assinado_sha256 ?? null }) }); } catch (e) {
+      if (cartaMudou(e)) aoMudar();        // outra pessoa montou ou anexou a assinada: o cartao traz a carta dela
+      throw e;
+    }
+    setOutroTexto(false);
     avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined });
     aoMudar();
   });
   const atualizarCurva = () => agir("curva", async () => {
     await api(`/api/pleitos/${p.id}/curva-s`, { method: "POST" });
-    setPrevia(null);
     avisar({ titulo: "Curva S atualizada.", texto: p.numero_oficio ?? undefined });
     aoMudar();
   });
   const abrirPrevia = () => agir("previa", async () => {
-    setPrevia(await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" }));
+    const aberta = await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" });
+    if (aberta.carta && p.montado_sha256 && aberta.carta !== p.montado_sha256) {
+      aoMudar();
+      throw new RecusaDaTela("A carta foi montada de novo em outra tela. Confira o texto de agora e abra a prévia de novo.");
+    }
+    vezDaPrevia.current++;
+    setRelendo(false); setPreviaNova(false);
+    setPrevia(aberta);
     setJustificativa("");
     setTentou(false);
   });
   const enviar = (m: Mensagem) => agir("enviar", async () => {
     try {
       await api(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: JSON.stringify({
-        ...m, justificativa: justificativa || null }) });
+        ...m, justificativa: justificativa || null, anexos_previa: previa?.anexos ?? [], pendencias_previa: previa?.pendencias.map(x => x.mensagem) ?? [] }) });
     } catch (e) {
+      if (e instanceof ApiErro && e.corpo?.codigo === "ANEXOS_MUDARAM") { void relerPrevia(); aoMudar(); }     // mudou em outra tela
       if (!(e instanceof ApiErro && e.status === 0)) throw e;
       // a resposta se perdeu no caminho, e o e-mail nao se desfaz: quem diz se ele saiu e' o servidor
       const lido = await api<Pleito>(`/api/pleitos/${p.id}`).catch(() => null);
@@ -334,11 +412,21 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // o clique em Enviar chega aqui antes do envio: a justificativa que falta aparece junto do campo, com o foco nele
   function validarAntes(): boolean {
     setTentou(true);
+    if (naoMontada) { setRecusada({ ato: "enviar", motivo: comPontoFinal(naoMontada.mensagem), reserva: null }); return false; }
+    if (!p.nome_documento) { setRecusada({ ato: "enviar", motivo: "Monte a carta antes de enviar.", reserva: null }); return false; }
     if (curvaBloqueia) { setRecusada({ ato: "enviar", motivo: curvaBloqueia.mensagem, reserva: null }); return false; }
     if (faltaJustificativa) document.getElementById(`pl-just-${p.id}`)?.focus();
     return !faltaJustificativa;
   }
+  /** O texto que o servidor escreve com os dados de hoje (o aditivo que entrou, a data nova) no lugar do da caixa. */
+  function trazerPadrao(padrao: string) {
+    const antes = corpo;
+    setCorpo(padrao);
+    avisar({ titulo: "Texto padrão na caixa.", texto: "Confira e monte a carta.", desfazer: () => setCorpo(antes) });
+  }
   const itens = itensDoPleito(p);
+  const falta = naoMontada ? [naoMontada, ...p.pendencias] : p.pendencias;
+  const rotuloDoPdf = `Baixar para assinar${p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}`;
 
   const situacao = p.situacao === "enviado" ? `enviado ${p.enviado_em ? fmtDataPura(p.enviado_em.slice(0, 10)) : ""}`.trim() : p.situacao;
   return (
@@ -353,6 +441,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         {desfecho && <p className="k-texto k-texto--pequeno k-texto-fraco">{desfecho}</p>}
         {cadeiaDoPleito(p).map((t, i) => <p key={i} className="k-texto k-texto--pequeno k-texto-fraco">{t}</p>)}
         {p.origem === "sistema" && p.situacao !== "enviado" && (<>
+          {p.tipo === "prazo" && p.dias && <p className="k-texto"><span className="k-num">{contar(p.dias, "dia pedido", "dias pedidos")}</span></p>}
           {p.erro_carta && <Aviso tom="ruim" linha papel="alert">{p.erro_carta}</Aviso>}
           {p.reserva && !retidoNaRecusa && avisoRetido(p.reserva)}
 
@@ -388,14 +477,24 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             {editavel && (
               <div className="k-botao-lista">
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
-                <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => void montar()}>Montar carta</Botao>
-                {p.nome_documento && (
-                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento}>
-                    Baixar{p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}
-                  </Baixar>
+                <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => { if (p.assinado_arquivo && !naoMontada) setTrocarAssinada(true); else void montar(); }}>Montar carta</Botao>
+                {naoMontada ? <Botao disabled>{rotuloDoPdf}</Botao> : p.nome_documento && (
+                  <Baixar cara="botao" controle={carta} nome={p.nome_documento}
+                    href={`/api/pleitos/${p.id}/documento?qual=montada${p.montado_sha256 ? `&vista=${p.montado_sha256}` : ""}`}
+                    aoFalhar={e => { if (cartaMudou(e)) { setRecusada({ ato: "montar", motivo: mensagem(e), reserva: null }); aoMudar(); return true; } }}>{rotuloDoPdf}</Baixar>
+                )}
+                {p.corpo_padrao && p.corpo_padrao.trim() !== corpo.trim() && (
+                  <Botao tom="texto" disabled={ocupado} onClick={() => trazerPadrao(p.corpo_padrao!)}>Trazer o texto padrão de agora</Botao>
                 )}
               </div>
             )}
+            {outroTexto && mudou && p.nome_documento && (<>
+              <Aviso tom="alerta" titulo="A carta foi montada em outra tela com outro texto"
+                acoes={<Botao pequeno onClick={() => { setCorpo(textoLido); setOutroTexto(false); }}>Usar o texto montado</Botao>}>
+                O seu continua na caixa. Montar agora troca o de lá pelo seu.
+              </Aviso>
+              <details className="ob-recolhe"><summary>Ver o texto montado</summary><p className="k-texto" style={{ whiteSpace: "pre-wrap" }}>{textoLido}</p></details>
+            </>)}
             <FalhaAoBaixar controle={carta} />
             {recusa("montar")}
           </div>
@@ -406,13 +505,15 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within). Do tamanho do botao e
                   sem o fundo de campo desligado do .k-anexo, que cobriria a linha inteira enquanto o arquivo sobe */}
               <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start", background: "none" }} aria-busy={assinado.enviando || undefined}>
-                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
+                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={((ocupado || !!naoMontada) && !assinado.enviando) || undefined}>
                   {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
                 </span>
-                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado}
+                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado || !!naoMontada}
                   onChange={ev => { const f = escolhido(ev.currentTarget); if (f) anexarAssinado(f); }} />
               </label>
               <FichaDoEnvio envio={assinado} aoTentar={anexarAssinado} />
+              {p.assinado_arquivo && <Baixar icone style={{ justifySelf: "start" }} href={`/api/pleitos/${p.id}/documento?qual=assinada`}
+                nome={p.nome_documento}>Baixar a assinada</Baixar>}
               {recusa("assinado")}
             </div>
           )}
@@ -421,10 +522,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             <Aviso tom="alerta" titulo="O assinado não confere com a carta montada">{p.conferencia.avisos.map(a => a.mensagem).join(" · ")}</Aviso>
           )}
 
-          {p.pendencias.length > 0 && (
+          {falta.length > 0 && (
             <div className="k-pilha k-pilha--2">
               <h4 className="k-form__legenda">O que falta</h4>
-              <ListaPendencias itens={p.pendencias} />
+              <ListaPendencias itens={falta} />
               {/* issue #447: a curva S fora dos dados de agora se troca sem montar de novo (a carta assinada fica) */}
               {editavel && p.pendencias.some(x => x.codigo === "curva_s") && (
                 <div className="k-botao-lista">
@@ -438,19 +539,22 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {editavel && (
             <div className="k-botao-lista">
               {p.nome_documento && !previa && (
-                <Botao tom="cheio" {...botaoDe("previa")} gerundio="Abrindo a prévia…" onClick={() => void abrirPrevia()}>Prévia do e-mail</Botao>
+                <Botao tom="cheio" {...botaoDe("previa")} disabled={ocupado && ato !== "previa" || !!naoMontada} gerundio="Abrindo a prévia…" onClick={() => void abrirPrevia()}>Prévia do e-mail</Botao>
               )}
+              <Botao tom="texto" pequeno disabled={ocupado} onClick={() => setCorrigindo(true)}>{p.tipo === "prazo" ? "Corrigir nº, dias ou justificativa" : "Corrigir o nº"}</Botao>
               <Botao tom="texto" pequeno disabled={ocupado} onClick={() => { setMotivo(""); setRecusada(null); setDescartando(true); }}>Descartar</Botao>
             </div>
           )}
           {recusa("previa")}
+          {!previa && recusa("enviar")}
 
           {previa && (
             <div aria-label="Prévia do e-mail" className="ta-legado">
-              <ComporEmail key={p.id} ocupado={ato === "enviar"} bloqueado={ocupado} anexos={previa.anexos}
-                validarAntes={validarAntes}
+              <ComporEmail key={p.id} ocupado={ato === "enviar"} bloqueado={ocupado || relendo} anexos={previa.anexos}
+                validarAntes={validarAntes} acompanha
                 inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
-                antes={<>{previa.pendencias.length > 0 && (
+                antes={<>{previaNova && recusada?.ato !== "enviar" && <CaixaAviso nivel="atencao" role="status">O ofício mudou, e a prévia foi atualizada: confira antes de enviar.</CaixaAviso>}
+                {previa.pendencias.length > 0 && (
                   <>
                   <div className="campo ol-pendencias">
                     {/* issue #447: o motivo vem antes do pedido de justificativa */}
@@ -482,6 +586,15 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           <Aviso tom="alerta" linha>Enviado com ressalva: {p.envio_justificativa}</Aviso>
         )}
       </div>
+      {corrigindo && <JanelaCorrigirOficio p={p} aoFechar={() => setCorrigindo(false)} aoGravar={() => { setCorrigindo(false); aoMudar(); }} aoReler={aoMudar} />}
+      {trocarAssinada && (
+        <Janela titulo="Montar a carta de novo?" largura="media" aoFechar={() => setTrocarAssinada(false)}
+          texto="O PDF assinado deixa de valer: a carta nova precisa ser assinada no DocuSign."
+          pe={<>
+            <Botao onClick={() => setTrocarAssinada(false)}>Manter a assinada</Botao>
+            <Botao tom="cheio" onClick={() => { setTrocarAssinada(false); void montar(); }}>Montar de novo</Botao>
+          </>} />
+      )}
       {descartando && (
         <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) fecharDescarte(); }}
           texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: o ofício sai da lista de trabalho e o motivo fica no histórico.`}

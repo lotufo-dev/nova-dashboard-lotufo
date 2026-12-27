@@ -3,14 +3,15 @@ vem do servico (`pleitos`); aqui so' validacao de entrada e HTTP, no molde de `a
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StrictInt
 
-from app import arquivos, cartas_externas, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, reajuste, siga
+from app import arquivos, cartas_externas, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, protocolo, reajuste, siga
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
+from app.api_planilha_envio import AnexoConferido
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -30,8 +31,29 @@ class ReemitirIn(BaseModel):
     numero_oficio: str = Field(min_length=1, max_length=40)
 
 
+Sha = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class PedidoVistoIn(BaseModel):
+    """O que a janela mostrava: todos obrigatorios, nulo quando nao havia."""
+    numero_oficio: str | None = Field(max_length=40)
+    dias: int | None
+    justificativa: str | None = Field(max_length=20000)
+    montado_sha256: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+    assinado_sha256: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CorrigirIn(BaseModel):
+    numero_oficio: str = Field(min_length=1, max_length=40)
+    dias: int | None = Field(default=None, gt=0, le=3650)
+    justificativa: str | None = Field(default=None, max_length=20000)
+    visto: PedidoVistoIn
+
+
 class MontarIn(BaseModel):
     corpo: str | None = Field(default=None, max_length=20000)
+    carta_vista: str | None = Sha       # o `montado_sha256` que a tela mostrava; nulo, nenhuma carta montada
+    assinada_vista: str | None = Sha    # o `assinado_sha256`, conferido junto dela
 
 
 class EnvioIn(BaseModel):
@@ -41,6 +63,9 @@ class EnvioIn(BaseModel):
     assunto: str = Field(min_length=1, max_length=300)
     corpo: str = Field(max_length=20000)
     justificativa: str | None = Field(default=None, max_length=2000)
+    # o que a pessoa conferiu na previa: obrigatorio, como no envio da planilha/carta; mudou depois dela, o envio recusa
+    anexos_previa: list[AnexoConferido] = Field(max_length=60)
+    pendencias_previa: list[str] = Field(max_length=60)
 
 
 class DescartarIn(BaseModel):
@@ -64,11 +89,13 @@ def _existe(conn, pid: int) -> None:
 
 def _detalhe(conn, pid: int) -> dict:
     d = pleitos.detalhe(conn, pid)
-    if d["origem"] == "sistema" and not d["corpo_carta"] and d["situacao"] != "enviado":
-        try:
+    if d["origem"] == "sistema" and d["situacao"] not in ("enviado", "descartado"):
+        try:        # tambem com a carta montada: a tela oferece trazer o texto com os dados de agora
             d["corpo_padrao"] = pleitos.corpo_padrao(conn, pid)
         except ValueError as e:
-            d["corpo_padrao"], d["erro_carta"] = None, str(e)
+            d["corpo_padrao"] = None
+            if not d["corpo_carta"]:
+                d["erro_carta"] = str(e)
     return d
 
 
@@ -252,6 +279,34 @@ def criar(contrato_id: ID, dados: CriarIn, usuario: dict = Depends(exigir("edita
     return _detalhe(conn, pid)
 
 
+@router.get("/api/contratos/{contrato_id}/numero-oficio")
+def numero_oficio(contrato_id: ID, numero: str = Query(..., min_length=1, max_length=40), pleito: ID | None = None,
+                  _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """O numero digitado como sai na carta e onde ja' foi usado, enquanto a pessoa digita (aviso, nao trava)."""
+    _contrato_existe(conn, contrato_id)
+    try:
+        return pleitos.numero(conn, contrato_id, numero, pleito)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/pleitos/{pid}/corrigir")
+def corrigir(pid: ID, dados: CorrigirIn, usuario: dict = Depends(exigir("editar_cadastros")),
+             conn: sqlite3.Connection = Depends(conexao)):
+    """O nº do oficio, os dias e a justificativa, ate' o envio; a carta se monta de novo."""
+    _existe(conn, pid)
+    try:
+        pleitos.corrigir(conn, usuario["id"], pid, dados.numero_oficio, dados.dias, dados.justificativa,
+                         visto=dados.visto.model_dump())
+    except pleitos.CartaMudou as e:
+        raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
+    except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return _detalhe(conn, pid)
+
+
 @router.post("/api/pleitos/{pid}/reemitir", status_code=201)
 def reemitir(pid: ID, dados: ReemitirIn, usuario: dict = Depends(exigir("editar_cadastros")),
              conn: sqlite3.Connection = Depends(conexao)):
@@ -382,7 +437,11 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        pleitos.montar(conn, usuario["id"], pid, dados.corpo)
+        pleitos.montar(conn, usuario["id"], pid, dados.corpo,
+                       vista=dados.carta_vista if "carta_vista" in dados.model_fields_set else pleitos.NAO_DISSE,
+                       assinada_vista=dados.assinada_vista)
+    except pleitos.CartaMudou as e:
+        raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
@@ -405,10 +464,24 @@ def atualizar_curva_s(pid: ID, usuario: dict = Depends(exigir("editar_cadastros"
 
 
 @router.get("/api/pleitos/{pid}/documento")
-def documento(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+def documento(pid: ID, qual: Literal["montada", "assinada"] | None = None,
+              vista: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+              _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
+    """A carta `montada` (a que se baixa para assinar) ou a `assinada`; sem `qual`, a que vai (ou foi) ao orgao. `vista`: a
+    montada que a tela mostrava; montada outra depois, recusa, para ninguem assinar um texto que nao viu."""
     d = pleitos.detalhe(conn, pid)
-    return _arquivo(d["assinado_arquivo"] or d["montado_arquivo"], d["nome_documento"] or "pleito.pdf")
+    if vista:
+        try:
+            pleitos.conferir_carta_vista(conn, d, vista)
+        except pleitos.CartaMudou as e:
+            raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
+    nome = d["nome_documento"] or f"{d['numero_oficio'] or 'carta'}.pdf"
+    if qual:        # a assinada leva o nome dela: as duas iguais na pasta de downloads se trocavam
+        return _arquivo(d[f"{qual[:-1]}o_arquivo"], nome if qual == "montada" else f"{nome.removesuffix('.pdf')} - assinada.pdf")
+    # a que saiu por fora e' o PDF que a pessoa anexou no registro: a montada aqui pode nao ser a que foi
+    rel = d["envio_externo_arquivo"] if d["envio_externo_meio"] else d["assinado_arquivo"] or d["montado_arquivo"]
+    return _arquivo(rel, nome)
 
 
 @router.post("/api/pleitos/{pid}/assinado")
@@ -441,10 +514,14 @@ def enviar(pid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
     try:
         eid = pleitos.enviar(conn, {"id": usuario["id"], "email": usuario["email"]}, pid, _emails(dados.para),
                              _emails(dados.copia), dados.assunto.strip(), dados.corpo, dados.justificativa,
-                             cco=_emails(dados.cco))
+                             cco=_emails(dados.cco), anexos_previa=[x.model_dump() for x in dados.anexos_previa],
+                             pendencias_previa=dados.pendencias_previa)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None
+    except protocolo.AnexosMudaram as e:      # a tela fecha a previa pelo `codigo`, como nos outros envios
+        conn.rollback()
+        raise HTTPException(422, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except (ValueError, graph.ErroGraph) as e:
         conn.rollback()
         raise HTTPException(422, str(e)) from None

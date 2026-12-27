@@ -366,7 +366,7 @@ describe("Um aviso por ato no cartão do ofício", () => {
     let vez = 0;
     api.mockImplementation((caminho: string) => (!caminho.endsWith(rota) ? Promise.resolve({})
       : (vez += 1) === 1 ? Promise.reject(new ApiErro(500, "Servidor indisponível")) : segunda.pedido));
-    naTela({ ...PLEITO, pendencias: [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }] });
+    naTela({ ...PLEITO, assinado_arquivo: null, pendencias: [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }] });
     const clicado = botao(nome);
     fireEvent.click(clicado);
     const recusa = await screen.findByRole("alert");
@@ -507,7 +507,7 @@ describe("Enviar o ofício ao órgão", () => {
     const montar = espera();
     api.mockImplementation((caminho: string) => (caminho.endsWith("/montar") ? montar.pedido
       : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : {})));
-    naTela(PLEITO);
+    naTela({ ...PLEITO, assinado_arquivo: null });
     fireEvent.click(botao("Prévia do e-mail"));
     await screen.findByLabelText("Prévia do e-mail");
     fireEvent.click(botao("Montar carta"));
@@ -635,33 +635,33 @@ describe("Baixar a carta do ofício", () => {
 
   it("diz quantas páginas tem, com a palavra certa para uma só", () => {
     const { rerender } = render(<CartaoPleito p={{ ...PLEITO, montado_paginas: 1 }} podeEditar aoMudar={() => {}} />);
-    const link = screen.getByRole("link", { name: "Baixar (1 página)" });
-    expect(link.getAttribute("href")).toBe("/api/pleitos/4/documento");
+    const link = screen.getByRole("link", { name: "Baixar para assinar (1 página)" });
+    expect(link.getAttribute("href")).toBe("/api/pleitos/4/documento?qual=montada");
     expect(link.className).toBe("k-botao k-botao--contorno");
     rerender(<CartaoPleito p={PLEITO} podeEditar aoMudar={() => {}} />);
-    expect(screen.getByRole("link", { name: "Baixar (3 páginas)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar para assinar (3 páginas)" })).toBeTruthy();
     rerender(<CartaoPleito p={{ ...PLEITO, montado_paginas: null }} podeEditar aoMudar={() => {}} />);
-    expect(screen.getByRole("link", { name: "Baixar" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar para assinar" })).toBeTruthy();
   });
 
   it("“Baixando…” no clique, sem travar o resto do cartão, e “Baixado” com o nome do arquivo", async () => {
     const chegada = espera<string>();
     baixarArquivo.mockReturnValue(chegada.pedido);
     naTela(PLEITO);
-    fireEvent.click(screen.getByRole("link", { name: "Baixar (3 páginas)" }));
+    fireEvent.click(screen.getByRole("link", { name: "Baixar para assinar (3 páginas)" }));
     fireEvent.click(screen.getByRole("link", { name: "Baixando…" }));
-    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/pleitos/4/documento", "Oficio 301.pdf"]]);
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/pleitos/4/documento?qual=montada", "Oficio 301.pdf"]]);
     expect(botao("Montar carta").disabled).toBe(false);
     expect(screen.queryByText("Montando…")).toBeNull();
     await chegada.responder("Oficio 301.pdf");
     expect(await screen.findByText("Baixado: Oficio 301.pdf")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Baixar (3 páginas)" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar para assinar (3 páginas)" })).toBeTruthy();
   });
 
   it("não chegou: o motivo e “Tentar novamente” embaixo do botão, com o cartão na tela", async () => {
     baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado")).mockResolvedValueOnce("Oficio 301.pdf");
     naTela(PLEITO);
-    const link = screen.getByRole("link", { name: "Baixar (3 páginas)" });
+    const link = screen.getByRole("link", { name: "Baixar para assinar (3 páginas)" });
     fireEvent.click(link);
     const falha = (await screen.findByText("Não foi possível baixar.")).closest<HTMLElement>(".k-falha")!;
     expect(falha.textContent).toContain("Arquivo não encontrado.");

@@ -2,6 +2,7 @@
 import functools
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 
@@ -56,7 +57,7 @@ def test_pleito_de_reajuste_pela_api(api):
     assert cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content),
                                                                   "application/pdf")).json()["conferencia"]["ok"]
     pv = cl.post(f"/api/pleitos/{pid}/previa").json()
-    r = cl.post(f"/api/pleitos/{pid}/enviar", json={k: pv[k] for k in ("para", "copia", "assunto", "corpo")})
+    r = cl.post(f"/api/pleitos/{pid}/enviar", json=_corpo(pv))
     assert r.status_code == 200, r.text
     ciclo = cl.get(f"/api/contratos/{cid}/reajuste").json()["ciclos"][0]
     assert ciclo["situacao"] == "apostilamento_pendente"
@@ -242,7 +243,19 @@ def _pronto(cl, cid):
     doc = cl.get(f"/api/pleitos/{pid}/documento")
     cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf"))
     pv = cl.post(f"/api/pleitos/{pid}/previa").json()
-    return pid, {**{k: pv[k] for k in ("para", "copia", "assunto", "corpo")}, "justificativa": "teste do envio concorrente"}
+    return pid, {**_corpo(pv), "justificativa": "teste do envio concorrente"}
+
+
+def _corpo(pv: dict) -> dict:
+    """O pedido de envio com o que a pessoa conferiu na previa, como a tela o manda."""
+    return {**{k: pv[k] for k in ("para", "copia", "assunto", "corpo")}, "anexos_previa": pv["anexos"],
+            "pendencias_previa": [x["mensagem"] for x in pv["pendencias"]]}
+
+
+def _conferido_de_novo(cl, pid: int, corpo: dict) -> dict:
+    """O mesmo e-mail, com a previa aberta de novo: os anexos e as pendencias de agora."""
+    novo = _corpo(cl.post(f"/api/pleitos/{pid}/previa").json())
+    return {**corpo, **{k: novo[k] for k in ("anexos_previa", "pendencias_previa")}}
 
 
 def _estado(pid):
@@ -430,6 +443,336 @@ def test_pleito_descartado_durante_o_envio_nao_sai(api, monkeypatch):
     assert r.status_code == 422 and "descartado" in r.json()["detail"], r.text
     assert falso.enviados == []
     assert _estado(pid) == ({"situacao": "descartado", "envio_id": None, "envio_reservado_em": None}, 0)
+
+
+def test_envio_e_registro_por_fora_ao_mesmo_tempo_um_passa_e_o_outro_recebe_409(api, monkeypatch):
+    """Dois pedidos de verdade: o envio ja' leu o oficio quando a outra pessoa o registra como protocolado no orgao. O
+    registro passa, o envio recebe 409 e nenhum e-mail sai."""
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    lido, registrado = threading.Event(), threading.Event()
+    reservar = envio_reserva.reservar
+
+    def espera_o_registro(*a, **k):
+        lido.set()
+        assert registrado.wait(20)
+        return reservar(*a, **k)
+
+    monkeypatch.setattr(envio_reserva, "reservar", espera_o_registro)
+    respostas = {}
+    envio = threading.Thread(target=lambda: respostas.update(envio=cl.post(f"/api/pleitos/{pid}/enviar", json=corpo)))
+    envio.start()
+    assert lido.wait(20)
+    respostas["por_fora"] = cl.post(f"/api/pleitos/{pid}/envio-externo",
+                                    data={"data": tempo.hoje_local().isoformat(), "meio": "protocolo", "protocolo": "123"})
+    registrado.set()
+    envio.join(30)
+    assert {k: r.status_code for k, r in respostas.items()} == {"por_fora": 200, "envio": 409}, respostas["envio"].text
+    detalhe = respostas["envio"].json()["detail"]
+    assert detalhe["codigo"] == "ENVIO_CONCLUIDO_NO_MEIO" and "registrado como enviado por fora" in detalhe["mensagem"]
+    assert falso.enviados == []
+    assert _estado(pid) == ({"situacao": "enviado", "envio_id": None, "envio_reservado_em": None}, 0)
+
+
+def test_oficio_nao_sai_diferente_da_previa_que_a_pessoa_conferiu(api, monkeypatch):
+    """Com a previa aberta, a carta e' montada de novo (perde a assinatura) ou um anexo e' trocado, na mesma tela ou por
+    outra pessoa: o envio recusa, diz o que mudou, e a justificativa escrita para a lista de antes nao vale para a nova."""
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+
+    def recusado(pedido, trecho):
+        r = cl.post(f"/api/pleitos/{pid}/enviar", json=pedido)
+        assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM", r.text
+        assert trecho in r.json()["detail"]["mensagem"] and falso.enviados == []
+        assert _estado(pid)[0]["envio_reservado_em"] is None
+
+    assinado = cl.get(f"/api/pleitos/{pid}/documento").content
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200
+    recusado(corpo, "Carta ainda não assinada")
+    # a assinada de volta: as pendencias sao as de antes, e os anexos tambem; so' a troca do arquivo os muda
+    assert cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", assinado, "application/pdf")).status_code == 200
+    memoria = _anexar(cl, pid, "memoria.xlsx", b"PK\x03\x04memoria")
+    corpo = _conferido_de_novo(cl, pid, corpo)
+    assert cl.post(f"/api/pleitos/{pid}/anexos/{memoria}/remover").status_code == 200
+    _anexar(cl, pid, "memoria.xlsx", b"PK\x03\x04MEMORIA")                # mesmo nome e mesmo tamanho
+    recusado(corpo, "Os anexos mudaram depois da prévia")
+    assert cl.post(f"/api/pleitos/{pid}/enviar", json=_conferido_de_novo(cl, pid, corpo)).status_code == 200
+    assert len(falso.enviados) == 1
+
+
+def test_a_carta_para_assinar_e_a_assinada_se_baixam_separadas(api):
+    """Com a assinada anexada, quem baixa para assinar recebe a montada; a assinada tem o proprio nome de arquivo."""
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    montada, assinada, padrao = (cl.get(f"/api/pleitos/{pid}/documento{q}") for q in ("?qual=montada", "?qual=assinada", ""))
+    p = cl.get(f"/api/pleitos/{pid}").json()
+    assert [hashlib.sha256(r.content).hexdigest() for r in (montada, assinada, padrao)] == \
+        [p["montado_sha256"], p["assinado_sha256"], p["assinado_sha256"]]
+    assert "assinada.pdf" in assinada.headers["content-disposition"]
+    assert "assinada" not in montada.headers["content-disposition"]
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200
+    assert cl.get(f"/api/pleitos/{pid}/documento?qual=assinada").status_code == 404      # a carta nova ainda nao tem
+
+
+def test_simbolo_que_o_pdf_nao_desenha_aparece_no_que_falta_e_na_previa(api):
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    aviso = {"codigo": "letra", "mensagem": "O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓ ☑. Troque-os "
+                                            "no texto e monte a carta de novo"}
+    corpo = cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"]
+    assert aviso in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"Itens: ✓ um, ☑ dois.\n\n{corpo}"}).json()["pendencias"]
+    assert aviso in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]
+    assert "letra" not in [x["codigo"] for x in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo}).json()["pendencias"]]
+
+
+def test_montar_de_uma_tela_antiga_nao_apaga_a_carta_que_outra_pessoa_montou(api):
+    """A tela diz qual carta montada mostrava. Com outra no servidor, montar e baixar recusam e dizem quem montou e quando;
+    o texto e a assinada da outra pessoa ficam."""
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    antes = cl.get(f"/api/pleitos/{pid}").json()
+    texto = antes["corpo_carta"]
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nParágrafo da colega.", "carta_vista": antes["montado_sha256"],
+                                                     "assinada_vista": antes["assinado_sha256"]})
+    assert r.status_code == 200
+    da_colega = r.json()
+    for r in (cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nMeu parágrafo.", "carta_vista": antes["montado_sha256"]}),
+              cl.get(f"/api/pleitos/{pid}/documento?qual=montada&vista={antes['montado_sha256']}")):
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "CARTA_MUDOU", r.text
+        assert re.fullmatch(r"Esta carta foi montada por .+ em \d\d/\d\d às \d\d:\d\d, depois que esta página foi aberta: confira o "
+                            r"texto de agora", r.json()["detail"]["mensagem"])
+    agora = cl.get(f"/api/pleitos/{pid}").json()
+    assert "Parágrafo da colega." in agora["corpo_carta"] and agora["montado_sha256"] == da_colega["montado_sha256"]
+    assert cl.get(f"/api/pleitos/{pid}/documento?qual=montada&vista={agora['montado_sha256']}").status_code == 200
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": agora["montado_sha256"]}).status_code == 200
+
+
+def test_montar_de_uma_tela_de_antes_da_assinada_nao_a_joga_fora(api):
+    """A carta montada segue a mesma quando a colega anexa a assinada: a tela diz tambem qual assinada mostrava. Recusa ate' a
+    pessoa ver que ela existe; ai' montar por cima e' escolha dela."""
+    cl, cid, _ = api
+    pid = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "122"}).json()["id"]
+    antes = cl.post(f"/api/pleitos/{pid}/montar", json={"carta_vista": None}).json()
+    doc = cl.get(f"/api/pleitos/{pid}/documento?qual=montada")
+    assinada = cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf")).json()
+    assert assinada["montado_sha256"] == antes["montado_sha256"]
+    pedido = {"corpo": antes["corpo_carta"], "carta_vista": antes["montado_sha256"]}
+    for visto in ({}, {"assinada_vista": None}, {"assinada_vista": "a" * 64}):
+        r = cl.post(f"/api/pleitos/{pid}/montar", json={**pedido, **visto})
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "CARTA_MUDOU", r.text
+        assert re.fullmatch(r"A carta assinada foi anexada por .+ em \d\d/\d\d às \d\d:\d\d, depois que esta página foi aberta: com "
+                            r"a mudança, ela deixaria de valer", r.json()["detail"]["mensagem"])
+    assert cl.get(f"/api/pleitos/{pid}").json()["assinado_sha256"] == assinada["assinado_sha256"]
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={**pedido, "assinada_vista": assinada["assinado_sha256"]})
+    assert r.status_code == 200 and r.json()["assinado_sha256"] is None, r.text
+
+
+def test_duas_montagens_da_mesma_tela_ao_mesmo_tempo_so_uma_vale(api):
+    cl, cid, _ = api
+    pid = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "122"}).json()["id"]
+    largada, respostas = threading.Barrier(2, timeout=10), []
+
+    def montar(texto):
+        largada.wait()
+        respostas.append(cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": None}))
+
+    ts = [threading.Thread(target=montar, args=(f"Texto {n}.",)) for n in (1, 2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    valeu = next(r.json() for r in respostas if r.status_code == 200)
+    assert cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"] == valeu["corpo_carta"]
+
+
+def _prazo_montado(cl, cid, dias=90) -> int:
+    pid = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "prazo", "numero_oficio": "070", "dias": dias,
+                                                         "justificativa": "Interferências na via"}).json()["id"]
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200
+    doc = cl.get(f"/api/pleitos/{pid}/documento")
+    cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf"))
+    return pid
+
+
+def _visto(p: dict) -> dict:
+    return {k: p[k] for k in ("numero_oficio", "dias", "justificativa", "montado_sha256", "assinado_sha256")}
+
+
+def _corrigir(cl, pid, pedido, tela=None):
+    """A correcao pela janela, aberta na pagina `tela` (a de agora, se nao disser)."""
+    return cl.post(f"/api/pleitos/{pid}/corrigir", json={**pedido, "visto": _visto(tela or cl.get(f"/api/pleitos/{pid}").json())})
+
+
+def _prazo(cl, cid, **extra) -> dict:
+    r = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "prazo", "numero_oficio": "070", "dias": 90,
+                                                       "justificativa": "Interferências na via", **extra})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_corrigir_de_uma_pagina_antiga_nao_desfaz_a_correcao_nem_a_assinada_da_colega(api):
+    cl, cid, _ = api
+    da_tela = _prazo(cl, cid)
+    pid, meu = da_tela["id"], {"numero_oficio": "071", "dias": 90, "justificativa": da_tela["justificativa"]}
+    assert cl.post(f"/api/pleitos/{pid}/corrigir", json=meu).status_code == 422             # sem dizer o que via, nao entra
+
+    def recusa(tela, frase):
+        r = _corrigir(cl, pid, meu, tela)
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "CARTA_MUDOU", r.text
+        assert re.fullmatch(frase.format(r"por .+ em \d\d/\d\d às \d\d:\d\d, depois que esta página foi aberta: .+"),
+                            r.json()["detail"]["mensagem"]), r.text
+    corrigido = _corrigir(cl, pid, {"numero_oficio": "070", "dias": 120, "justificativa": "Interferências na via, com o laudo"}).json()
+    recusa(da_tela, "Este pedido foi corrigido {}")
+    montado = cl.post(f"/api/pleitos/{pid}/montar", json={"carta_vista": None}).json()
+    recusa(corrigido, "Esta carta foi montada {}")
+    doc = cl.get(f"/api/pleitos/{pid}/documento?qual=montada")
+    assinado = cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf")).json()
+    recusa(montado, "A carta assinada foi anexada {}")
+    agora = cl.get(f"/api/pleitos/{pid}").json()
+    assert _visto(agora) == _visto(assinado) and agora["dias"] == 120 and agora["situacao"] == "assinado"
+    # quem ja' viu os dados de agora corrige: so' o numero muda
+    r = _corrigir(cl, pid, {**meu, "dias": 120, "justificativa": agora["justificativa"]}, agora)
+    assert r.status_code == 200 and (r.json()["numero_oficio"], r.json()["dias"]) == ("CT-071-LT-2026", 120), r.text
+
+
+def test_duas_correcoes_da_mesma_pagina_ao_mesmo_tempo_so_uma_vale(api):
+    cl, cid, _ = api
+    p = _prazo(cl, cid)
+    base = {k: p[k] for k in ("numero_oficio", "dias", "justificativa")}
+    largada, respostas = threading.Barrier(2, timeout=10), []
+
+    def corrigir(mais):
+        largada.wait()
+        respostas.append(_corrigir(cl, p["id"], {**base, **mais}, p))
+    ts = [threading.Thread(target=corrigir, args=(mais,)) for mais in ({"numero_oficio": "071"}, {"dias": 120})]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    valeu = next(r.json() for r in respostas if r.status_code == 200)
+    assert _visto(cl.get(f"/api/pleitos/{p['id']}").json()) == _visto(valeu)
+
+
+def test_correcao_que_entra_enquanto_a_carta_se_monta_nao_deixa_o_pdf_com_o_numero_antigo(api, monkeypatch):
+    from app import carta
+    cl, cid, _ = api
+    p = _prazo(cl, cid)
+    gerar, no_meio = carta.gerar, []
+
+    def corrige_e_gera(ct):
+        if not no_meio:
+            no_meio.append(_corrigir(cl, p["id"], {"numero_oficio": "071", "dias": 90, "justificativa": p["justificativa"]}, p).status_code)
+        return gerar(ct)
+    monkeypatch.setattr(carta, "gerar", corrige_e_gera)
+    r = cl.post(f"/api/pleitos/{p['id']}/montar", json={"corpo": "Texto.", "carta_vista": None})
+    assert no_meio == [200] and r.status_code == 409 and "Este pedido foi corrigido por" in r.json()["detail"]["mensagem"], r.text
+    agora = cl.get(f"/api/pleitos/{p['id']}").json()
+    assert (agora["numero_oficio"], agora["montado_sha256"], agora["situacao"]) == ("CT-071-LT-2026", None, "rascunho")
+
+
+def test_numero_dias_e_justificativa_se_corrigem_ate_o_envio_e_a_carta_se_monta_de_novo(api):
+    cl, cid, _ = api
+    c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim='2028-01-20'"); c.commit(); c.close()
+    pid = _prazo_montado(cl, cid)
+    novo = {"numero_oficio": "091", "dias": 120, "justificativa": "Interferências na via e chuva"}
+    for errado, trecho in (({"dias": None}, "dias"), ({"justificativa": " "}, "justificativa"), ({"numero_oficio": "x"}, "número")):
+        r = _corrigir(cl, pid, {**novo, **errado})
+        assert r.status_code == 422 and trecho in r.text, r.text
+    r = _corrigir(cl, pid, novo)
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert (p["numero_oficio"], p["dias"], p["justificativa"], p["situacao"]) == ("CT-091-LT-2026", 120, novo["justificativa"], "rascunho")
+    assert p["montado_arquivo"] is p["assinado_arquivo"] is p["conferencia"] is p["corpo_carta"] is None
+    assert "Pedimos 120 dias" in p["corpo_padrao"] and "e chuva" in p["corpo_padrao"]
+    assert "Carta ainda não montada" in [x["mensagem"] for x in p["pendencias"]]
+    # o texto que a pessoa mexeu fica, e o aviso diz o que nele e' de antes
+    texto = f"{p['corpo_padrao']}\n\nMeu parágrafo."
+    assert "carta_dado_velho" not in [x["codigo"] for x in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto}).json()["pendencias"]]
+    r = _corrigir(cl, pid, {**novo, "dias": 60})
+    assert r.json()["corpo_carta"] == texto
+    velho = [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] == "carta_dado_velho"]
+    assert velho and "dias pedidos 120 dias (agora 60 dias)" in velho[0], r.json()["pendencias"]
+    c = db.get_conn()
+    ev = [json.loads(x[0]) for x in c.execute("SELECT depois FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
+    c.close()
+    assert [(x["dias"], x["ano_digitado"]) for x in ev] == [(120, False), (60, False)]
+    assert _corrigir(cl, pid, {**novo, "numero_oficio": "CT-091-LT-2026", "dias": 50}).status_code == 200
+    assert _corrigir(cl, pid, {**novo, "numero_oficio": "CT-091-LT-2027", "dias": 50}).status_code == 200
+    c = db.get_conn()
+    anos = [x[0] for x in c.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
+    c.close()
+    assert anos == [0, 0, 0, 1]             # a janela manda o numero inteiro: so' o ano trocado e' escolha da pessoa
+    # quem tinha a carta de antes na tela nao monta por cima da correcao
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": "a" * 64})
+    assert r.status_code == 409 and "Este pedido foi corrigido por" in r.json()["detail"]["mensagem"], r.text
+
+
+def test_correcao_do_oficio_nao_entra_com_o_email_saindo_nem_depois_do_envio(api):
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    c = db.get_conn(); envio_reserva.reservar(c, "pleitos", pid, _uid()); c.close()
+    r = _corrigir(cl, pid, {"numero_oficio": "130"})
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO", r.text
+    c = db.get_conn(); envio_reserva.liberar(c, "pleitos", pid); c.close()
+    assert _corrigir(cl, pid, {"numero_oficio": "122"}).json()["situacao"] == "assinado"     # nada mudou
+    assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 200
+    r = _corrigir(cl, pid, {"numero_oficio": "130"})
+    assert r.status_code == 422 and "enviado" in r.json()["detail"], r.text
+
+
+def test_carta_que_pede_outros_dias_avisa_antes_de_sair(api):
+    """A pessoa troca 90 por 120 no texto e o pedido continua com 90: a lista da obra diria 90 dias pedidos."""
+    cl, cid, _ = api
+    c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim='2028-01-20'"); c.commit(); c.close()
+    pid = _prazo_montado(cl, cid)
+    texto = cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"]
+
+    def avisos(corpo):
+        r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo})
+        return [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] == "dias_do_texto"]
+    aviso = ["A carta fala em 120 dias, e o pedido está com 90 dias: corrija o pedido ou o texto"]
+    assert avisos(texto.replace("90 dias", "120 dias")) == aviso
+    assert aviso[0] in [x["mensagem"] for x in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]]
+    assert avisos(texto.replace("90 dias", "120 (cento e vinte) dias")) == aviso
+    assert avisos(f"{texto}\n\nForam 18 dias parados.") == [] == avisos(texto)
+
+
+@pytest.mark.parametrize("vigencia", ["2027-01-18", "2027-02-17"])       # a folga igual aos dias pedidos e aos escritos
+def test_dias_da_folga_da_vigencia_nao_se_confundem_com_os_pedidos(api, vigencia):
+    """A carta diz "mantida a folga de 90 dias": esse 90 nao responde pelo pedido, nem faz a carta certa parecer velha."""
+    cl, cid, _ = api
+    c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim=?", (vigencia,)); c.commit(); c.close()
+    p = _prazo(cl, cid)
+    pid = p["id"]
+
+    def avisos(corpo):
+        r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo})
+        return [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] in ("dias_do_texto", "carta_dado_velho")]
+    assert avisos(p["corpo_padrao"]) == []
+    aviso = ["A carta fala em 120 dias, e o pedido está com 90 dias: corrija o pedido ou o texto"]
+    for escrito in ("120", "120 (cento e vinte)", "cento e vinte (120)"):
+        assert avisos(p["corpo_padrao"].replace("Pedimos 90 dias", f"Pedimos {escrito} dias")) == aviso, escrito
+    agora = _corrigir(cl, pid, {"numero_oficio": "070", "dias": 120, "justificativa": p["justificativa"]}).json()["corpo_padrao"]
+    assert "mantida a folga de" in agora
+    for escrito in ("120", "120 (cento e vinte)", "cento e vinte (120)"):
+        assert avisos(agora.replace("Pedimos 120 dias", f"Pedimos {escrito} dias")) == [], escrito
+    assert len(avisos(agora.replace("Pedimos 120 dias", "Pedimos 90 dias"))) == 1
+
+
+def test_numero_do_oficio_se_confere_enquanto_se_digita(api):
+    cl, cid, _ = api
+    pid = _prazo_montado(cl, cid)
+    r = cl.get(f"/api/contratos/{cid}/numero-oficio", params={"numero": "70"})
+    assert r.status_code == 200 and r.json()["na_carta"] == "CT/070/LT/2026"
+    assert len(r.json()["usos"]) == 1 and "pleito de prazo" in r.json()["usos"][0]
+    assert cl.get(f"/api/contratos/{cid}/numero-oficio", params={"numero": "70", "pleito": pid}).json()["usos"] == []
+    assert cl.get(f"/api/contratos/{cid}/numero-oficio", params={"numero": "abc"}).status_code == 422
 
 
 def test_corpo_formatado_do_pleito_sai_sanitizado(api, tmp_path):
@@ -681,7 +1024,7 @@ def test_previsao_que_perderia_para_a_de_outro_pleito_do_ciclo_e_recusada(api):
     cl, cid, _ = api
     a, corpo = _pronto(cl, cid)
     assert _aceitar(cl, a, ("2026-07", 1.0), ("2026-08", 2.0)).status_code == 200
-    assert cl.post(f"/api/pleitos/{a}/enviar", json=corpo).status_code == 200
+    assert cl.post(f"/api/pleitos/{a}/enviar", json=_conferido_de_novo(cl, a, corpo)).status_code == 200
     b = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "123"}).json()["id"]
     r = _digitar(cl, b, [{"competencia": "2026-08", "valor_centavos": 7}])
     assert r.status_code == 422, r.text
@@ -699,7 +1042,7 @@ def test_reemissao_aceita_previsao_digitada_mesmo_com_a_lida_do_pleito_que_ela_r
     cl, cid, _ = api
     a, corpo = _pronto(cl, cid)
     assert _aceitar(cl, a, ("2026-07", 1.0), ("2026-08", 2.0)).status_code == 200
-    assert cl.post(f"/api/pleitos/{a}/enviar", json=corpo).status_code == 200
+    assert cl.post(f"/api/pleitos/{a}/enviar", json=_conferido_de_novo(cl, a, corpo)).status_code == 200
     b = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "123"}).json()["id"]
     c = db.get_conn()          # a reemissao (#277) ainda nao tem tela: liga B a A direto no banco
     c.execute("UPDATE pleitos SET reemite_pleito_id=? WHERE id=?", (a, b)); c.commit(); c.close()
@@ -725,7 +1068,7 @@ def test_digitada_da_reemissao_que_perderia_para_a_lida_de_outro_pleito_e_recusa
     cl, cid, _ = api
     d, corpo = _pronto(cl, cid)
     assert _aceitar(cl, d, ("2026-07", 1.0)).status_code == 200
-    assert cl.post(f"/api/pleitos/{d}/enviar", json=corpo).status_code == 200
+    assert cl.post(f"/api/pleitos/{d}/enviar", json=_conferido_de_novo(cl, d, corpo)).status_code == 200
     a = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "123"}).json()["id"]
     assert _aceitar(cl, a, ("2026-07", 2.0)).status_code == 200
     _ligar(a, None, None, "enviado")
@@ -743,7 +1086,7 @@ def test_reiteracao_nao_grava_previsao_nem_lida_nem_digitada(api):
     cl, cid, _ = api
     a, corpo = _pronto(cl, cid)
     assert _aceitar(cl, a, ("2026-07", 1.0)).status_code == 200
-    assert cl.post(f"/api/pleitos/{a}/enviar", json=corpo).status_code == 200
+    assert cl.post(f"/api/pleitos/{a}/enviar", json=_conferido_de_novo(cl, a, corpo)).status_code == 200
     b = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "123"}).json()["id"]
     _ligar(b, a, "reiteracao")
     for r in (_aceitar(cl, b, ("2026-07", 9.0)), _digitar(cl, b, [{"competencia": "2026-07", "valor_centavos": 7}])):
@@ -760,7 +1103,7 @@ def test_digitada_do_cronograma_novo_depois_da_reiteracao_vale_depois_do_envio(a
     cl, cid, _ = api
     a, corpo = _pronto(cl, cid)
     assert _aceitar(cl, a, ("2026-07", 1.0)).status_code == 200
-    assert cl.post(f"/api/pleitos/{a}/enviar", json=corpo).status_code == 200
+    assert cl.post(f"/api/pleitos/{a}/enviar", json=_conferido_de_novo(cl, a, corpo)).status_code == 200
     b = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "123"}).json()["id"]
     _ligar(b, a, "reiteracao", "enviado")
     c = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "124"}).json()["id"]
@@ -787,16 +1130,16 @@ def test_planilha_aceita_diferente_da_memoria_anexada_nao_sai(api):
     a = _anexar(cl, pid, "memoria-A.xlsx", _planilha(("2026-07", 1.0)))      # A
     msg = "A memória de cálculo anexada não é a planilha da previsão aceita"
     assert msg in [x["mensagem"] for x in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]]
-    r = cl.post(f"/api/pleitos/{pid}/enviar", json=corpo)
+    r = cl.post(f"/api/pleitos/{pid}/enviar", json=_conferido_de_novo(cl, pid, corpo))
     assert r.status_code == 422 and r.json()["detail"] == msg, r.text
     assert _estado(pid)[1] == 0                                              # nenhum e-mail saiu
     assert _estado(pid)[0]["envio_reservado_em"] is None                     # recusado antes de reservar
     # com a B anexada e a A ainda la', continua divergente; tirando a A, sai
     _anexar(cl, pid, "memoria-B.xlsx", _planilha(("2026-07", 2.0)))
-    assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 422
+    assert cl.post(f"/api/pleitos/{pid}/enviar", json=_conferido_de_novo(cl, pid, corpo)).status_code == 422
     assert cl.post(f"/api/pleitos/{pid}/anexos/{a}/remover").status_code == 200
     assert msg not in [x["mensagem"] for x in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]]
-    assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 200
+    assert cl.post(f"/api/pleitos/{pid}/enviar", json=_conferido_de_novo(cl, pid, corpo)).status_code == 200
 
 
 def test_memoria_so_em_pdf_com_planilha_aceita_pede_justificativa(api):
@@ -810,6 +1153,7 @@ def test_memoria_so_em_pdf_com_planilha_aceita_pede_justificativa(api):
     assert r.status_code == 200, r.text
     pend = cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]
     assert {"codigo": "memoria_ausente", "mensagem": "A planilha da previsão aceita não está anexada"} in pend
+    corpo = _conferido_de_novo(cl, pid, corpo)
     sem = {k: v for k, v in corpo.items() if k != "justificativa"}
     r = cl.post(f"/api/pleitos/{pid}/enviar", json=sem)
     assert r.status_code == 422 and "justificativa" in r.json()["detail"], r.text
@@ -849,6 +1193,7 @@ def test_planilha_anexada_na_outra_aba_durante_o_envio_nao_vai_no_email(api, mon
     pid, corpo = _pronto(cl, cid)
     assert _aceitar(cl, pid, ("2026-07", 2.0)).status_code == 200
     _anexar(cl, pid, "memoria-B.xlsx", _planilha(("2026-07", 2.0)))
+    corpo = _conferido_de_novo(cl, pid, corpo)
     monkeypatch.setattr(correio, "cliente", CorreioFalso())
     original, erros, levados = pleitos._memoria_da_previsao, [], []
 
@@ -891,6 +1236,8 @@ def test_memoria_tirada_depois_da_reserva_sem_justificativa_nao_sai(api, monkeyp
     assert cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"] == []
     monkeypatch.setattr(correio, "cliente", CorreioFalso())
     reservar = envio_reserva.reservar
+    corpo = _conferido_de_novo(cl, pid, corpo)
+    sem = {k: v for k, v in corpo.items() if k != "justificativa"}
 
     def reserva_e_some_a_memoria(conn, *a, **k):
         reservar(conn, *a, **k)
@@ -900,7 +1247,6 @@ def test_memoria_tirada_depois_da_reserva_sem_justificativa_nao_sai(api, monkeyp
         outra.close()
 
     monkeypatch.setattr(envio_reserva, "reservar", reserva_e_some_a_memoria)
-    sem = {k: v for k, v in corpo.items() if k != "justificativa"}
     r = cl.post(f"/api/pleitos/{pid}/enviar", json=sem)
     assert r.status_code == 422 and "a prévia mudou enquanto se preparava o envio" in r.json()["detail"], r.text
     assert _estado(pid) == ({"situacao": "assinado", "envio_id": None, "envio_reservado_em": None}, 0)
@@ -918,6 +1264,8 @@ def test_cronograma_tirado_entre_a_previa_e_a_reserva_nao_sai(api, monkeypatch):
     assert cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"] == []
     monkeypatch.setattr(correio, "cliente", CorreioFalso())
     reservar = envio_reserva.reservar
+    corpo = _conferido_de_novo(cl, pid, corpo)
+    sem = {k: v for k, v in corpo.items() if k != "justificativa"}
 
     def a_outra_aba_tira_e_reserva(conn, *a, **k):
         outra = db.get_conn()
@@ -928,7 +1276,6 @@ def test_cronograma_tirado_entre_a_previa_e_a_reserva_nao_sai(api, monkeypatch):
         reservar(conn, *a, **k)
 
     monkeypatch.setattr(envio_reserva, "reservar", a_outra_aba_tira_e_reserva)
-    sem = {k: v for k, v in corpo.items() if k != "justificativa"}
     r = cl.post(f"/api/pleitos/{pid}/enviar", json=sem)
     assert r.status_code == 422, r.text
     assert r.json()["detail"].startswith("Cronograma físico-financeiro: não anexado: a prévia mudou"), r.text
@@ -1128,7 +1475,7 @@ def _reiteracao_pronta(cl, cid):
     cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf"))
     pv = cl.post(f"/api/pleitos/{pid}/previa").json()
     assert pv["pendencias"] == [], pv["pendencias"]                 # reiteracao nao exige cronograma nem memoria
-    return original, pid, {k: pv[k] for k in ("para", "copia", "assunto", "corpo")}
+    return original, pid, _corpo(pv)
 
 
 def test_reiteracao_pela_api_liga_ao_anterior_e_segundo_clique_nao_reenvia(api):
@@ -1195,7 +1542,7 @@ def test_carta_de_prazo_com_a_curva_s_sai_uma_vez_so_com_dois_envios_simultaneos
     cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf"))
     pv = cl.post(f"/api/pleitos/{pid}/previa").json()
     assert "Curva S.xlsx" in [a["nome"] for a in pv["anexos"]]
-    corpo = {**{k: pv[k] for k in ("para", "copia", "assunto", "corpo")}, "justificativa": "cronograma vai depois"}
+    corpo = {**_corpo(pv), "justificativa": "cronograma vai depois"}
     falso = CorreioFalso(espera=0.3)
     monkeypatch.setattr(correio, "cliente", falso)
     respostas = []
@@ -1349,7 +1696,7 @@ def test_previa_com_anexo_ou_carta_sumidos_do_disco_responde_em_portugues_e_nao_
     assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200
     d = cl.get(f"/api/pleitos/{pid}").json()
     pv = cl.post(f"/api/pleitos/{pid}/previa").json()
-    corpo = {**{k: pv[k] for k in ("para", "copia", "assunto", "corpo")}, "justificativa": "teste do anexo sumido"}
+    corpo = {**_corpo(pv), "justificativa": "teste do anexo sumido"}
 
     arquivos.caminho_seguro([a for a in d["anexos"] if a["nome"] == "cronograma.pdf"][0]["arquivo"]).unlink()
     r = cl.post(f"/api/pleitos/{pid}/previa")

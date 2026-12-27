@@ -78,7 +78,25 @@ def test_arquivo_com_hash_fica_no_navegador_e_o_index_e_conferido_a_cada_uso(tmp
         # o erro nao leva a ordem de guardar: o .js que falta hoje pode existir na versao seguinte
         falta = c.get("/assets/nao-existe.js")
         assert falta.status_code == 404 and "cache-control" not in falta.headers
-        assert "cache-control" not in c.get("/api/health").headers
+        # o que vem da API nao fica no navegador: ver test_o_navegador_nao_guarda_o_que_vem_da_api
+        assert c.get("/api/health").headers["cache-control"] == "no-store"
+
+
+def test_o_navegador_nao_guarda_o_que_vem_da_api(tmp_path, monkeypatch):
+    """Sem a ordem, o navegador guardava o arquivo por um decimo da idade dele: a carta montada de novo vinha a velha, e
+    depois de Sair o arquivo ainda abria. A rota que diz outra coisa fica com o que ela diz."""
+    from starlette.responses import FileResponse, JSONResponse
+    from starlette.routing import Route
+    app = _app_com_dist(tmp_path, monkeypatch)
+    pdf = tmp_path / "carta.pdf"
+    pdf.write_bytes(b"%PDF-1.4 carta")
+    app.router.routes.insert(0, Route("/api/prova/carta", lambda request: FileResponse(pdf)))
+    app.router.routes.insert(0, Route("/api/prova/propria", lambda request: JSONResponse({}, headers={"Cache-Control": "private, max-age=60"})))
+    with TestClient(app) as c:
+        carta = c.get("/api/prova/carta")
+        assert carta.status_code == 200 and carta.headers.get("cache-control") == "no-store"
+        assert c.get("/api/prova/propria").headers["cache-control"] == "private, max-age=60"
+        assert c.get("/api/nao-existe").headers.get("cache-control") == "no-store"
 
 
 def test_texto_sai_comprimido_e_o_que_ja_e_comprimido_passa_como_esta(tmp_path, monkeypatch):

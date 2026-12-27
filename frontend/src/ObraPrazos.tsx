@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
+import { BaixarCartaEnviada, CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
-import { FimDaJanela, JanelaEnvioExterno, motivoDaRecusa, REGISTRANDO, ROTULO_MEIO, semResposta } from "./JanelaEnvioExterno";
+import { faltaNaData, FimDaJanela, irAoQueFalta, JanelaEnvioExterno, motivoDaRecusa, REGISTRANDO, ROTULO_MEIO, SEM_MEIO, semResposta } from "./JanelaEnvioExterno";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { useTentativa } from "./leituraDaObra";
 import { Link } from "./Link";
@@ -18,7 +18,7 @@ import {
 } from "./pecasKit";
 import Reajuste from "./Reajuste";
 import type { Ir } from "./rota";
-import { anoImpossivel, DATA_MINIMA, fmtDataPura } from "./tempo";
+import { DATA_MINIMA, fmtDataPura } from "./tempo";
 
 // A aba Prazos e reajuste da pagina da obra (prototipo final-kit, 03/12/2026; docs/adr/0027): o Prazo (as linhas do
 // tempo da execucao e da vigencia, a folga, a paralisacao e o ritmo), os Pedidos e cartas (cada oficio com o
@@ -185,9 +185,15 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const envio = useEnvioDeArquivo(REGISTRANDO);
-  const pronto = !!tipo && !!dia && dia <= hoje && !anoImpossivel(dia) && !!meio && (tipo !== "outro" || !!assunto.trim());
+  const [tentou, setTentou] = useState(false);
+  const faltas = { "tipo-carta-externa": tipo ? undefined : "Escolha o que é a carta.",
+    assunto: tipo === "outro" && !assunto.trim() ? "Escreva o assunto da carta." : undefined,
+    data: faltaNaData(dia, hoje, "Informe a data do envio.", "A data do envio não pode ser futura."),
+    "meio-carta-externa": meio ? undefined : SEM_MEIO };
+  const erroDe = (k: keyof typeof faltas) => (tentou ? faltas[k] : undefined);
   async function gravar() {
-    if (!pronto) return;
+    setTentou(true);
+    if (irAoQueFalta(faltas)) return;
     const f = new FormData();
     f.append("tipo", tipo as string); f.append("data", dia); f.append("meio", meio as string);
     if (oficio.trim()) f.append("numero_oficio", oficio.trim());
@@ -206,13 +212,13 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
       texto="A carta já saiu por fora do sistema (protocolo no órgão, e-mail ou SIGA). Ela fica registrada em Pedidos e cartas; nenhum e-mail sai."
       pe={<>
         <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
-        <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar carta</Botao>
+        <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void gravar()}>Registrar carta</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
         <fieldset className="k-form__trava" disabled={envio.enviando}>
-          <Escolha legenda="O que é a carta" nome="tipo-carta-externa" valor={tipo} aoMudar={setTipo} arranjo="coluna" opcoes={TIPOS_CARTA} />
+          <Escolha legenda="O que é a carta" nome="tipo-carta-externa" valor={tipo} aoMudar={setTipo} arranjo="coluna" opcoes={TIPOS_CARTA} erro={erroDe("tipo-carta-externa")} />
           {tipo === "outro" ? (
-            <Campo rotulo="Assunto" ajuda="O que a carta pede ou comunica.">
+            <Campo rotulo="Assunto" ajuda="O que a carta pede ou comunica." erro={erroDe("assunto")}>
               <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
             </Campo>
           ) : (
@@ -223,10 +229,10 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
           <Campo rotulo="Nº do ofício" opcional ajuda="Ex.: 438. O sistema completa a sigla e o ano.">
             <input type="text" name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={oficio} onChange={ev => setOficio(ev.target.value)} />
           </Campo>
-          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : anoImpossivel(dia)}>
-            <input type="date" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <Campo rotulo="Data do envio" variante="data" erro={dia ? faltas.data : erroDe("data")}>
+            <input type="date" name="data" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
-          <Escolha legenda="Meio" nome="meio-carta-externa" valor={meio} aoMudar={setMeio} arranjo="fileira"
+          <Escolha legenda="Meio" nome="meio-carta-externa" valor={meio} aoMudar={setMeio} arranjo="fileira" erro={erroDe("meio-carta-externa")}
             opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
           <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu, ou o código do processo no SIGA.">
             <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
@@ -299,9 +305,13 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
   const ja = p.resposta_prorrogacao;
-  const pronto = !!resultado && !!dia && dia <= hoje && !anoImpossivel(dia);
+  const [tentou, setTentou] = useState(false);
+  const faltas = { resultado: resultado ? undefined : "Escolha a resposta do órgão.",
+    data: faltaNaData(dia, hoje, "Informe a data da resposta.", "A data não pode ser futura.") };
   async function gravar() {
-    if (!pronto || gravando) return;
+    if (gravando) return;
+    setTentou(true);
+    if (irAoQueFalta(faltas)) return;
     setGravando(true); setErro("");
     try {
       await api(`/api/pleitos/${p.id}/resposta-prorrogacao`, { method: "POST",
@@ -316,20 +326,20 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
       texto={`Pedido de prorrogação ${p.numero_oficio ?? "sem número"}, enviado em ${data(p.enviado_em)}.${ja ? ` Já registrada: ${ja.resultado} em ${data(ja.data)}; a nova resposta a corrige.` : ""}`}
       pe={<>
         <Botao onClick={aoFechar} disabled={gravando}>Cancelar</Botao>
-        <Botao tom="cheio" ocupado={gravando} gerundio="Registrando…" disabled={!pronto} onClick={() => void gravar()}>Registrar resposta</Botao>
+        <Botao tom="cheio" ocupado={gravando} gerundio="Registrando…" onClick={() => void gravar()}>Registrar resposta</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
         <fieldset className="k-form__trava" disabled={gravando}>
-          <Campo rotulo="Resposta" variante="lista" ajuda={resultado ? EFEITO_DA_RESPOSTA[resultado] : undefined}>
-            <select value={resultado} onChange={ev => setResultado(ev.target.value)}>
+          <Campo rotulo="Resposta" variante="lista" erro={tentou ? faltas.resultado : undefined} ajuda={resultado ? EFEITO_DA_RESPOSTA[resultado] : undefined}>
+            <select name="resultado" value={resultado} onChange={ev => setResultado(ev.target.value)}>
               <option value="">Escolha a resposta</option>
               <option value="indeferido">Indeferido</option>
               <option value="deferido">Deferido, aguardando o termo aditivo</option>
               {ja && <option value="sem_efeito">Sem efeito (anula a resposta registrada)</option>}
             </select>
           </Campo>
-          <Campo rotulo="Data da resposta" variante="data" erro={dia > hoje ? "A data não pode ser futura." : anoImpossivel(dia)}>
-            <input type="date" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <Campo rotulo="Data da resposta" variante="data" erro={tentou || dia ? faltas.data : undefined}>
+            <input type="date" name="data" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
           <Campo rotulo="Documento" opcional ajuda="Ofício ou despacho do órgão com a resposta.">
             <input type="text" maxLength={120} value={documento} onChange={ev => setDocumento(ev.target.value)} />
@@ -418,6 +428,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
                   </span>
                   <span className="k-lista__acao">
                     {selos.map(([tom, t]) => <Selo key={t} tom={tom} pequeno className="ob-selo--quebra">{t}</Selo>)}
+                    <BaixarCartaEnviada p={p} />
                     {podeEditar && aceitaResposta(p, s.instrumentos, maisRecente) && (
                       <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "resposta", p })}>Registrar resposta</button>
                     )}

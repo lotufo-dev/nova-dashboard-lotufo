@@ -2,6 +2,7 @@ import { useRascunho } from "./rascunho";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { api } from "./api";
+import CaixaAviso from "./CaixaAviso";
 import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
 import EditorCorpo from "./EditorCorpo";
 import ErroCampo from "./ErroCampo";
@@ -20,6 +21,9 @@ function buscar<T>(caminho: string): Promise<T> {
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
+/** O nome do campo no aviso do que ficou como a pessoa escreveu. */
+const NO_AVISO: Record<keyof Mensagem, string> = { ...ROTULO, assunto: "assunto", corpo: "texto" };
+const igual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const CORES = ["var(--cor-papel-escuro)"];   // o avatar da fundacao e' um so' tom neutro (#719)
 
 function iniciais(c: Contato): string {
@@ -198,11 +202,13 @@ function Catalogo({ campo, inicial, aoSalvar, aoCancelar }: {
 // `bloqueado`: o envio nao pode sair nem tentado (o motivo esta' na tela de quem abriu). O que falta preencher nao
 // bloqueia o botao: o clique mostra o erro junto do campo (issue #11); `validarAntes` e' a parte de quem abriu
 // (ex.: a justificativa que fica acima do e-mail) -- mostra o proprio erro e devolve false se nao pode enviar.
+// `acompanha`: quem abriu troca o `inicial` com o e-mail na tela (o oficio mudou, e a previa se releu). O campo em que a
+// pessoa nao mexeu passa ao de agora; o que ela escreveu fica, e um aviso diz quais conferir. Sem ele, `inicial` so' vale ao abrir.
 // `aoMexer`: avisa quem abriu se o e-mail difere do que abriu (ex.: para avisar antes de uma acao que remonta o e-mail).
-export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes, aoEnviar, aoDescartar, validarAntes, rotuloEnviar = "Enviar", aoMexer, ta }: {
+export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes, aoEnviar, aoDescartar, validarAntes, rotuloEnviar = "Enviar", aoMexer, acompanha, ta }: {
   inicial: Mensagem; anexos: { nome: string; tamanho?: number }[]; ocupado: boolean; bloqueado?: boolean;
   antes?: React.ReactNode; aoEnviar: (m: Mensagem) => void; aoDescartar: () => void; validarAntes?: () => boolean;
-  rotuloEnviar?: string; aoMexer?: (mexido: boolean) => void;
+  rotuloEnviar?: string; aoMexer?: (mexido: boolean) => void; acompanha?: boolean;
   /** issue #925: a caixa de e-mail da identidade TA (passo Envio da nota). Os anexos ficam fora dela (o cartao ao
    *  lado); `depois` entra acima do rodape (a justificativa) e `acoes` recebe o `enviar` e desenha os botoes do rodape. */
   ta?: { depois?: React.ReactNode; acoes: (enviar: () => void) => React.ReactNode };
@@ -212,7 +218,25 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   const [m, setM] = useState<Mensagem>(inicial);
   const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
   const solto = campoComSolto(soltos);
-  const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
+  const mexido = !!solto || !igual(m, inicial);
+  // o texto com que o editor do corpo (que nao e' controlado) abriu: trocar o `inicial` dele apagaria o que se escreveu
+  const [versaoCorpo, setVersaoCorpo] = useState(0);
+  const [corpoAberto, setCorpoAberto] = useState(inicial.corpo);
+  const [mantido, setMantido] = useState<Partial<Mensagem>>({});
+  const lido = useRef(inicial);
+  useEffect(() => {
+    const antes = lido.current;
+    lido.current = inicial;
+    if (!acompanha || igual(antes, inicial)) return;
+    const mudou = (Object.keys(inicial) as (keyof Mensagem)[]).filter(k => !igual(antes[k], inicial[k]) && !igual(m[k], inicial[k]));
+    const daPessoa = mudou.filter(k => !igual(m[k], antes[k]));
+    const de = (origem: Mensagem, campos: (keyof Mensagem)[]) => Object.fromEntries(campos.map(k => [k, origem[k]]));
+    const troca = mudou.filter(k => !daPessoa.includes(k));
+    setM(x => ({ ...x, ...de(inicial, troca) }));
+    if (troca.includes("corpo")) { setCorpoAberto(inicial.corpo); setVersaoCorpo(v => v + 1); }
+    setMantido(x => ({ ...x, ...de(m, daPessoa) }));
+  }, [acompanha, inicial, m]);
+  const aConferir = (Object.keys(mantido) as (keyof Mensagem)[]).filter(k => igual(m[k], mantido[k])).map(k => NO_AVISO[k]);
   const [comCco, setComCco] = useState(inicial.cco.length > 0);
   const [catalogo, setCatalogo] = useState<Campo | null>(null);
   const [remetente, setRemetente] = useState<string | null>(null);
@@ -250,7 +274,6 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   // issue #28: descartar o que a pessoa escreveu pede confirmacao; sem nada mudado desde que abriu, nao ha' o
   // que perder e fecha direto. Confirmado, o e-mail volta ao que abriu (quem esta' embutido nao fecha a janela).
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
-  const [versaoCorpo, setVersaoCorpo] = useState(0);
   const avisarMexido = useRef(aoMexer);
   useEffect(() => { avisarMexido.current = aoMexer; });
   useEffect(() => { avisarMexido.current?.(mexido); }, [mexido]);
@@ -264,6 +287,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
     flushSync(() => {
       setConfirmarDescarte(false);
       setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
+      setMantido({}); setCorpoAberto(inicial.corpo);
       setVersaoCorpo(v => v + 1);          // o editor do corpo nao e' controlado: remonta com o texto do inicio
     });
     aoDescartar();
@@ -337,6 +361,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   return (
     <div className="ol-janela">
       {antes}
+      {aConferir.length > 0 && <CaixaAviso nivel="atencao" role="status">O e-mail sugerido mudou. Confira o que ficou como você escreveu: {aConferir.join(", ")}.</CaixaAviso>}
       <div className="ol-topo">
         <button type="button" className="ol-enviar" disabled={ocupado || bloqueado} onClick={enviar}>
           <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="currentColor"
@@ -383,7 +408,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
         </ul>
       )}
       <div className="ol-corpo">
-        <EditorCorpo key={versaoCorpo} inicial={inicial.corpo} aoMudar={corpo => setM(x => ({ ...x, corpo }))} />
+        <EditorCorpo key={versaoCorpo} inicial={acompanha ? corpoAberto : inicial.corpo} aoMudar={corpo => setM(x => ({ ...x, corpo }))} />
         <div className="ol-assinatura">
           {assinatura !== "nao" && (
             <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura"

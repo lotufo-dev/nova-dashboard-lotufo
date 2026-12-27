@@ -19,6 +19,22 @@ export const semResposta = (e: unknown) => e instanceof ApiErro && e.message ===
 export const motivoDaRecusa = (erro: string, arquivo: File | null, onde = "Pedidos e cartas") => (erro === SEM_RESPOSTA_DO_ENVIO && !arquivo
   ? `A resposta do servidor não chegou. Confira em ${onde} se o registro entrou antes de repetir.` : erro);
 
+/** O que falta num formulario de registro, pelo `name` do campo, na ordem da tela. */
+export type Faltas = Record<string, string | undefined>;
+/** O botao de registrar fica ligado (issue #11): o clique leva ao primeiro campo que falta, que pode estar fora da vista, e a
+ *  frase aparece nele. Devolve se faltava algo. */
+export function irAoQueFalta(faltas: Faltas): boolean {
+  const nome = Object.keys(faltas).find(k => faltas[k]);
+  if (!nome) return false;
+  const campo = document.querySelector<HTMLElement>(`.k-janela__corpo [name="${nome}"]`);
+  campo?.focus();
+  campo?.scrollIntoView?.({ block: "center" });
+  return true;
+}
+/** O que falta na data de um registro do que ja' aconteceu. A data errada se diz na hora; a vazia, depois do clique. */
+export const faltaNaData = (dia: string, hoje: string, vazia: string, futura: string) => (!dia ? vazia : dia > hoje ? futura : anoImpossivel(dia));
+export const SEM_MEIO = "Escolha por onde a carta foi enviada.";
+
 /** O fim do corpo da janela, junto dos botoes: a barra do arquivo que sobe (`children`) e a recusa. O corpo rola e quem
  *  clicou pode estar no alto dele: o que aparece aqui vem a' vista. */
 export function FimDaJanela({ motivo, children }: { motivo: string; children?: ReactNode }) {
@@ -45,9 +61,13 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
   const criado = p.criado_em ? diaLocal(p.criado_em) : null;
   const antes = !!dia && !anoImpossivel(dia) && !!criado && dia < criado;
   const justificativaCurta = antes && justificativa.trim().length < MIN_JUSTIFICATIVA;
-  const pronto = !!dia && dia <= hoje && !anoImpossivel(dia) && !!meio && !justificativaCurta;
+  const [tentou, setTentou] = useState(false);
+  const faltas = { data: faltaNaData(dia, hoje, "Informe a data do envio.", "A data do envio não pode ser futura."),
+    justificativa: justificativaCurta ? `Escreva a justificativa, com pelo menos ${MIN_JUSTIFICATIVA} caracteres.` : undefined,
+    "meio-envio-externo": meio ? undefined : SEM_MEIO };
   async function gravar() {
-    if (!pronto) return;
+    setTentou(true);
+    if (irAoQueFalta(faltas)) return;
     const f = new FormData();
     f.append("data", dia); f.append("meio", meio as string);
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
@@ -62,21 +82,21 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
       texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: a carta já foi enviada por fora do sistema. O pedido passa a enviado e nenhum e-mail sai.`}
       pe={<>
         <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
-        <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar envio</Botao>
+        <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void gravar()}>Registrar envio</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
         <fieldset className="k-form__trava" disabled={envio.enviando}>
-          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : anoImpossivel(dia)}>
-            <input type="date" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <Campo rotulo="Data do envio" variante="data" erro={tentou || dia ? faltas.data : undefined}>
+            <input type="date" name="data" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
           {antes && criado && (
-            <Campo rotulo="Justificativa" variante="area"
+            <Campo rotulo="Justificativa" variante="area" erro={tentou ? faltas.justificativa : undefined}
               ajuda={`A data é anterior à criação do ofício na dashboard (${fmtDataPura(criado)}). Diga por quê, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
               <textarea name="justificativa" maxLength={500} value={justificativa}
                 placeholder="Ex.: carta protocolada no SIGA antes de ser criada na dashboard…" onChange={ev => setJustificativa(ev.target.value)} />
             </Campo>
           )}
-          <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira"
+          <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira" erro={tentou ? faltas["meio-envio-externo"] : undefined}
             opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
           <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu ao receber, se houver.">
             <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />

@@ -9,6 +9,7 @@ Pleito enviado antes do sistema entra pelo cadastro (`pleitos_anteriores`, orige
 import datetime
 import json
 import re
+from collections import Counter
 from html import escape
 
 from app import nome_obra
@@ -205,6 +206,26 @@ def reemissoes_possiveis(conn, p: dict) -> list[str]:
     return [r for r in REEMISSOES if _recusa_reemissao(conn, p, r, o["familia"]) is None]
 
 
+def _canonico(conn, c: dict, numero: str | None, hoje: datetime.date) -> str:
+    sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
+                         (c["entidade_id"],)).fetchone()["sigla_oficio"] if c.get("entidade_id") else "LT"
+    return oficios.canonico(numero or "", sigla, hoje.year)
+
+
+def _conferir_prazo(dias: int | None, justificativa: str | None) -> None:
+    if not isinstance(dias, int) or dias <= 0:
+        raise ValueError("Informe quantos dias de prorrogação pedir")
+    if not justificativa:
+        raise ValueError("Informe a justificativa do pedido de prazo")
+
+
+def numero(conn, contrato_id: int, digitado: str, pleito_id: int | None = None) -> dict:
+    """O numero digitado como sai na carta e onde mais ele ja' foi usado (aviso, nao trava), antes de criar ou corrigir."""
+    canon = _canonico(conn, _contrato(conn, contrato_id), digitado, tempo.hoje_local())
+    return {"numero_oficio": canon, "na_carta": oficios.na_carta(canon),
+            "usos": oficios.usos(conn, canon, ignorar=("pleito", pleito_id) if pleito_id else None)}
+
+
 def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str, data_base_mes: str | None = None,
           dias: int | None = None, justificativa: str | None = None, hoje: datetime.date | None = None,
           reemite_pleito_id: int | None = None, reemissao: str | None = None) -> int:
@@ -213,9 +234,7 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
         raise ValueError(f"Tipo de pleito inválido: {tipo!r}")
     c = _contrato(conn, contrato_id)
     familia = _orgao(conn, c)[0]
-    sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
-                         (c["entidade_id"],)).fetchone()["sigla_oficio"] if c.get("entidade_id") else "LT"
-    canon = oficios.canonico(numero_oficio or "", sigla, hoje.year)
+    canon = _canonico(conn, c, numero_oficio, hoje)
     ciclo = None
     justificativa = (justificativa or "").strip() or None
     anterior = None
@@ -241,10 +260,7 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
         ciclo = ciclos[data_base_mes]["ciclo"]
         dias = None
     elif tipo == "prazo":
-        if not isinstance(dias, int) or dias <= 0:
-            raise ValueError("Informe quantos dias de prorrogação pedir")
-        if not justificativa:
-            raise ValueError("Informe a justificativa do pedido de prazo")
+        _conferir_prazo(dias, justificativa)
         data_base_mes = None
     else:
         if not c.get("encerramento_iniciado_em"):
@@ -267,10 +283,60 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
                             reemite_pleito_id if anterior else None, reemissao if anterior else None)).lastrowid
         auditoria.registrar(conn, usuario_id, "pleito.criar", "pleito", pid, None,
                             {"tipo": tipo, "numero_oficio": canon, "data_base_mes": data_base_mes, "ciclo": ciclo,
-                             "dias": dias, **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
+                             "dias": dias, "fatos": _fatos(conn, _linha(conn, pid), hoje), **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
                                               if anterior else {})})
         _trocar_curva_s(conn, usuario_id, tipo, contrato_id, pid)
     return pid
+
+
+_CORRIGIVEIS = ("numero_oficio", "dias", "justificativa")
+
+
+def corrigir(conn, usuario_id: int, pleito_id: int, numero_oficio: str, dias: int | None = None,
+             justificativa: str | None = None, hoje: datetime.date | None = None, visto: dict | None = None) -> None:
+    """O numero do oficio e, no pedido de prazo, os dias e a justificativa se corrigem ate' o envio, sem descartar o oficio
+    nem os anexos. A carta montada e a assinada deixam de valer: monta-se de novo. O texto padrao se refaz; o que a pessoa
+    mexeu fica, e `_dado_velho` diz o que nele e' de antes. `visto`: o pedido, a carta montada e a assinada que a janela
+    mostrava (a rota os exige); com outros no servidor, recusa (`CartaMudou`), para nao desfazer a correcao da outra pessoa."""
+    p = _linha(conn, pleito_id)
+    _editavel(p)
+    hoje = hoje or tempo.hoje_local()
+    novo = {"numero_oficio": _canonico(conn, _contrato(conn, p["contrato_id"]), numero_oficio, hoje)}
+    if p["tipo"] == "prazo":
+        justificativa = (justificativa or "").strip()
+        _conferir_prazo(dias, justificativa)
+        novo |= {"dias": dias, "justificativa": justificativa}
+    with db.mutacao(conn):
+        agora = _anexos_mudaveis(conn, pleito_id)
+        antes = {k: agora[k] for k in novo}
+        if antes == novo:
+            return
+        if visto is not None:
+            if any(agora[k] != visto[k] for k in _CORRIGIVEIS):
+                raise _mudou_depois(conn, pleito_id, ("pleito.corrigir",), "confira os dados de agora")
+            conferir_carta_vista(conn, agora, visto["montado_sha256"])
+            conferir_assinada_vista(conn, agora, visto["assinado_sha256"])
+        try:
+            mexido = (agora["corpo_carta"] or "") != corpo_padrao(conn, pleito_id, hoje)
+        except ValueError:          # sem os textos no cadastro nao ha' padrao: o texto da carta fica
+            mexido = True
+        conn.execute(f"UPDATE pleitos SET {', '.join(f'{k}=?' for k in novo)}, corpo_carta=?, montado_arquivo=NULL, "
+                     "montado_sha256=NULL, montado_paginas=NULL, assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, "
+                     "situacao='rascunho' WHERE id=?", (*novo.values(), agora["corpo_carta"] if mexido else None, pleito_id))
+        auditoria.registrar(conn, usuario_id, "pleito.corrigir", "pleito", pleito_id, antes,
+                            {**novo, "ano_digitado": _ano_digitado(conn, agora, numero_oficio, novo["numero_oficio"])})
+
+
+def _ano_digitado(conn, p: dict, digitado: str, canon: str) -> bool | None:
+    """Se o ano do numero corrigido foi escolha da pessoa, como a criacao guarda. A janela traz o numero inteiro: o ano que
+    ela nao mudou continua valendo como antes."""
+    if not re.search(r"(?<![0-9])20[0-9]{2}(?![0-9])", digitado):
+        return False
+    if canon[-4:] != (p["numero_oficio"] or "")[-4:]:
+        return True
+    r = conn.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE entidade='pleito' AND entidade_id=? "
+                     "AND acao IN ('pleito.criar','pleito.corrigir') ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
+    return None if r is None or r[0] is None else bool(r[0])
 
 
 # A curva S gerada mora numa pasta so' dela: o `arquivo` "curvas/<sha>.xlsx" e' o que a distingue de um anexo
@@ -681,6 +747,90 @@ def corpo_padrao(conn, pleito_id: int, hoje: datetime.date | None = None) -> str
     return carta.preencher(_texto(conn, p, c, "carta_corpo"), _campos(conn, p, c, hoje)).strip()
 
 
+# O que a carta escreve e pode mudar depois dela: (campo do texto, o nome dele no aviso, se o valor cabe no aviso)
+_FATOS = (("historico", "histórico do contrato", False), ("fim_execucao", "fim da execução", True),
+          ("novo_fim_execucao", "novo fim da execução", True), ("pedido_vigencia", "pedido de vigência", False),
+          ("medicao_final", "medição final", True), ("data_final", "data da medição final", True),
+          ("oficio_anterior", "ofício cobrado", True), ("data_oficio_anterior", "data do ofício cobrado", True),
+          ("dias_sem_resposta", "dias sem resposta", True), ("oficio", "nº do ofício", True), ("dias", "dias pedidos", True),
+          ("justificativa", "justificativa", False))
+DADO_VELHO = ("A carta traz dado antigo: {quais}. Traga o texto padrão de agora ou corrija o texto, e monte a carta de "
+              "novo")
+
+
+def _fatos(conn, p: dict, hoje: datetime.date) -> dict:
+    """Os valores que o texto da carta usa agora; vao na auditoria ao criar e ao montar, para `_dado_velho` comparar."""
+    campos = _campos(conn, p, _contrato(conn, p["contrato_id"]), hoje)
+    if p["tipo"] == "prazo":        # "90 dias", e nao o "90" que o texto pode trazer noutra conta
+        campos["dias"] = texto.contar(p["dias"], "dia", "dias")
+    return {k: campos[k] for k, _, _ in _FATOS if campos.get(k)}
+
+
+# "90 dias", "90 (noventa) dias" e "noventa (90) dias"
+_DIAS = re.compile(r"(?<![0-9.,/])([0-9]{1,4})(?:\)|\s*\([^)]{1,80}\))?\s*dias?\b", re.IGNORECASE)
+
+
+def _cita(corpo: str, campo: str, valor: str) -> bool:
+    """O texto traz o valor inteiro: "45" nao e' o de "145" nem o de "45/2026"."""
+    if campo == "dias":
+        return valor.split()[0] in _DIAS.findall(corpo)
+    return re.search(rf"(?<![0-9]){re.escape(valor)}(?![0-9]|[/.,][0-9])", corpo) is not None
+
+
+def _dado_velho(conn, p: dict, hoje: datetime.date) -> str | None:
+    """O aviso da carta montada cujo texto ainda diz o que valia antes (entrou um aditivo, a medicao final mudou) e nao diz
+    o de agora. O valor que a pessoa tirou ou corrigiu a' mao nao e' acusado; montar de novo com o mesmo texto nao basta. A
+    carta de antes de a auditoria guardar os valores fica sem aviso. A espera sem resposta conta ate' a data da carta."""
+    guardados = [f for r in conn.execute(
+        "SELECT depois FROM audit_log WHERE entidade='pleito' AND entidade_id=? AND acao IN ('pleito.criar','pleito.montar') "
+        "ORDER BY id DESC", (str(p["id"]),)) if (f := json.loads(r["depois"] or "{}").get("fatos"))]
+    if not guardados:
+        return None
+    corpo, agora, quais = p["corpo_carta"] or "", _fatos(conn, p, hoje), []
+    if "dias_sem_resposta" in guardados[0]:
+        agora["dias_sem_resposta"] = guardados[0]["dias_sem_resposta"]
+    for campo, nome, curto in _FATOS:
+        novo = agora.get(campo)
+        if novo and _cita(corpo, campo, novo):
+            continue
+        velho = next((f[campo] for f in guardados if f.get(campo) and f[campo] != novo and _cita(corpo, campo, f[campo])), None)
+        if velho:
+            quais.append(f"{nome} {velho}" + (f" (agora {novo})" if novo else "") if curto else nome)
+    return DADO_VELHO.format(quais="; ".join(quais)) if quais else None
+
+
+def _dias_do_texto(conn, p: dict, hoje: datetime.date) -> str | None:
+    """A carta que pede outros dias que nao os do pedido: a pessoa trocou o numero so' no texto, e a lista da obra seguiria
+    com o antigo. Conta as vezes, porque o mesmo numero pode estar noutra frase (a folga de 90 dias da vigencia, a justificativa):
+    acusa quando os do pedido aparecem menos que no texto padrao e outro numero aparece mais."""
+    if p["tipo"] != "prazo" or not p["corpo_carta"]:
+        return None
+    try:
+        padrao = Counter(_DIAS.findall(corpo_padrao(conn, p["id"], hoje)))
+    except ValueError:
+        return None
+    na_carta, pedidos = Counter(_DIAS.findall(p["corpo_carta"])), str(p["dias"])
+    outros = list(na_carta - padrao)
+    if na_carta[pedidos] >= padrao[pedidos] or not outros:
+        return None
+    return (f"A carta fala em {texto.contar(int(outros[0]), 'dia', 'dias')}, e o pedido está com "
+            f"{texto.contar(p['dias'], 'dia', 'dias')}: corrija o pedido ou o texto")
+
+
+OBRA_VOLTOU = "A carta diz que a obra terminou, e o contrato não está mais em encerramento: confira antes de enviar"
+
+
+def _fato_mudou(conn, p: dict) -> str | None:
+    """O que se confere ao criar o oficio (`criar`) e pode ter mudado ate' o envio: a obra que voltou e, na reiteracao ou
+    reemissao, o ciclo apostilado ou o pleito que ja' foi seguido por outro."""
+    c = _contrato(conn, p["contrato_id"])
+    if p["tipo"] == "conclusao":
+        return None if c.get("encerramento_iniciado_em") else OBRA_VOLTOU
+    if not p.get("reemite_pleito_id"):
+        return None
+    return _recusa_reemissao(conn, _linha(conn, p["reemite_pleito_id"]), p.get("reemissao") or "cronograma", _orgao(conn, c)[0])
+
+
 def _ac(f: dict | None) -> list[str]:
     """O "A/C" da carta: o fiscal do cadastro."""
     if not f or not (f["nome"] or f["email"]):      # o e-mail e' opcional (migracao 094): sem ele, o nome e' obrigatorio
@@ -700,8 +850,7 @@ def _ac_mudou(conn, p: dict, hoje: datetime.date) -> str | None:
 
 def _carta(conn, p: dict, corpo: str, hoje: datetime.date) -> carta.Carta:
     c = _contrato(conn, p["contrato_id"])
-    familia, regras, o = _orgao(conn, c)
-    cfg = carta.config(conn)
+    _, regras, o = _orgao(conn, c)
     campos = _campos(conn, p, c, hoje)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
     ac = _ac(f)
@@ -709,12 +858,12 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date) -> carta.Carta:
                                                                               "Prezados Senhores,")
     objeto = carta.objeto_do_contrato(c)
     ref =f"Ref.: Contrato n.º {campos['instrumento']}" + (f" – {objeto}" if objeto else "")
-    fam = (cfg.get("familias") or {}).get(familia) or {}
-    local = carta.preencher(fam.get("local") or "Cuiabá/MT", campos)
+    from app import cartas_medicao      # import local: ela tambem importa este modulo
+    local, assinatura_ = cartas_medicao._local(conn, c, campos)     # a do contrato (o consorcio) antes da familia
     return carta.Carta(numero=oficios.na_carta(p["numero_oficio"]), local_data=f"{local}, {carta.data_extenso(hoje)}.",
                        destinatario=regras.get("carta_destinatario") or [o["nome"]], ac=ac, referencia=ref,
                        assunto=carta.preencher(_texto(conn, p, c, "carta_assunto"), campos), vocativo=vocativo,
-                       corpo=corpo, assinatura=fam.get("assinatura") or cfg.get("signatario") or [],
+                       corpo=corpo, assinatura=assinatura_,
                        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {})
 
 
@@ -723,23 +872,63 @@ def nome_documento(conn, p: dict) -> str:
     return f"{p['numero_oficio']} - {_obra(c)} - {_rotulo(p)}.pdf"
 
 
-def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje: datetime.date | None = None) -> dict:
+class CartaMudou(ValueError):
+    """A carta montada de agora nao e' a que a tela mostrava (duas pessoas, ou duas abas, no mesmo oficio): 409."""
+    codigo = "CARTA_MUDOU"
+
+
+NAO_DISSE = object()        # a chamada que nao diz qual carta via (a interna; a tela sem carta montada diz None)
+
+
+def conferir_carta_vista(conn, p: dict, vista: str | None) -> None:
+    """`vista`: o sha256 da carta montada que a tela mostrava. Com outra no lugar, diz quem a montou e quando."""
+    if p["montado_sha256"] != vista:
+        raise _mudou_depois(conn, p["id"], ("pleito.montar", "pleito.corrigir"), "confira o texto de agora")
+
+
+def conferir_assinada_vista(conn, p: dict, vista: str | None) -> None:
+    """`vista`: o sha256 da carta assinada que a tela mostrava. Quem monta ou corrige joga a assinada fora: com uma que a tela
+    nao mostrava (a carta montada segue a mesma), recusa e diz quem a anexou e quando."""
+    if p["assinado_sha256"] and p["assinado_sha256"] != vista:
+        raise _mudou_depois(conn, p["id"], ("pleito.assinado",), "com a mudança, ela deixaria de valer")
+
+
+_O_QUE_MUDOU = {"pleito.montar": "Esta carta foi montada", "pleito.corrigir": "Este pedido foi corrigido",
+                "pleito.assinado": "A carta assinada foi anexada"}
+
+
+def _mudou_depois(conn, pleito_id: int, acoes: tuple[str, ...], e_agora: str) -> CartaMudou:
+    r = conn.execute(f"SELECT usuario_id, criado_em, acao FROM audit_log WHERE entidade='pleito' AND entidade_id=? AND acao IN "
+                     f"({','.join('?' * len(acoes))}) ORDER BY id DESC LIMIT 1", (str(pleito_id), *acoes)).fetchone()
+    quem = f" por {envio_reserva._nome(conn, r['usuario_id'])} em {envio_reserva._local(r['criado_em']):%d/%m às %H:%M}" if r else ""
+    return CartaMudou(f"{_O_QUE_MUDOU[r['acao'] if r else acoes[0]]}{quem}, depois que esta página foi aberta: {e_agora}")
+
+
+def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje: datetime.date | None = None,
+           vista=NAO_DISSE, assinada_vista: str | None = None) -> dict:
+    """`vista` e `assinada_vista`: a carta montada e a assinada que a tela mostrava."""
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     _editavel(p)
-    corpo = (corpo or "").strip() or p["corpo_carta"] or corpo_padrao(conn, pleito_id, hoje)
+    # sem texto no pedido, o da ultima montagem; a caixa vazia pede o texto padrao, com os dados de agora
+    corpo = (p["corpo_carta"] or "" if corpo is None else corpo).strip() or corpo_padrao(conn, pleito_id, hoje)
     ct = _carta(conn, p, corpo, hoje)
     ct.marca = carta.marca_da_montagem([ct])
     pdf = carta.gerar(ct)           # PDF gerado pelo sistema: um documento so'
     n = pdfs.paginas(pdf)
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf")
     with db.mutacao(conn):
-        _anexos_mudaveis(conn, pleito_id)
+        agora = _anexos_mudaveis(conn, pleito_id)
+        if any(agora[k] != p[k] for k in _CORRIGIVEIS):         # corrigido enquanto o PDF se gerava: ele traz os de antes
+            raise _mudou_depois(conn, pleito_id, ("pleito.corrigir",), "confira o texto de agora")
+        if vista is not NAO_DISSE:          # sob o lock: quem monta por ultimo apagaria o texto e a assinada do outro
+            conferir_carta_vista(conn, agora, vista)
+            conferir_assinada_vista(conn, agora, assinada_vista)
         conn.execute("UPDATE pleitos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
                      "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado' WHERE id=?",
                      (corpo, rel, sha, n, pleito_id))
         auditoria.registrar(conn, usuario_id, "pleito.montar", "pleito", pleito_id, None,
-                            {"sha256": sha, "paginas": n, "tamanho": len(pdf)})
+                            {"sha256": sha, "paginas": n, "tamanho": len(pdf), "fatos": _fatos(conn, p, hoje)})
         _trocar_curva_s(conn, usuario_id, p["tipo"], p["contrato_id"], pleito_id)
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_documento(conn, p)}
 
@@ -792,6 +981,15 @@ def pendencias(conn, p: dict, hoje: datetime.date, curvas_lidas: dict[int, bytes
             out.append({"codigo": "conferencia", "mensagem": a["mensagem"]})
     if p["situacao"] in ("montado", "assinado") and (ac_mudou := _ac_mudou(conn, p, hoje)):
         out.append({"codigo": "carta_ac", "mensagem": ac_mudou})
+    if p["situacao"] in ("montado", "assinado") and (mudou := _fato_mudou(conn, p)):
+        out.append({"codigo": "fato_mudou", "mensagem": mudou})
+    elif p["situacao"] not in ("enviado", "descartado") and p["corpo_carta"]:
+        if velho := _dado_velho(conn, p, hoje):         # tambem no pedido corrigido, antes de montar de novo
+            out.append({"codigo": "carta_dado_velho", "mensagem": velho})
+        elif outros := _dias_do_texto(conn, p, hoje):
+            out.append({"codigo": "dias_do_texto", "mensagem": outros})
+    if p["situacao"] in ("montado", "assinado") and (some := carta.aviso_sem_desenho([p["corpo_carta"]])):
+        out.append({"codigo": "letra", "mensagem": some})
     repetido = oficios.usos(conn, p["numero_oficio"], ignorar=("pleito", p["id"])) if p["numero_oficio"] else []
     if repetido:
         out.append({"codigo": "oficio_repetido", "mensagem": f"Ofício {p['numero_oficio']} já usado em {', '.join(repetido)}"})
@@ -905,15 +1103,17 @@ def previa_envio(conn, pleito_id: int, remetente: str | None = None, hoje: datet
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     lidos = _ler_anexos(conn, p) if lidos is None else lidos
-    anexos = [(n, len(b) if b is not None else a["tamanho"]) for n, b, a in lidos]
-    total = sum(t for _, t in anexos)
+    # o sha256: o envio confere que os anexos sao os que a pessoa viu aqui, e nao outros de mesmo nome e tamanho
+    anexos = [{"nome": n, "tamanho": len(b) if b is not None else a["tamanho"],
+               "sha256": arquivos.sha_de(b) if b is not None else a["sha256"]} for n, b, a in lidos]
+    total = sum(x["tamanho"] for x in anexos)
     pend = pendencias(conn, p, hoje, _curvas_lidas(lidos))
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
     return {"para": para, "copia": copia, "assunto": carta.preencher(textos.get("email_assunto", ""), campos),
             "corpo": carta.preencher(textos.get("email_corpo", ""), campos).strip(),
-            "anexos": [{"nome": n, "tamanho": t} for n, t in anexos], "total": total,
+            "carta": p["montado_sha256"], "anexos": anexos, "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend}
 
 
@@ -923,8 +1123,25 @@ def _html(corpo: str) -> str:
     return "".join(f"<p>{escape(par).replace(chr(10), '<br>')}</p>" for par in corpo.strip().split("\n\n"))
 
 
+CONFIRA_A_PREVIA = "confira a prévia de agora antes de enviar"         # a tela a rele no lugar, com o e-mail escrito
+
+
+def _conferir_pendencias(vistas: list[str], atuais: list[dict]) -> None:
+    """A lista de agora tem de ser a que a pessoa viu na previa e, se for o caso, justificou."""
+    from app.protocolo import AnexosMudaram
+    agora = [x["mensagem"] for x in atuais]
+    if sorted(vistas) == sorted(agora):
+        return
+    novas = [m for m in agora if m not in vistas]
+    raise AnexosMudaram(f"O que falta neste ofício mudou depois da prévia{f' ({novas[0]})' if novas else ''}: {CONFIRA_A_PREVIA}")
+
+
 def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str], assunto: str, corpo: str,
-           justificativa: str | None = None, hoje: datetime.date | None = None, cco: list[str] | None = None) -> int:
+           justificativa: str | None = None, hoje: datetime.date | None = None, cco: list[str] | None = None,
+           anexos_previa: list[dict] | None = None, pendencias_previa: list[str] | None = None) -> int:
+    """`anexos_previa` (nome, tamanho e sha256) e `pendencias_previa` (as mensagens): o que a pessoa conferiu na previa,
+    como no envio da planilha/carta. A rota os exige; None nao confere (chamada interna)."""
+    from app import planilha_envio
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
@@ -942,6 +1159,11 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         raise ValueError("Anexos acima do limite do e-mail")
     if _memoria_divergente(conn, p):            # a justificativa nao libera: o orgao receberia outra planilha
         raise ValueError(MEMORIA_DIVERGENTE)
+    # antes da justificativa: a que a pessoa escreveu e' a da lista que ela viu (a carta remontada perdeu a assinatura)
+    if pendencias_previa is not None:
+        _conferir_pendencias(pendencias_previa, pv["pendencias"])
+    if anexos_previa is not None:
+        planilha_envio._conferir_anexos(anexos_previa, pv["anexos"], CONFIRA_A_PREVIA)
     justificativa = (justificativa or "").strip() or None
     if pv["pendencias"] and len(justificativa or "") < MIN_JUSTIFICATIVA:
         raise ValueError(f"{texto.contar(len(pv['pendencias']), 'pendência', 'pendências')} na prévia: informe a justificativa "
@@ -955,6 +1177,10 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         atual = _linha(conn, pleito_id)
         if atual["situacao"] == "descartado":
             raise ValueError("Pleito descartado enquanto se preparava o envio: nada foi enviado")
+        # registrado por fora no meio (o registro que chega com a reserva feita ja' e' recusado por ela): 409, como dois envios
+        if atual["situacao"] == "enviado":
+            raise envio_reserva.EnvioEmAndamento("Este ofício foi registrado como enviado por fora enquanto se preparava o "
+                                                 "envio: nada foi enviado pelo sistema", "ENVIO_CONCLUIDO_NO_MEIO")
         # Ja' com a reserva, a carta e os anexos nao mudam ate' o e-mail (`_anexos_mudaveis` recusa): confere tudo
         # de novo sobre a linha relida e manda exatamente isso. Memoria divergente, anexos acima do limite ou
         # pendencia que a pessoa nao viu na previa (cronograma tirado na outra aba, carta remontada) param aqui
@@ -975,6 +1201,8 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         if novas:
             raise ValueError(f"{novas[0]}: a prévia mudou enquanto se preparava o envio e nada foi enviado; "
                              "confira de novo")
+        # trocado antes da reserva, na outra aba
+        planilha_envio._conferir_anexos(pv["anexos"], pv_reservado["anexos"], CONFIRA_A_PREVIA)
         pv = pv_reservado                       # a auditoria registra as pendencias do que de fato saiu
         marca = {"hoje": hoje.isoformat(), "pendencias": pv["pendencias"], "justificativa": justificativa}
         envio_id = correio.enviar_e_registrar(conn, usuario, _tipo_envio(atual), para,
