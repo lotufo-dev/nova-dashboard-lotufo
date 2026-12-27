@@ -37,7 +37,7 @@ const JUNTA: Record<EtapaMes, string> = {
   a_enviar: "Obra ativa sem medição na competência, ou planilha registrada e ainda não enviada. Na Fila: Não iniciada ou Planilha e carta.",
   em_analise: "Planilha enviada, sem boletim. Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.",
   boletim: "Boletim recebido, nota ainda não emitida. Na Fila: Espelhos ou Notas.",
-  nota: "Nota emitida e ainda não protocolada. Na Fila: Envio da nota ou, com nota por validar, Notas.",
+  nota: "Nota emitida e ainda não protocolada. Na Fila: Envio da nota ou, com nota por validar, Notas. Fora da Fila: aguardando pagamento, na obra sem o Envio da nota.",
   protocolado: "Nota protocolada no órgão, sem baixa no RM. Não está mais na Fila (Concluídas no mês).",
   recebido: "Baixa lida do RM.",
 };

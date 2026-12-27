@@ -108,7 +108,7 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     const tabela = await abrir();
     const dica = (nome: string) => texto(within(tabela).getByRole("columnheader", { name: new RegExp(`^${nome}`) }));
     expect(dica("Em análise")).toContain("Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.");
-    expect(dica("Nota")).toContain("Na Fila: Envio da nota ou, com nota por validar, Notas.");
+    expect(dica("Nota")).toContain("Na Fila: Envio da nota ou, com nota por validar, Notas. Fora da Fila: aguardando pagamento, na obra sem o Envio da nota.");
   });
 
   it("a obra não iniciada que já lançou a medição à mão abre a página dela", async () => {
