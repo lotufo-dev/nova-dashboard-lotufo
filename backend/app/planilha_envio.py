@@ -680,12 +680,14 @@ def _conversa_publica(conn, medicao_id: int) -> dict | None:
 def _de_fora_da_carta_enviada(conn, m: dict, c: dict, familia: str, regras: dict, enviados: set[str]) -> list[dict]:
     """Os documentos "vai no oficio" que a carta montada que ja' foi ao orgao nao levou, pelo conteudo (`levou`, gravado
     na montagem; na carta de antes disso, os que ja' estavam anexados na hora dela). A carta nao se monta de novo depois do envio, entao eles saem no complemento. Vazio quando
-    nenhum e-mail levou carta montada pelo sistema: da carta pronta nao se sabe o que tem dentro."""
+    nenhum e-mail levou carta montada pelo sistema: da carta pronta nao se sabe o que tem dentro. No reajuste lancado depois,
+    a carta e' a do reajuste, a unica que ele tem."""
+    papeis = ("reajuste",) if m["tipo"] == "reajuste" else ("medicao", "medicao_reajuste")
     r = conn.execute(
         "SELECT mc.criado_em, mc.texto FROM medicao_cartas mc WHERE mc.medicao_id=? "
-        "AND mc.origem='montada' AND mc.papel IN ('medicao','medicao_reajuste') AND COALESCE(mc.assinado_sha256, "
+        f"AND mc.origem='montada' AND mc.papel IN ({','.join('?' * len(papeis))}) AND COALESCE(mc.assinado_sha256, "
         f"mc.montado_sha256) IN ({','.join('?' * len(enviados))}) ORDER BY mc.id DESC LIMIT 1",
-        (m["id"], *enviados)).fetchone()
+        (m["id"], *papeis, *enviados)).fetchone()
     if r is None:
         return []
     no_oficio = tipos_no_oficio(familia, regras, c)

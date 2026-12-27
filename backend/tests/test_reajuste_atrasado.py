@@ -7,7 +7,8 @@ from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX
 from tests.test_api_planilha_envio import PECAS
 from tests.test_cartas_medicao import TEXTOS, _carta
-from tests.test_cartas_montadas import (DIRETORIA, _assinar, _conferencia_na_hora, _corpo, _estado, _linhas,  # noqa: F401
+from tests.test_cartas_montadas import (DIRETORIA, _assinar, _complemento, _conferencia_na_hora, _corpo,  # noqa: F401
+                                        _corpo_do_complemento, _estado, _linhas,
                                         _medicao, _montar, _paginas, _pdf, _previa, _regra_ativa, api)
 
 
@@ -340,3 +341,35 @@ def test_documento_que_vai_na_carta_entra_na_do_reajuste_atrasado(api):
     assert m.status_code == 200, m.text
     texto = " ".join(_paginas(cl.get(f"/api/medicoes/{rid}/cartas/{m.json()['carta_id']}/montado").content))
     assert "planilha de reajuste" in texto and "memoria do reajuste" in texto
+
+
+@pytest.mark.parametrize("antes_do_envio", [False, True])
+def test_documento_da_carta_do_reajuste_atrasado_anexado_depois_do_envio_sai_no_complemento(api, antes_do_envio):
+    """A carta ja' saiu e nao se monta de novo: o documento que ela nao levou sai no complemento, como na da medicao, e uma vez
+    so'. O que foi dentro dela nao volta."""
+    cl, aplicar = api
+    pecas = [{**PECAS[0], "no_oficio": True}, PECAS[1],
+             {"tipo": "outro", "rotulo": "Memória de cálculo do reajuste", "exigida": True, "no_oficio": True, "naturezas": ["reajuste"]},
+             PECAS[3]]
+    _, mid = _principal(cl, lambda **k: aplicar(pecas, **k), carta_medicao=_carta())
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+
+    def anexar():
+        r = cl.post(f"/api/medicoes/{rid}/envio-planilha/pecas", data={"tipo": "outro"},
+                    files={"arquivo": _pdf("memoria do reajuste", "memoria.pdf")})
+        assert r.status_code == 200, r.text
+    assert cl.post(f"/api/medicoes/{rid}/planilha-arquivos", data={"tipo": "reajuste_pdf"},
+                   files={"arquivo": _pdf("planilha de reajuste", "reajuste.pdf")}).status_code == 200
+    if antes_do_envio:
+        anexar()
+    assert _montar(cl, rid, papel="reajuste", numero="406").status_code == 200
+    r = cl.post(f"/api/medicoes/{rid}/envio-planilha", json=_corpo(_previa(cl, rid).json()))
+    assert r.status_code == 200, r.text
+    assert not _complemento(cl, rid)["disponivel"]
+    if antes_do_envio:
+        return
+    anexar()
+    assert _complemento(cl, rid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
+    r = cl.post(f"/api/medicoes/{rid}/envio-planilha/complemento", json=_corpo_do_complemento(cl, rid))
+    assert r.status_code == 200, r.text
+    assert not _complemento(cl, rid)["disponivel"]
