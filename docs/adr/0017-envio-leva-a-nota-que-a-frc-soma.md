@@ -96,6 +96,10 @@ nela não há como tirar um anexado por engano e que só a obra de consórcio bl
   mais (medição sem espelho ou já protocolada), o que não tem mais lugar porque outra nota cobre a medição.
   A nota partilhada tem um PDF em cada medição e sai do envio de todas; lançada de novo, volta quando a correção de
   cadastro a religa.
+- **O PDF da nota que saiu de novo com outro número não vai junto com o da nova.** Quando o faturamento só troca o número
+  no lançamento, o antigo some do RM sem cancelamento. Na obra própria com espelho, o PDF cujo número não é o de nenhuma
+  nota ativa sai do envio assim que cada nota esperada tem o seu PDF. Faltando nota ou PDF ele segue, porque pode ser o
+  que falta (`notas._de_numero_antigo`).
 - **O PDF de nota sem número, nem lido nem digitado, não vai ao órgão, e o envio diz qual ficou de fora.** O passo
   "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
   sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai; no consórcio isso só vale para a

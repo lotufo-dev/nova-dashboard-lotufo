@@ -357,10 +357,10 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
     historico nem confundir duas consorciadas com o mesmo numero de nota.
     Cancelada no RM, ou na propria impressao (`_canceladas_no_pdf`).
     A nota desligada desta medicao a' mao tambem sai (`documentos_desligados`), e a partilhada, que tem um PDF em cada
-    medicao (`_partilhadas_fora`). A refeita no RM (`_NOVA`) fica, se o lancamento novo esta' ligado a ESTA medicao
-    (`passar_pdf_ao_lancamento_novo` leva o vinculo junto)."""
+    medicao (`_partilhadas_fora`), e a que mudou de numero no RM (`_de_numero_antigo`). A refeita no RM (`_NOVA`) fica, se o
+    lancamento novo esta' ligado a ESTA medicao (`passar_pdf_ao_lancamento_novo` leva o vinculo junto)."""
     return _canceladas_no_pdf(conn, medicao_id) | documentos_desligados(conn, medicao_id) | _partilhadas_fora(
-        conn, medicao_id) | {r[0] for r in conn.execute(
+        conn, medicao_id) | _de_numero_antigo(conn, medicao_id) | {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
         "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
         # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
@@ -391,11 +391,27 @@ def _partilhadas_fora(conn, medicao_id: int) -> set[int]:
 
 
 def _toda_nota_com_pdf(conn, medicao_id: int) -> bool:
-    """Toda nota que o espelho espera da empresa chegou, e nenhuma das ligadas aqui esta' sem PDF. Sem espelho nao ha' como
-    saber o que se espera."""
+    """Toda nota que o espelho espera da empresa chegou, e cada uma das ligadas aqui tem PDF nesta medicao. Sem espelho nao ha'
+    como saber o que se espera."""
     esp, lotufo = esperadas_do_espelho(conn, medicao_id), _coligada_lotufo(conn)
-    return bool(esp) and all(e["nota_id"] is not None for e in esp) and not any(
-        n["documento_id"] is None for n in _alocadas(conn, medicao_id) if n["situacao"] == "ativa" and n["coligada"] == lotufo)
+    return bool(esp) and all(e["nota_id"] is not None for e in esp) and all(
+        n["pdf_em"] == medicao_id for n in _alocadas(conn, medicao_id) if n["situacao"] == "ativa" and n["coligada"] == lotufo)
+
+
+def _de_numero_antigo(conn, medicao_id: int) -> set[int]:
+    """Obra propria: os PDFs da empresa cujo numero nao e' o de nenhuma nota ativa, com toda nota da medicao ja' com o seu PDF. E' o
+    da nota que saiu de novo com outro numero, quando o faturamento so' troca o numero no lancamento: anexado o da nova, o
+    antigo iria junto. Faltando nota ou PDF, ele pode ser o que falta, e segue. No consorcio, quem escolhe e' a FRC."""
+    if frc.de_consorcio(conn, medicao_id):
+        return set()
+    antigos = {r[0] for r in conn.execute("""
+        SELECT d.id FROM medicao_documentos d JOIN entidades e ON e.coligada_rm=?
+        WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao' AND d.consorciada IS NULL
+          AND NULLIF(TRIM(d.numero_nf), '') IS NOT NULL AND COALESCE(json_extract(d.leitura, '$.prestador_cnpj'), e.cnpj)=e.cnpj
+          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.situacao='ativa' AND (n.documento_id=d.id OR (
+              n.coligada=e.coligada_rm AND LTRIM(TRIM(n.numero),'0')=LTRIM(TRIM(d.numero_nf),'0'))))""",
+                                          (_coligada_lotufo(conn), medicao_id))}
+    return antigos if antigos and _toda_nota_com_pdf(conn, medicao_id) else set()
 
 
 def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:

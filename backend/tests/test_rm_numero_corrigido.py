@@ -510,6 +510,43 @@ def test_desligada_a_nota_que_pegou_o_pdf_da_vizinha_o_pdf_segue_no_envio_da_viz
     assert _vao(conn, mid) == ["NFS 3106.pdf"]
 
 
+@pytest.mark.parametrize("digitada", [False, True], ids=["lida", "digitada"])
+def test_anexado_o_pdf_da_reemitida_o_da_nota_antiga_nao_vai_junto(conn, tmp_path, obra_propria, _texto, digitada):  # noqa: F811
+    """A 3106 saiu de novo como 3110 e o lancamento so' mudou de numero: o PDF da 3106 e' de uma nota que nao existe mais. Enquanto
+    ninguem anexa o da 3110, ele e' o unico que ha', e o aviso o diz; depois, iam os dois ao orgao."""
+    mid, _ = obra_propria
+
+    def por(numero):
+        if digitada:
+            _digitar(conn, _soltar_escaneada(conn, mid, _texto, numero), numero, VALOR)
+        else:
+            _anexar(conn, mid, _texto, numero)
+    nome = "imagem {}.pdf" if digitada else "NFS {}.pdf"
+    por(3106)
+    for numero in (3106, 3110):
+        _rodada(conn, tmp_path, [_lancada(7, numero)], [_aberto(1, 7)])
+    assert _vao(conn, mid) == [nome.format(3106)] and "anexe aqui o PDF da nota 3110" in _avisos(conn, mid)[0]
+    por(3110)
+    assert _vao(conn, mid) == [nome.format(3110)] and _avisos(conn, mid) == [] and notas.documentos_sem_nota(conn, mid) == []
+
+
+def test_faltando_nota_o_pdf_de_numero_que_o_rm_nao_tem_continua_no_envio(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """O lancamento da 3106 teve o numero da 3107 por um tempo, e o RM ainda nao trouxe a 3107. Anexado de novo so' o PDF da 3106,
+    o da 3107 fica sem lancamento: ele e' o da nota que falta, e continua indo."""
+    mid, _ = obra_propria
+    esp = notas._espelho_vigente(conn, mid)
+    (saida,), parte = esp["saidas"], 20000001
+    duas = [{**saida, "valor": VALOR - parte}, {**saida, "chave": "outra", "municipio": "Sinop", "valor": parte}]
+    conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps(duas), esp["id"])); conn.commit()
+    for s, n in zip(duas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    for numero in (3107, 3106):
+        _rodada(conn, tmp_path, [_lancar(7, numero, VALOR - parte)], [])
+    _anexar_da_saida(conn, mid, _texto, duas[0], 3106)
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=3107 AND situacao='ativa'").fetchone()[0] == 0
+    assert notas.faltam(conn, mid) == 1 and sorted(_vao(conn, mid)) == ["NFS 3106.pdf", "NFS 3107.pdf"]
+
+
 def _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, valor_da_outra):
     """A 27a com o PDF da 3106 e a 28a com o da 3107, as duas ja' enviadas ao orgao."""
     outra = _refeita(conn, valor=valor_da_outra)
