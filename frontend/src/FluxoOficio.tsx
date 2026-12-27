@@ -7,7 +7,7 @@ import { AvisoNumeroUsado, cartaMudou, DIAS_FORA, diasValidos, JanelaCorrigirOfi
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta } from "./api";
 import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
-import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, mandarEmail, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura } from "./tempo";
 import Pendencias from "./Pendencias";
@@ -47,8 +47,8 @@ export type Pleito = {
   exigidos: { tipo: string; rotulo: string }[];
   /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
-  /** o e-mail do sistema que levou a carta; o PDF anexado no registro do envio feito por fora */
-  envio_id?: number | null; envio_externo_arquivo?: string | null;
+  /** o e-mail do sistema que levou a carta; como ela saiu e o PDF anexado, quando o envio foi registrado por fora do sistema */
+  envio_id?: number | null; envio_externo_meio?: string | null; envio_externo_arquivo?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
@@ -286,6 +286,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const nome = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
   const naPagina = useRef(false);
   useEffect(() => { naPagina.current = true; return () => { naPagina.current = false; }; }, []);
+  // o cartao ja' diz que o oficio foi enviado (pelo sistema, ou registrado por fora ao lado dele): nao ha' mais o que perguntar
+  useEffect(() => { if (p.situacao === "enviado") duvida.resolvida(); }, [p.situacao, duvida]);
 
   /** A recusa, junto do ato. O erro que pode ter deixado o envio retido le o oficio de novo, e o aviso dele aparece no cartao; e o do que
    *  mudou em outra tela traz o de agora. */
@@ -294,8 +296,6 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
     if (mudouLa) void relerPrevia();
     if (podeTerFicadoRetido(e) || cartaMudou(e) || mudouLa) void aoMudar();
-    // o e-mail sem resposta tambem pode ter ficado retido; ainda sem servidor, a pagina fica como esta'
-    else if (qual === "enviar" && semResposta(e)) void doServidor().then(aoMudar, () => {});
   };
   /** Um ato do cartao, na `rota` dele. `leva`: o corpo do pedido, em JSON. */
   async function agir<T>(qual: Ato, rota: string, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario" | "desistiu">,
@@ -465,9 +465,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       pendencias_previa: previa?.pendencias.map(x => x.mensagem) ?? [] });
     const ler = async (): Promise<SituacaoDoEmail> => {
       const x = await doServidor();
-      return x.situacao === "enviado" ? "saiu" : x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
+      if (x.situacao === "enviado") return x.envio_externo_meio ? "retido" : "saiu";       // registrado por fora: nao saiu agora
+      return x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
     };
-    return agir<object>("enviar", "enviar", () => emailSaiu(ler), {
+    return agir<object>("enviar", "enviar", duvida.saiu(ler, aoMudar), {
       leva, desistiu: duvida.sinal(), feito: () => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para)); return aoMudar(); },
     }, () => mandarEmail(() => api<object>(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: leva }), ler));
   };

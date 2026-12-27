@@ -5,7 +5,7 @@ import EspelhoEntradas from "./EspelhoEntradas";
 import { api, ApiErro, mensagemDeErro } from "./api";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { Baixar, BarraDoEnvio, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
+import { envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
@@ -40,6 +40,8 @@ export type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos
   avisos: string[]; periodo: string;
   /** o que a conferencia mostrou (`espelhos._conferido`): volta na geracao, que recusa se ja' mudou (409 CONFERENCIA_MUDOU) */
   conferido?: unknown;
+  /** as entradas da conta, com as que vieram da medicao no lugar dos campos vazios: sao as que o espelho guarda (centavos) */
+  entradas?: Record<string, number>;
   travados?: { tipo: string; valor_centavos: number; fonte: "boletim" | "atestado" | "pedido"; opcional: boolean; sem_boletim: boolean;
     /** #955 (P16): o valor no espelho menos o travado, quando a pessoa digitou outro (nao trava); null = igual ou fora */
     diferenca_centavos?: number | null }[] };
@@ -144,7 +146,7 @@ type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: Prev
 
 export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, aoReler, medicao, abrirForm: abrirLogo, inicial, referencias,
   feito, atual, aoIrAtual, tomador, obra, aoFalharDesfazer, alcanceFora, desfeitos = 0 }: PropsEspelho) {
-  const mensagem = useMensagem(), retirar = useRetirarMensagem(), duvida = useDuvidaDoEmail();
+  const mensagem = useMensagem(), retirar = useRetirarMensagem(), duvida = useDuvidaDoEmail(), conferirPedido = usePedidoConferido();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
   // o periodo da medicao desta pagina (a planilha vigente dela), que pode cobrir mais de um mes
@@ -328,16 +330,34 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, ao
       return;
     }
     setRecusa(""); setErroJustificativa(undefined); setOcupado("gerar");
+    const url = `/api/contratos/${contratoId}/espelho`, corpo = corpoEspelho(), previa = passo.tipo === "previa" ? passo.previa : null;
+    const leva = JSON.stringify({ ...corpo, ...(previa?.conferido ? { conferido: previa.conferido } : {}),
+      ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) });
+    // a versao que nao estava na lista, com o que a conferencia mostrou: e' a deste clique
+    const antes = new Set(espelhos.map(e => e.id)), usadas = previa?.entradas;
+    const entrou = async () => {
+      const x = (await api<{ espelhos: EspelhoDetalhe[] }>(url)).espelhos.find(e => !antes.has(e.id) && e.situacao === "vigente" && e.numero === corpo.numero
+        && e.competencia === corpo.competencia && (e.periodo_inicio ?? form.periodoInicio) === form.periodoInicio && (e.periodo_fim ?? form.periodoFim) === form.periodoFim
+        && !!usadas && entradas.every(en => (e.entradas[en.chave] ?? 0) === (usadas[en.chave] ?? 0)));
+      return x && { espelho_id: x.id };
+    };
     try {
-      await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, {
-        method: "POST", body: JSON.stringify({ ...corpoEspelho(),
-          ...(passo.tipo === "previa" && passo.previa.conferido ? { conferido: passo.previa.conferido } : {}),
-          ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
-      baseForm.current = JSON.stringify(form);   // gravado: nada mais a perder
-      await carregar();
-      setPasso({ tipo: "lista" });
-      mensagem({ titulo: `Espelho nº ${form.numero} gerado.` });
-      aoMudar();
+      await conferirPedido<{ espelho_id: number }>(() => api<{ espelho_id: number }>(url, { method: "POST", body: leva }).catch(async (e: unknown) => {
+        // o navegador repete sozinho o pedido cuja conexao caiu: a recusa do segundo pode ser o primeiro, que entrou
+        const x = conferenciaMudou(e) && await entrou().catch(() => null);
+        if (x) return x;
+        throw e;
+      }), entrou, {
+        ato: "gerar", leva, formulario: true, dizer: setRecusa,
+        recado: () => ({ naoDeu: `O espelho nº ${form.numero} não foi gerado`, se: `se o espelho nº ${form.numero} foi gerado`, onde: obra }),
+        feito: async (_r, naTela) => {
+          if (naTela) baseForm.current = JSON.stringify(form);       // gravado: nada mais a perder
+          mensagem({ titulo: `Espelho nº ${form.numero} gerado.`, texto: naTela ? undefined : obra });
+          await carregar().catch(() => {});
+          if (naTela) setPasso({ tipo: "lista" });
+          aoMudar();
+        },
+      });
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       // a conferencia desta tela nao vale mais: volta ao formulario, com o digitado, e a pagina se le de novo
@@ -993,7 +1013,7 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
  *  Depois de qualquer recusa ou erro o passo se le de novo, atras da janela: o e-mail que saiu sem o registro final, ou que
  *  nao se sabe se saiu, aparece nele com o aviso do envio retido. */
 function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGerar, aoEnviar, aoReler, aoConcluir }: {
-  contratoId: number; espelho: EspelhoDetalhe; previa: PreviaEnvio; duvida: ReturnType<typeof useDuvidaDoEmail>; aoFechar: () => void; aoGerar?: () => void;
+  contratoId: number; espelho: EspelhoDetalhe; previa: PreviaEnvio; duvida: DuvidaDoEmail; aoFechar: () => void; aoGerar?: () => void;
   /** saiu (quem chama fecha a janela, se `naTela`) */
   aoEnviar: (para: string[], naTela: boolean) => void; aoReler: () => void;
   /** o e-mail ja' tinha saido e o registro foi concluido daqui: a janela nao tem mais o que enviar */
@@ -1042,7 +1062,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
       return x?.envio && x.envio.id !== espelho.envio?.id ? "saiu" : x?.reserva?.ja_saiu ? "retido" : x?.reserva ? "saindo" : "nao";
     };
     try {
-      await conferir<object>(() => mandarEmail(() => api<object>(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: leva }), ler), () => emailSaiu(ler), {
+      await conferir<object>(() => mandarEmail(() => api<object>(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: leva }), ler), duvida.saiu(ler, aoReler), {
         leva, desistiu: duvida.sinal(), dizer: setErro, recado: () => e => envioNaoConfirmado(e, `o espelho nº ${espelho.numero}`),
         feito: (_r, naTela) => {
           setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
@@ -1124,7 +1144,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
             {erro && !reservado?.ja_saiu && <Recusa>{erro}</Recusa>}
             {/* a liberacao do envio preso continua a peca da identidade antiga (usada por outras telas), na ilha dela */}
             {reservado && <div className="ta-legado"><LiberarEnvio tabela="espelhos" id={espelho.id} reserva={reservado}
-              aoLiberar={concluido => { duvida.resolvida(); setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
+              aoLiberar={concluido => { setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
           </div>
         )}
       </div>

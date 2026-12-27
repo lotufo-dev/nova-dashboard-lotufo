@@ -484,11 +484,11 @@ it("ComporEmail: o catálogo aberto com o mouse já traz o endereço que estava 
 });
 
 it.each([["medicao.css", ".medicao-envio__entrada, .medicao-envio__assunto"], ["tokens.css", ".ol-entrada, .ol-assunto textarea"]])(
-  "%s: o campo que o Enviar destaca para abaixo da barra presa ao alto (77 px)", (arquivo, seletor) => {
+  "%s: o campo que o Enviar destaca fica com o aviso, embaixo dele, à vista", (arquivo, seletor) => {
     const css = readFileSync(join(__dirname, arquivo), "utf8");
     const regra = css.slice(css.indexOf(`${seletor} {`)).split("}")[0];
     expect(css).toContain(`${seletor} {`);
-    expect(Number(regra.match(/scroll-margin-block: (\d+)px/)?.[1] ?? 0)).toBeGreaterThan(77);
+    expect(Number(regra.match(/scroll-margin-bottom: (\d+)px/)?.[1] ?? 0)).toBeGreaterThan(77);
   });
 
 it("o aviso do e-mail no kit sai em vermelho, como o erro de campo da casa: destinatário e assunto", () => {

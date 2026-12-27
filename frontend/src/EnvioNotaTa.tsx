@@ -5,7 +5,7 @@ import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, useBaix
 import { PODE_SAIR, ProgressoEnvio, situacaoDaNota, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
-import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail } from "./emailAoOrgao";
 import { BotaoEmitir } from "./emitirCertidao";
 import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvio, nomeDaNota, type AcaoAnexo, type AnexoPrevia,
          type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia,
@@ -518,6 +518,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     else void reler();
   });
   const preso = !!envio.envio_reservado_em && !andando && !reserva;
+  // o envio retido se resolve no aviso da pagina, fora deste passo: quem conferiu os Enviados ja' sabe se o e-mail saiu. A pergunta
+  // daqui para, e a frase que mandava conferir sai
+  const retido = !!envio.envio_reservado_em && !envio.envio_andamento;
+  useEffect(() => (retido ? () => { duvida.resolvida(); setErroJanela(""); setRecusa(r => (r?.de === "enviar" ? null : r)); } : undefined), [retido, duvida]);
   const comCarta = !!det?.carta;
   const assinado = det?.situacao_protocolo === "assinado";
   const montado = det?.situacao_protocolo === "montado" || assinado;
@@ -550,7 +554,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     setFazendo("enviar"); setErroJanela(""); setRecusa(null); setReserva(null); setAviso("");
     try {
       // a conexao que cai nao para o envio no servidor: quem diz se o e-mail saiu e' ele
-      await conferir<object>(() => mandarEmail(() => api<object>(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: leva }), ler), () => emailSaiu(ler), {
+      await conferir<object>(() => mandarEmail(() => api<object>(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: leva }), ler), duvida.saiu(ler, reler), {
         ...semSaber("enviar"), leva, desistiu: duvida.sinal(), recado: () => e => envioNaoConfirmado(e, "a nota", onde),
         // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
         feito: () => { setFazendo(null); setConfirmar(null); void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para)); },
@@ -575,10 +579,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     }
     if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
     if (janelaAberta.current) setErroJanela(motivoDoEnvio(x)); else setRecusa({ de: "enviar", motivo: motivoDoEnvio(x) });
-    // o e-mail pode ter saido sem o registro final, ou nao se sabe se saiu: a lista relida traz o aviso do envio retido. Ainda sem
-    // servidor, a pagina fica como esta'
+    // o e-mail pode ter saido sem o registro final, ou nao se sabe se saiu: a lista relida traz o aviso do envio retido
     if (podeTerFicadoRetido(x)) void reler();
-    else if (semResposta(x) && pid !== null) void situacaoDaNota(pid).then(() => reler(), () => {});
   }
 
   // issue #956: a escolha das certidoes. A caixa muda no clique e a gravacao vai atras: uma de cada vez e sempre a escolha
@@ -1237,7 +1239,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
           aoRecarregar={() => void aoMudar()} aoFechar={() => setFora(false)}
-          aoFeito={a => { setFora(false); void aoMudar(a); }} />
+          aoFeito={a => { duvida.resolvida(); setFora(false); void aoMudar(a); }} />
       )}
       {podeEditar && empresas && (
         <JanelaAnexo ref={anexar} empresas={empresas} empresaPadrao={alvoCert ? empresaDe(alvoCert.entidadeId) : undefined}

@@ -99,7 +99,7 @@
 .medicao-envio__entrada, .medicao-envio__assunto {
   box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 6px 0; border: 0; background: transparent;
   color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
-  scroll-margin-block: 96px;       /* o Enviar que volta ao campo o deixa abaixo da barra do alto, com o aviso a' vista */
+  scroll-margin-bottom: 96px;      /* o Enviar que volta ao campo o deixa com o aviso, embaixo dele, a' vista */
 }
 /* o texto que não entrou como destinatário: ficha vermelha, com o símbolo do erro; o clique no texto o devolve ao campo */
 .medicao-envio__recusada, .medicao-envio__recusada:hover:not(:disabled) { padding-left: var(--k-espaco-2); border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); color: var(--ta-vermelho-700); }
@@ -151,5 +151,5 @@
 .espelho-entradas .k-campo__entrada { width: 100%; text-align: right; }
 .espelho-entradas__total th, .espelho-entradas__total td { font-weight: 600; }
 
-/* a falha que vem para a vista (a pagina rolada): abaixo da barra do topo, que fica presa */
-.medicao-recusa { scroll-margin: 96px 0; }
+/* a falha que vem para a vista (a pagina rolada): acima da mensagem do canto (a folga do alto e' da pagina, no kit.css) */
+.medicao-recusa { scroll-margin-bottom: 96px; }

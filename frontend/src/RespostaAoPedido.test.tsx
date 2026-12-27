@@ -358,6 +358,43 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
   });
 });
 
+describe("Respondi por fora, depois do envio sem resposta", () => {
+  beforeEach(() => { api.mockReset(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+  // a pessoa respondeu pelo Outlook e registrou; segundos depois a tela dizia que o e-mail não saiu e mandava tentar de novo
+  it("o pedido já registrado como respondido por fora não volta a pedir o envio", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fora = true, atendido = false;
+    api.mockImplementation(async (...a: unknown[]) => {
+      const url = a[0] as string, post = (a[1] as { method?: string } | undefined)?.method === "POST";
+      if (url.endsWith("/resposta/previa")) return { para: ["protocolo@orgao-a.exemplo.com.br"], copia: [], assunto: "RE: Nota fiscal", corpo: "Encaminho.", total: 1, limite: 10,
+        pendencias: [], resposta: null, anexos: [{ nome: "cno.pdf", tamanho: 1, sha256: "a".repeat(64), origem: "anexo" }] };
+      if (url.endsWith("/resposta") && post) throw new ApiErro(0, "Sem conexão com o servidor.");
+      if (url.endsWith("/resposta") && fora && api.mock.calls.some(c => (c[0] as string).endsWith("/previa"))) throw new ApiErro(0, "Sem conexão com o servidor.");
+      if (url.endsWith("/resposta")) return { recusa: null, arquivos: [{ id: 1, nome: "cno.pdf", tamanho: 1 }], reserva: null, documentos_da_obra: [] };
+      if (url.endsWith("/respondi-por-fora")) { atendido = true; return {}; }
+      if (fora) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return [{ ...base, atendimento: atendido ? { como: "fora", em: "2026-11-11T12:00:00Z", por: null } : null }];
+    });
+    render(<ProvedorMensagens><PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    const janela = within(screen.getByRole("dialog", { name: "Responder com documento" }));
+    fireEvent.click(await janela.findByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.click(await janela.findByRole("button", { name: "Enviar resposta" }));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(janela.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+    fireEvent.click(janela.getByRole("button", { name: "Fechar" }));
+    fora = false;
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Registrar" })); });
+    expect(screen.getByText("Pedido registrado como respondido por fora.")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByText("Não foi possível enviar a resposta ao pedido")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("O envio retido da resposta ao pedido", () => {
   beforeEach(() => { api.mockReset(); });
   afterEach(cleanup);
@@ -439,6 +476,71 @@ describe("O envio retido da resposta ao pedido", () => {
     await waitFor(() => expect(within(janela()).queryByText(/^Envio iniciado e não concluído/)).toBeNull());
     expect((within(janela()).getByLabelText("Assunto") as HTMLInputElement).value).toBe("RE: Nota fiscal, com o CNO");
     expect(within(janela()).queryByText("Não deu para confirmar se o e-mail saiu.")).toBeNull();
+  });
+
+  it.each(["pela janela da resposta", "pelo cartão"])("sem a resposta do envio, concluído %s: a pergunta que seguia atrás dele não repete o fim", async onde => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const e = servidor(SAIU, new ApiErro(0, "Sem conexão com o servidor.")), daqui = api.getMockImplementation()!;
+      api.mockImplementation(async (...a: unknown[]) => ((a[0] as string).endsWith("/respostas-orgao")
+        ? [{ ...base, atendimento: e.aberto ? null : { como: "sistema", em: "2026-11-10T14:05:00+00:00", por: "Engenharia" } }] : daqui(...a)));
+      render(<Pagina e={e} />);
+      fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Montar o e-mail" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar resposta" }));
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      if (onde === "pelo cartão") fireEvent.click(within(janela()).getByRole("button", { name: "Descartar" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Concluir registro" }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Concluir o registro do envio" })).getByRole("button", { name: "Concluir registro" }));
+      expect(await screen.findByText(/Atendido pelo sistema em/)).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("Resposta enviada ao órgão.")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+  it("o servidor volta e o envio ficou retido: o aviso dele aparece sozinho, na janela ou no cartão", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      for (const fechada of [false, true]) {
+        const e = servidor(null, new ApiErro(0, "Sem conexão com o servidor.")), daqui = api.getMockImplementation()!;
+        let fora = false;
+        api.mockImplementation(async (...a: unknown[]) => {
+          const url = a[0] as string, envio = url.endsWith("/resposta") && (a[1] as { method?: string } | undefined)?.method === "POST";
+          if (envio) fora = true;
+          else if (fora) throw new ApiErro(0, "Sem conexão com o servidor.");
+          return url.endsWith("/respostas-orgao") ? [{ ...base, atendimento: null }] : daqui(...a);
+        });
+        render(<Pagina e={e} />);
+        fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Montar o e-mail" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Enviar resposta" }));
+        await act(() => vi.advanceTimersByTimeAsync(6000));
+        expect(within(janela()).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+        if (fechada) { fora = false; const lida = e.reserva; e.reserva = null; fireEvent.click(within(janela()).getByRole("button", { name: "Descartar" })); e.reserva = lida; }
+        expect(screen.queryByText("Envio iniciado e não concluído por Engenharia.")).toBeNull();
+        fora = false;
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+        cleanup();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a janela fechada com o e-mail saindo, e o envio falha no meio: o aviso do envio retido aparece no cartão", async () => {
+    let falhar!: () => void;
+    const e = servidor(null, new ApiErro(500, "Não deu para confirmar se o e-mail saiu.")), daqui = api.getMockImplementation()!;
+    api.mockImplementation((...a: unknown[]) => ((a[0] as string).endsWith("/resposta") && (a[1] as { method?: string } | undefined)?.method === "POST"
+      ? new Promise((_ok, erro) => { falhar = () => { daqui(...a).catch(erro); }; }) : daqui(...a)));
+    render(<Pagina e={e} />);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar resposta" }));
+    fireEvent.click(within(janela()).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByText("Envio iniciado e não concluído por Engenharia.")).toBeNull();
+    await act(async () => falhar());
+    expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    expect(screen.getByText("Não foi possível enviar a resposta ao pedido")).toBeTruthy();
   });
 
   it("quem só consulta não vê o aviso", () => {

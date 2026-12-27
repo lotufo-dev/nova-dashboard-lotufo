@@ -135,6 +135,10 @@ describe("Cartas da medição (#953)", () => {
     it.each<Caso>([
       ["Montar PDF", { antes: ESTADO, depois: comCarta({ ...MONTADA, id: 45 }, { corpo: "Texto corrigido." }), naoSabe: "Não foi possível confirmar se a carta foi montada. Sem conexão com o servidor.", feito: "PDF montado.",
         agir: async () => { await clicar("Montar de novo"); fireEvent.change(screen.getByLabelText(/Texto/), { target: { value: "Texto corrigido." } }); await clicar("Montar PDF"); } }],
+      // o fiscal trocado no cadastro no meio: a leitura traz o A/C e o vocativo de agora, e a carta que entrou e' a que se mandou
+      ["Montar PDF, com o fiscal trocado no cadastro", { antes: ESTADO, depois: comCarta({ ...MONTADA, id: 45, ac_mudou: "O A/C da carta mudou no cadastro" }, { corpo: "Texto corrigido.", ac: ["Sra. Fiscal Nova"], vocativo: "Prezada Senhora," }),
+        naoSabe: "Não foi possível confirmar se a carta foi montada. Sem conexão com o servidor.", feito: "PDF montado.",
+        agir: async () => { await clicar("Montar de novo"); fireEvent.change(screen.getByLabelText(/Texto/), { target: { value: "Texto corrigido." } }); await clicar("Montar PDF"); } }],
       ["anexar a carta assinada", { antes: ESTADO, depois: comCarta(ASSINADA), agir: anexar("Anexar carta da medição assinada"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Carta assinada anexada." }],
       ["trocar a carta assinada", { antes: comCarta(ASSINADA), depois: comCarta({ ...ASSINADA, assinada_em: "2026-12-07T09:00:00Z" }), agir: anexar("Anexar carta da medição assinada"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Carta assinada anexada." }],
       ["anexar a carta pronta", { antes: semTexto(null), depois: semTexto({ ...ASSINADA, id: 50, origem: "pronta" }), agir: anexar("Anexar"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Carta anexada." }],

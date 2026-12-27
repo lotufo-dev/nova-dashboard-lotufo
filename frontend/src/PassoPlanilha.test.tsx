@@ -371,6 +371,10 @@ describe("Passo Planilha e carta: a vez", () => {
         naoSabe: "Não foi possível confirmar se o documento foi removido. Sem conexão com o servidor.", feito: "Documento removido." }],
       ["o anexo do passo não feito", { det: () => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] }), m: { ...M, estado: "espelho_gerado" } as Medicao,
         agir: async () => { fireEvent.click(await screen.findByRole("button", { name: "Anexar carta" })); await escolher(document.body, PDF); }, naoSabe: `laudo.pdf${SEM_RESPOSTA_DO_ENVIO}`, feito: "Carta anexada." }],
+      // o registro que encerra o envio retido nao se desfaz, e a resposta que o diria se perdeu
+      ["o envio externo que encerra o retido", { det: () => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } }),
+        agir: async () => { await screen.findByRole("region", { name: "Registrar envio externo" }); await clicar("Registrar envio externo"); },
+        naoSabe: SEM_RESPOSTA_DO_REGISTRO, feito: "Envio registrado.", desfazer: false, fecha: "Registrar envio externo" }],
     ];
     it.each(CASOS)("%s: sem servidor, diz que não sabe; com ele de volta, termina como sempre", async (_nome, { det, m = M, agir, naoSabe, feito, desfazer, fecha }) => {
       const s = guarda(det()), aoMudar = vi.fn();
@@ -392,6 +396,17 @@ describe("Passo Planilha e carta: a vez", () => {
       await agir();
       expect(await screen.findByText(feito)).toBeTruthy();
       expect([alerta(), s.pedidos]).toEqual(["", 1]);
+    });
+
+    it("o envio externo da versão que via, com uma revisão que entrou no meio: a mensagem diz que ela ainda precisa ser enviada", async () => {
+      const s = guarda(detalhe());
+      passo();
+      await screen.findByRole("region", { name: "Registrar envio externo" });
+      await clicar("Registrar envio externo");
+      s.det = { ...s.det, planilhas: [V1, V2] };
+      s.fora = false;
+      await segundo();
+      expect((await screen.findByText("Envio da Versão 1 registrado.")).closest(".k-toast")!.textContent).toContain("A Versão 2 entrou enquanto esta página estava aberta");
     });
 
     it("o reajuste atrasado que entrou leva à página dele; quem já fechou o formulário só lê que entrou", async () => {
@@ -1507,6 +1522,71 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // a pessoa achou o e-mail nos Enviados e o registrou por fora; dez segundos depois a tela dizia que nada tinha sido feito
+  it("registrado por fora o envio que ficou sem resposta, ninguém manda enviar de novo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const det = { atual: detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }) }, retido = det.atual;
+      det.atual = detalhe();
+      const { janela, envio } = await enviando(det);
+      det.atual = retido;
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(121_000));
+      expect(within(janela).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+      const form = within(await screen.findByRole("region", { name: "Registrar envio externo" }));
+      apiForm.mockImplementation(async () => {
+        det.atual = detalhe({ ...ENVIADA, planilha_envio_origem: "externo" }, { disponivel: false, envios: [
+          { planilha_id: 31, versao: 1, numero_oficio: null, enviado_em: "2026-09-02", usuario: "Engenharia", origem: "externo" }] });
+        return { envio_auditoria_id: 9, desfaz: false };
+      });
+      fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+      expect(await screen.findByText("Envio registrado.")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("Não foi possível enviar a planilha")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+  it("o servidor volta e o envio ficou retido: o aviso dele aparece sozinho, na janela e no passo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { janela, envio } = await enviando(), servidor = api.getMockImplementation()!;
+      api.mockImplementation(async () => { throw new ApiErro(0, "Sem conexão com o servidor."); });
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(within(janela).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      api.mockImplementation((url: string, op?: RequestInit) => (url === "/api/medicoes/5"
+        ? Promise.resolve(detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } })) : servidor(url, op)));
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(await screen.findAllByText("Envio iniciado e não concluído por Engenharia.")).toHaveLength(2);
+      expect(within(janela).getByRole("button", { name: "Liberar o envio" })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("concluído no aviso o envio que ficou retido, a pergunta que seguia atrás dele não repete o fim", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const det = { atual: detalhe() }, { janela, envio } = await enviando(det), servidor = api.getMockImplementation()!;
+      det.atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." } });
+      api.mockImplementation((url: string, op?: RequestInit) => {
+        if (url !== "/api/envios/liberar") return servidor(url, op);
+        det.atual = SAIU();
+        return Promise.resolve({ ok: true, concluido: "Registro do envio concluído." });
+      });
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(3000));          // retido: esperar não resolve, e a janela logo diz
+      expect(within(janela).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Concluir registro" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+      expect(await screen.findByText("Registro do envio concluído.")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("Planilha enviada ao órgão.")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("o envio incerto do servidor relê o passo, que mostra o envio retido", async () => {
     const det = { atual: detalhe() };
     const { envio } = await enviando(det);
@@ -1557,6 +1637,38 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+  });
+
+  // a pergunta seguia atras do e-mail que a pessoa ja' tinha resolvido ali mesmo: dez segundos depois a janela dizia que nada tinha sido
+  // feito, ou a mensagem do canto repetia o fim
+  it.each([
+    ["liberado", RETIDO, "Liberar o envio", { ok: true }],
+    ["concluído", { ...RETIDO, ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." }, "Concluir registro", { ok: true, concluido: "O registro do envio foi concluído." }],
+  ])("%s de dentro da janela o envio que ficou sem resposta, ninguém pergunta mais por ele", async (caso, reserva, botao, resposta) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const det = { atual: detalhe() }, { janela, envio } = await enviando(det), servidor = api.getMockImplementation()!;
+      api.mockImplementation((url: string, op?: RequestInit) => {
+        if (url !== "/api/envios/liberar") return servidor(url, op);
+        det.atual = caso === "concluído" ? SAIU() : detalhe();
+        return Promise.resolve(resposta);
+      });
+      det.atual = detalhe({}, { reserva });
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(caso === "concluído" ? 3000 : 121_000));
+      fireEvent.click(await within(janela).findByRole("button", { name: botao }));
+      const resolver = within(screen.getAllByRole("dialog").at(-1)!);
+      if (caso === "liberado") {
+        fireEvent.change(resolver.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+        fireEvent.click(resolver.getByRole("checkbox"));
+      }
+      await act(async () => { fireEvent.click(resolver.getByRole("button", { name: caso === "liberado" ? "Liberar envio" : botao })); });
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText("Planilha enviada ao órgão.")).toBeNull();
+      expect(!!screen.queryByRole("dialog")).toBe(caso === "liberado");       // liberado, a janela fica com o e-mail escrito
+      expect(api.mock.calls.filter(c => c[0] === "/api/medicoes/5/envio-planilha")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("o envio retido de uma versão anterior não aparece na janela: esta versão ainda tem de sair", async () => {

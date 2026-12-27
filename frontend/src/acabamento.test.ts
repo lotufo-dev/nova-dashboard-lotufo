@@ -1,7 +1,7 @@
 // Acabamento por tela (#1012): o que a passada conferiu e não pode voltar. A conferência na tela aberta é a da prova
 // (`scripts/prova/auditoria.mjs`: contraste, uma ação principal por área, itálico solto e botão fora do kit); aqui ficam
 // as regras de folha que a sustentam.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -37,6 +37,11 @@ describe("acabamento por tela (#1012)", () => {
     // com 16 px, a recusa trazida para a vista parava atrás dela (77 px no computador)
     const folga = kit.match(/html:has\(\.k-casca__topo\) \{ scroll-padding-top: (\d+)px; \}/)?.[1];
     expect(Number(folga)).toBeGreaterThan(77);
+    // a folga e' da pagina: a que a peca pusesse no alto se somaria, e a recusa pararia a 192 px da borda
+    for (const arquivo of readdirSync(join(process.cwd(), "src")).filter(f => f.endsWith(".css"))) {
+      const altas = [...ler(arquivo).matchAll(/scroll-margin(?:-block|-top)?:\s*(\d+)px/g)].filter(m => Number(m[1]) >= 77);
+      expect([arquivo, altas.map(m => m[0])]).toEqual([arquivo, []]);
+    }
   });
 
   it("a letra de apoio não fica abaixo de 4,5:1 no fundo da linha vermelha", () => {

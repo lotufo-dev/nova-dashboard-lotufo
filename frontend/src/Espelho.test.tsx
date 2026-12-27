@@ -582,6 +582,66 @@ describe("Espelho", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
+  // o servidor gerava, a resposta se perdia, e o passo dizia "Sem conexão com o servidor"; no clique seguinte (ou no pedido que o
+  // próprio navegador repete), dizia que o espelho não tinha sido gerado, porque a própria pessoa o gerou
+  describe("gerar com a resposta que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor."), USADAS = { medicao: 60000001, reajuste: 0 };
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function gerarCom(aoGerar: (s: { fora: boolean; espelhos: object[] }) => never) {
+      const s = { fora: false, espelhos: [] as object[], pedidos: 0 }, aoMudar = vi.fn(), aoRecusar = vi.fn();
+      api.mockImplementation(async (caminho: string, opts?: RequestInit) => {
+        if (s.fora) throw QUEDA;
+        if (caminho.endsWith("/previa")) return { ...PREVIA, entradas: USADAS };
+        if (opts?.method === "POST") { s.pedidos += 1; aoGerar(s); }
+        return { regra: REGRA, espelhos: s.espelhos };
+      });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} aoRecusar={aoRecusar} medicao={MEDICAO} />);
+      await abrirFormulario();
+      preencher("10", "2026-05");
+      fireEvent.change(screen.getByLabelText("Valor da medição"), { target: { value: "600.000,01" } });
+      fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+      const gerar = await screen.findByRole("button", { name: "Gerar espelho" });
+      await act(async () => { fireEvent.click(gerar); });
+      return { s, aoMudar, aoRecusar };
+    }
+    const NOVO = { ...ESPELHO, competencia: "2026-05", entradas: USADAS };
+
+    it("o servidor diz na hora que ele foi gerado; com o servidor fora, quando ele volta", async () => {
+      for (const fora of [false, true]) {
+        const { s, aoMudar } = await gerarCom(x => { x.espelhos = [NOVO]; x.fora = fora; throw QUEDA; });
+        if (fora) {
+          expect(screen.getByRole("alert").textContent).toBe("Não foi possível confirmar se o espelho nº 10 foi gerado. Sem conexão com o servidor.");
+          expect(aoMudar).not.toHaveBeenCalled();
+          s.fora = false;
+          await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+        }
+        expect(await screen.findByText("Espelho nº 10 gerado.")).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Gerar espelho" })).toBeNull();
+        expect([s.pedidos, aoMudar.mock.calls.length]).toEqual([1, 1]);
+        cleanup();
+      }
+    });
+
+    it("a recusa do pedido repetido, com o espelho já gerado por este clique: ele foi gerado, e nada é recusado", async () => {
+      const { aoRecusar } = await gerarCom(x => { x.espelhos = [NOVO];
+        throw new ApiErro(409, "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27.", { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 }); });
+      expect(await screen.findByText("Espelho nº 10 gerado.")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(aoRecusar).not.toHaveBeenCalled();
+    });
+
+    it("o do colega, com outros valores, não passa por este: a recusa fica, com o digitado", async () => {
+      const { aoRecusar } = await gerarCom(x => { x.espelhos = [{ ...NOVO, entradas: { medicao: 55000003, reajuste: 0 } }];
+        throw new ApiErro(409, "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27.", { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 }); });
+      expect((await screen.findByRole("alert")).textContent).toContain("O espelho não foi gerado");
+      expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("600.000,01");
+      expect(aoRecusar).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("versão já enviada: reenvio só com a confirmação marcada (S8)", async () => {
     const enviado = { ...ESPELHO, envio: { id: 9, remetente: "eng@exemplo.com.br", para: ["fat@exemplo.com.br"], copia: [], assunto: "A",
       enviado_em: "2026-10-10 13:00:00" } };
@@ -694,6 +754,51 @@ describe("Espelho", () => {
     fireEvent.click(janela.getByRole("button", { name: "Concluir registro" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());     // concluido: a janela nao tem mais o que enviar
     expect(await screen.findByText("Registro concluído.")).toBeTruthy();
+  });
+
+  // sem resposta, a janela segue perguntando se o e-mail saiu; resolvido por outro caminho, a pergunta dizia o fim de novo, ou mandava enviar outra vez
+  it.each(["concluído no aviso do passo", "concluído na janela do envio", "registrado por fora"])("o envio sem resposta, %s: ninguém mais pergunta por ele", async caso => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const QUEDA = new ApiErro(0, "Sem conexão com o servidor."), fora = caso === "registrado por fora";
+      let atual: object = ESPELHO, envios = 0;
+      api.mockImplementation(async (caminho: string) => {
+        if (caminho === "/api/contratos/1/espelho") return { regra: REGRA, espelhos: [atual] };
+        if (caminho === "/api/espelhos/7/envio") return { para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF", corpo: "Bom dia.", anexos: [], total: 0, limite: 1, avisos: [] };
+        if (caminho === "/api/espelhos/7/enviar") {
+          if (++envios > 1) throw new ApiErro(409, SAIU, { mensagem: SAIU, codigo: "ENVIO_RESERVADO", ja_saiu: true });
+          atual = retido(fora ? null : SAIU);
+          throw QUEDA;
+        }
+        if (caminho === "/api/envios/liberar") {
+          atual = { ...ESPELHO, envio: { id: 90, remetente: "eng@exemplo.com.br", para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF", enviado_em: "2026-11-12 14:05:00" } };
+          return { ok: true, concluido: "Registro concluído." };
+        }
+        if (caminho.endsWith("/envio-externo")) { atual = { ...ESPELHO, envio_externo: { enviado_em: "2026-11-12", observacao: null } }; return { desfaz: false, envio_auditoria_id: 5 }; }
+        return [];
+      });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+      const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+      fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+      await act(() => vi.advanceTimersByTimeAsync(fora ? 121_000 : 3000));
+      expect(janela.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      if (caso === "concluído na janela do envio") {
+        // o segundo clique pergunta antes de mandar: o servidor diz que ficou retido, e a janela oferece concluir ali mesmo
+        fireEvent.change(janela.getByLabelText(/Assunto/), { target: { value: "Emissão NF, 2ª via" } });
+        fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+        fireEvent.click(await janela.findByRole("button", { name: "Concluir registro" }));
+      } else {
+        fireEvent.click(janela.getByRole("button", { name: "Descartar" }));
+        fireEvent.click(await screen.findByRole("button", { name: fora ? "Registrar envio externo" : "Concluir registro" }));
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: fora ? "Registrar" : "Concluir registro" }));
+      }
+      expect(await screen.findByText(fora ? "Envio registrado." : "Registro concluído.")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("E-mail enviado ao faturamento.")).toBeNull();
+      expect(screen.queryByText(/Não foi possível enviar o espelho/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("a recusa do envio nasce no fim da janela, embaixo do e-mail: vem para a vista, com o que resolve o envio retido", async () => {
@@ -1117,6 +1222,34 @@ describe("Espelho: o envio externo", () => {
       expect([servidor.pedidos, aoMudar.mock.calls.length]).toEqual([1, 1]);
     });
 
+    // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+    it("o servidor volta e o envio ao faturamento ficou retido: o aviso dele aparece no passo sozinho", async () => {
+      const reserva = { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null };
+      const servidor = comQueda(() => (servidor.pedidos ? { reserva } : {}), () => {});
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+      await segundo(6);
+      expect(screen.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      expect(screen.queryByText("Envio iniciado e não concluído por Engenharia.")).toBeNull();
+      servidor.volta();
+      await segundo(2);
+      expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    });
+
+    it("o registro que encerra o envio retido não se desfaz, também quando a resposta que o diria se perdeu", async () => {
+      const reserva = { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null };
+      let gravado: Record<string, string> | null = null;
+      const servidor = comQueda(() => (gravado ? { envio_externo: { observacao: null, ...gravado } } : { reserva }), (_c, corpo) => { gravado = corpo; });
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+      fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+      await screen.findByRole("alert");
+      servidor.volta();
+      await segundo();
+      expect(within(screen.getByText("Envio registrado.").closest<HTMLElement>(".k-toast")!).queryByRole("button", { name: "Desfazer" })).toBeNull();
+    });
+
     it("a data corrigida antes de ele voltar vai de verdade; recusada, a janela não a confirma", async () => {
       let gravado: Record<string, string> | null = null;
       const servidor = comQueda(() => ({ envio_externo: gravado && { observacao: null, ...gravado } }), (_c, corpo) => {
@@ -1444,6 +1577,19 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     expect((await screen.findByText("Arquivo do espelho trocado.")).closest(".k-toast")!.textContent).toContain("certo.pdf no lugar de espelho.pdf.");
     expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/1/espelho-fora/arquivo");
     expect((apiForm.mock.lastCall![1].get("arquivo") as File).name).toBe("certo.pdf");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a troca cuja resposta se perdeu: tentar de novo diz que trocou, e não que o arquivo já era esse", async () => {
+    const aoMudar = registrado({});
+    await screen.findByRole("button", { name: "Trocar o arquivo" });
+    apiForm.mockImplementation(async (_url: string, _fd: FormData, andar: (p: { enviados: number; total: number }) => void) => {
+      andar({ enviados: 4, total: 4 });
+      throw new ApiErro(0, "Sem conexão com o servidor.");
+    });
+    escolher("certo.pdf");
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }).then(b => { apiForm.mockResolvedValue({ repetido: true }); return b; }));
+    expect((await screen.findByText("Arquivo do espelho trocado.")).closest(".k-toast")!.textContent).toContain("certo.pdf no lugar de espelho.pdf.");
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 

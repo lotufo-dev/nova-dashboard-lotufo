@@ -5,7 +5,7 @@ import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioD
 import { useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
-import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, fmtQuantidade, fmtTamanho } from "./formato";
@@ -329,7 +329,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           aoComplemento={editavel && s.complemento?.disponivel ? () => setPainel("complemento") : undefined} />
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
-            recusado={reserva} aoReserva={setReserva} aoReler={() => void carregar(true)} aoResolver={resolvidoNaJanela} sinal={duvida.sinal}
+            recusado={reserva} aoReserva={setReserva} aoReler={() => void carregar(true)} aoResolver={resolvidoNaJanela} duvida={duvida}
             aoEnviado={(_, para, naConversa, aberta) => {
               if (aberta) setPainel(null);
               setRecusa("");
@@ -405,7 +405,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoSistema={() => setPainel("sistema")}
               aoReserva={r => setReserva(r)} aoRecusar={recusado}
               aoRegistrar={(prazo, { envio_auditoria_id: envioId, desfaz, versao_por_enviar: porEnviar }) => {
-                setRecusa("");
+                setRecusa(""); duvida.resolvida();
                 mostrar({ titulo: porEnviar ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
                   texto: porEnviar ? `A ${rotuloVersao(porEnviar)} entrou enquanto esta página estava aberta e ainda precisa ser enviada.` : undefined,
                   ...(desfaz === false ? {} : desfazerAte(prazo, () => void desfazer(vigente.versao, prazo, envioId))) });
@@ -422,7 +422,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
-          recusado={reserva} aoReserva={setReserva} aoReler={() => void carregar(true)} aoResolver={resolvidoNaJanela} sinal={duvida.sinal}
+          recusado={reserva} aoReserva={setReserva} aoReler={() => void carregar(true)} aoResolver={resolvidoNaJanela} duvida={duvida}
           aoEnviado={(oficio, para, naConversa, aberta) => {
             if (aberta) setPainel(null);
             setRecusa("");
@@ -1078,7 +1078,7 @@ const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "
  *  "Confirmar e enviar" manda a lista confirmada junto. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
  *  previa abre de novo. O envio retido aparece junto da recusa e se resolve daqui (`aoResolver`), ou no passo. Fechada com o
  *  e-mail saindo, o fim vai na mensagem; a conexao que cai no meio nao diz que ele nao saiu: quem diz e' o servidor (`situacao`). */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, recusado, aoFechar, aoEnviado, aoReserva, aoReler, aoResolver, sinal }: {
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, recusado, aoFechar, aoEnviado, aoReserva, aoReler, aoResolver, duvida }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
   /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
   cartas?: EstadoCartas | null;
@@ -1087,10 +1087,10 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   /** o detalhe do 409 (`aoReserva`), que diz a partir de que horas o envio retido se libera */
   recusado: Reserva | null;
   /** `aoReler`: depois do erro que pode ter deixado o envio retido, o passo se le de novo: o e-mail que saiu sem o registro
-   *  final, ou que nao se sabe se saiu, aparece com o aviso do envio retido. `sinal`: o de quem o resolve ali (`useDuvidaDoEmail`). */
+   *  final, ou que nao se sabe se saiu, aparece com o aviso do envio retido, e quem o resolve ali encerra a `duvida` daqui. */
   aoEnviado: (oficio: string, para: string[], naConversa: boolean | null | undefined, aberta: boolean) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
   aoResolver: (concluido?: string) => void;
-  sinal: () => AbortSignal;
+  duvida: DuvidaDoEmail;
 }) {
   const id = useId();
   const conferir = usePedidoConferido();
@@ -1168,8 +1168,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       // envio recusa
       pendencias_previa: previa.pendencias.map(p => p.mensagem) });
     try {
-      await conferir<{ na_conversa?: boolean | null }>(() => mandarEmail(() => api(base, { method: "POST", body: leva }), situacao), () => emailSaiu(situacao), {
-        leva, lugar: miolo.current, desistiu: sinal(), dizer: setRecusa,
+      await conferir<{ na_conversa?: boolean | null }>(() => mandarEmail(() => api(base, { method: "POST", body: leva }), situacao), duvida.saiu(situacao, aoReler), {
+        leva, lugar: miolo.current, desistiu: duvida.sinal(), dizer: setRecusa,
         feito: (r, aberta) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, r.na_conversa, aberta); },
         recado: () => e => envioNaoConfirmado(e, complemento ? "o complemento" : "a planilha", `${obra}, ${titulo}`),
       });
@@ -1178,7 +1178,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       setEnviando(false);
       setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
-      if (podeTerFicadoRetido(e) || semResposta(e)) aoReler();
+      if (podeTerFicadoRetido(e)) aoReler();
       // os anexos mudaram desde a previa: ela abre de novo, com o que vai agora
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         aoReler();

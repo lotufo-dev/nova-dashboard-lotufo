@@ -17,6 +17,7 @@ paths:
   - "backend/app/respostas_orgao.py"
   - "backend/app/resposta_pedido.py"
   - "frontend/src/destinatarios.ts"
+  - "frontend/src/emailAoOrgao.ts"
   - "frontend/src/EmailEnvio.tsx"
   - "frontend/src/ComporEmail.tsx"
   - "frontend/src/EnviarNota.tsx"
@@ -53,6 +54,9 @@ paths:
   O que a pessoa escreveu fica: a releitura que falha avisa em cima do que já está na tela, sem trocá-lo pela falha.
   A mensagem que manda não repetir nasce na parte visível, perto do Enviar (`useNaVista`), e na janela da planilha, da
   revisão e do complemento o envio retido se resolve dali, sem fechar o e-mail.
+  Sem a resposta do envio, quem diz se o e-mail saiu é o servidor: a tela pergunta até saber (`mandarEmail`, `useDuvidaDoEmail`),
+  mostra o aviso do envio retido quando é o caso, e para quando a pessoa resolve o envio por outro caminho, para não dizer o fim
+  de novo nem mandar repetir.
   Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
   Reenviar exige intenção explícita.
 - **Espelho com o aprovado de antes.** O aprovado que mudou depois do espelho segura o envio ao faturamento (409
@@ -79,7 +83,8 @@ paths:
 - **Ofício** (`pleitos.py`, `FluxoOficio.tsx`): sai igual à prévia. O envio leva os anexos (nome, tamanho e conteúdo) e as
   pendências que a pessoa viu, e o servidor recusa se algum mudou, antes e depois da reserva; a prévia aberta se atualiza
   no lugar, com o e-mail escrito, e pede a justificativa outra vez. Montar e corrigir dizem a carta montada e a assinada que
-  a página mostrava: com outra no servidor, 409 com quem mudou e quando.
+  a página mostrava: com outra no servidor, 409 com quem mudou e quando. A que esta tela gravou sem receber a resposta não é
+  de outra pessoa: a tela a reconhece pelo texto (ou pelos dados do pedido), e a segunda tentativa entra por cima só dela.
 - **O anexo se abre antes de entrar** (`arquivos.anexo_que_abre`): o PDF, a planilha ou o zip que não abre é recusado com o
   nome do arquivo. O PDF que só passa dos tetos da leitura abriu, e segue.
 - **O envio confere o que a tela mostrou**: anexos, certidões, links, pendências e quem a prévia sugeriu no Para e no Cc

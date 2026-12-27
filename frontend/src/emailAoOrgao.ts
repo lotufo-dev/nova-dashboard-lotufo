@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ApiErro, comPontoFinal, mensagemDeErro, semResposta } from "./api";
 import type { Mensagem } from "./mensagemFlutuante";
+import type { Entrou } from "./pedidoConferido";
 import { fmtHora } from "./tempo";
 
 // O fim dos e-mails ao orgao (a nota, o oficio, a planilha, o complemento e a resposta ao pedido): o que saiu, para quem e
@@ -55,19 +56,33 @@ export async function mandarEmail<T extends object>(pedir: () => Promise<T>, ler
   }
 }
 
-/** A pergunta que segue atras do e-mail sem resposta para quando a pessoa resolve o envio retido: quem conferiu os Enviados ja' sabe se
- *  ele saiu. `sinal`, na hora do clique, vai no `desistiu` do `conferir`. */
-export function useDuvidaDoEmail(): { sinal: () => AbortSignal; resolvida: () => void } {
-  const [duvida] = useState(() => {
+/** A pergunta que segue atras do e-mail sem resposta, quando a espera acaba. */
+export type DuvidaDoEmail = {
+  /** O `entrou` do `conferir`: o e-mail saindo ou retido nao e' resposta, e a pergunta continua. `aoReter`: a tela se le de novo, uma vez,
+   *  porque e' a leitura que traz o aviso do envio retido, com o que o resolve; o servidor pode so' voltar bem depois do clique. */
+  saiu: (ler: () => Promise<SituacaoDoEmail>, aoReter: () => unknown) => Entrou<object>;
+  /** Vai no `desistiu` do `conferir`, na hora do clique. */
+  sinal: () => AbortSignal;
+  /** Quem resolve o envio por outro caminho (libera, conclui, registra por fora) ja' sabe se ele saiu: ninguem pergunta mais. */
+  resolvida: () => void;
+};
+export function useDuvidaDoEmail(): DuvidaDoEmail {
+  const [duvida] = useState((): DuvidaDoEmail => {
     let atual = new AbortController();
-    return { sinal: () => atual.signal, resolvida: () => { atual.abort(); atual = new AbortController(); } };
+    return {
+      sinal: () => atual.signal,
+      resolvida: () => { atual.abort(); atual = new AbortController(); },
+      saiu: (ler, aoReter) => {
+        let releu = false;
+        return async () => {
+          const situacao = await ler();
+          if (situacao === "saiu") return {};
+          if (situacao === "nao") return null;
+          if (!releu) { releu = true; void aoReter(); }
+          throw new ApiErro(0, PODE_TER_SAIDO);
+        };
+      },
+    };
   });
   return duvida;
-}
-
-/** A mesma pergunta para `usePedidoConferido`, que continua quando a espera acaba: o e-mail saindo ou retido nao e' resposta. */
-export async function emailSaiu(ler: () => Promise<SituacaoDoEmail>): Promise<object | null> {
-  const situacao = await ler();
-  if (situacao === "saindo" || situacao === "retido") throw new ApiErro(0, PODE_TER_SAIDO);
-  return situacao === "saiu" ? {} : null;
 }
