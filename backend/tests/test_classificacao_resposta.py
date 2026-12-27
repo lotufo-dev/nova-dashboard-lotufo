@@ -243,6 +243,7 @@ def test_mensagem_da_consorciada_em_copia_nao_e_o_orgao_respondendo(api, tmp_pat
     (dela,) = cl.post("/api/correio/respostas/ler").json()["novas"]
     (i,) = [x for x in cl.get("/api/sino").json()["itens"] if x["tipo"] == "resposta"]
     assert (i["titulo"], i["grupo"]) == ("Fiscal do contrato escreveu na conversa com o órgão", "terceiro")
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": i["ate"], "grupo": "terceiro"}).json() == {"marcadas": 1}
     m = na_pagina()
     assert (m["orgao_respondeu_em"], na_fila()["orgao_respondeu_em"]) == (None, None)
     assert m["terceiro_escreveu"] == {"quem": "Fiscal do contrato", "em": "2026-11-10T14:00:00Z"}
