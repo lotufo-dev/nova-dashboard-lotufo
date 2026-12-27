@@ -39,6 +39,18 @@ def test_le_nota_3105_cultural_mtpar():
     assert n["avisos"] == []
 
 
+@pytest.mark.parametrize("nome", ["3101-regiao-oeste.txt", "3102-integra-vg.txt", "3103-leblon.txt",
+                                  "3104-regiao-oeste-reaj.txt", "3105-cultural-mtpar.txt"])
+def test_totais_de_cuiaba_independem_da_quebra_de_linha(nome):
+    """O extrator pode juntar a linha dos rotulos com a dos valores (celulas desalinhadas): retencao, CBS, IBS e liquido
+    sumiam sem aviso, e a conferencia "bruto menos retencao" deixava de rodar."""
+    texto = _txt(nome)
+    junto = re.sub(r"(Total de Retenção[^\n]*IBS/CBS) *\n", r"\1 ", texto)
+    assert junto != texto
+    certa = leitura_nfse.ler(texto)
+    assert certa["liquido_centavos"] and leitura_nfse.ler(junto) == certa
+
+
 def test_le_nota_de_varzea_grande_pelo_portal_de_cuiaba():
     n = leitura_nfse.ler(_txt("3102-integra-vg.txt"))
     assert n["ok"] and n["municipio"] == "Várzea Grande"
