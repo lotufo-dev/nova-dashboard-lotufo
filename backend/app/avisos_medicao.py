@@ -181,8 +181,7 @@ def fora_de_ordem(conn, m: dict) -> dict | None:
     ant = _anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
     if not inicio or ant is None:
         return None
-    ant_id = ant["id"]      # #959: o reajuste de mesmo nº pode ter outra competencia; o id e' o da anterior achada
-    _, fim_ant = _periodo(conn, {"id": ant_id, "periodo_inicio": ant["periodo_inicio"], "periodo_fim": ant["periodo_fim"]})
+    fim_ant = ant["periodo_fim"]
     if not fim_ant:
         return None         # anterior sem periodo registrado (historico): nao ha' com o que comparar
     try:

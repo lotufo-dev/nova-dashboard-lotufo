@@ -62,12 +62,17 @@ def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int, competenc
 
 
 def _anterior(conn, contrato_id: int, tipo: str, numero: int):
-    """A medicao imediatamente anterior (maior numero abaixo deste), fora prevista, cancelada e desistida."""
-    return conn.execute(
+    """A medicao imediatamente anterior (maior numero abaixo deste), fora prevista, cancelada e desistida, com o periodo
+    de agora (`periodos`: a revisao depois do envio so' o corrige na versao da planilha)."""
+    r = conn.execute(
         "SELECT id, numero, competencia, periodo_inicio, periodo_fim, valor_protocolado_centavos "
         "FROM medicoes WHERE contrato_id=? AND tipo=? "
         f"AND numero<? AND estado NOT IN ({','.join('?' * len(FORA_DO_ACUMULADO))}) ORDER BY numero DESC LIMIT 1",
         (contrato_id, tipo, numero, *FORA_DO_ACUMULADO)).fetchone()
+    if r is None:
+        return None
+    inicio, fim = periodos(conn, [r["id"]]).get(r["id"], (r["periodo_inicio"], r["periodo_fim"]))
+    return {**dict(r), "periodo_inicio": inicio, "periodo_fim": fim}
 
 
 def avisos(conn, contrato_id: int, tipo: str, numero: int, competencia: str, inicio: str) -> list[str]:
@@ -568,8 +573,9 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
 def periodos(conn, medicao_ids: list[int]) -> dict[int, tuple[str, str]]:
     """{medicao: (inicio, fim)}: o periodo da ultima versao da planilha dela (o da medicao congela no envio, e a revisao
     que o corrige so' o tem na versao); sem versao, o gravado na medicao. O reajuste que foi na planilha da principal nao
-    tem periodo proprio: e' o dela. Sem nenhum, a medicao fica de fora. O espelho e a carta da nota dizem este periodo:
-    a medicao pode cobrir mais de um mes."""
+    tem periodo proprio: e' o dela. O registrado depois (`registrar_reajuste_atrasado`) leva o da principal daquele dia, e
+    acompanha a revisao que a corrige; o periodo que a principal nunca teve e' do reajuste, e fica. Sem nenhum, a medicao
+    fica de fora. O espelho e a carta da nota dizem este periodo: a medicao pode cobrir mais de um mes."""
     out: dict[int, tuple[str, str]] = {}
     principal: dict[int, int] = {}
     for i in range(0, len(medicao_ids), 500):
@@ -582,10 +588,17 @@ def periodos(conn, medicao_ids: list[int]) -> dict[int, tuple[str, str]]:
                 out[r["id"]] = (r["p_ini"], r["p_fim"])
             elif r["periodo_inicio"] and r["periodo_fim"]:
                 out[r["id"]] = (r["periodo_inicio"], r["periodo_fim"])
-            elif r["tipo"] == "reajuste" and (par := medicoes.outra_metade(conn, r)) is not None:
+            if r["tipo"] == "reajuste" and (par := medicoes.outra_metade(conn, r)) is not None and (
+                    r["id"] not in out or _ja_foi_o_periodo(conn, par["id"], out[r["id"]])):
                 principal[r["id"]] = par["id"]
     das_principais = periodos(conn, sorted(set(principal.values()))) if principal else {}
     return out | {rid: das_principais[pid] for rid, pid in principal.items() if pid in das_principais}
+
+
+def _ja_foi_o_periodo(conn, medicao_id: int, periodo: tuple[str, str]) -> bool:
+    """Alguma versao da planilha da medicao teve este periodo."""
+    return conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? AND periodo_inicio=? AND periodo_fim=? LIMIT 1",
+                        (medicao_id, *periodo)).fetchone() is not None
 
 
 def _periodo_da_principal(conn, p: dict) -> tuple[str, str]:
