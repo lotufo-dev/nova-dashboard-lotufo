@@ -493,6 +493,23 @@ def test_o_pdf_certo_nao_sai_do_envio_com_o_lancamento_que_teve_o_numero_dele(co
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(8, "confirmada", True)], [(9, "confirmada", True)])
 
 
+def test_desligada_a_nota_que_pegou_o_pdf_da_vizinha_o_pdf_segue_no_envio_da_vizinha(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """O aviso manda o dono desligar da 28a a 3106, que e' da 27a. O PDF preso a ela e' o da 3107, a nota certa da 28a: ele
+    nao sai do envio junto com a que foi desligada."""
+    mid, _ = obra_propria
+    v2 = 43210987
+    outra = _refeita(conn, valor=v2)
+    _anexar(conn, mid, _texto, 3106); _anexar(conn, outra, _texto, 3107)
+    certas = [_lancar(7, 3106, VALOR), _lancar(8, 3107, v2)]
+    for lancadas in ([_lancar(7, 3107, VALOR)], certas):
+        _rodada(conn, tmp_path, lancadas, [])
+    assert "a correção de cadastro do dono a desliga de lá" in _avisos(conn, mid)[0]
+    _desligar(conn, outra, 3106)
+    _rodada(conn, tmp_path, certas, [])
+    assert [i for i, _ in _de(conn, outra)] == [8] and _vao(conn, outra) == ["NFS 3107.pdf"]
+    assert _vao(conn, mid) == ["NFS 3106.pdf"]
+
+
 def _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, valor_da_outra):
     """A 27a com o PDF da 3106 e a 28a com o da 3107, as duas ja' enviadas ao orgao."""
     outra = _refeita(conn, valor=valor_da_outra)
