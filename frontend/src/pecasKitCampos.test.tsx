@@ -1,7 +1,7 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Campo, Escolha, Filtros, Janela, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar } from "./pecasKit";
 
@@ -286,6 +286,42 @@ describe("o painel do Filtrar na beira da tela", () => {
   });
   it("no celular, a folha presa ao pé da tela fica como está", () => {
     expect(aberto(50, "fixed")).toEqual(["", ""]);
+  });
+});
+
+describe("marcar uma opção muda o lugar do gatilho", () => {
+  // o gatilho estava em 400 (a lista cabe); com a marca, o texto dele muda, ele cai de linha e vai para `depois`
+  const marcar = (peca: (marcados: string[], aoMudar: (v: string[]) => void) => ReactElement, raiz: string, solta: string, offsetLeft: number, depois: number) => {
+    let left = 400;
+    function Tela() {
+      const [marcados, setMarcados] = useState<string[]>([]);
+      return peca(marcados, v => { left = v.length ? depois : 400; setMarcados(v); });
+    }
+    const { container } = render(<Tela />);
+    vi.spyOn(container.querySelector(raiz)!, "getBoundingClientRect").mockImplementation(() => ({ left, right: left + 100, width: 100 }) as DOMRect);
+    const lista = container.querySelector<HTMLElement>(solta)!;
+    vi.spyOn(lista, "offsetWidth", "get").mockReturnValue(288);
+    vi.spyOn(lista, "offsetLeft", "get").mockReturnValue(offsetLeft);
+    fireEvent.click(container.querySelector(`${raiz} button`)!);
+    const onde = [lista.style.left];
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rodovia/ }));
+    onde.push(lista.style.left);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rodovia/ }));
+    onde.push(lista.style.left);
+    cleanup();
+    return onde;
+  };
+  const filtros = (marcados: string[], aoMudar: (v: string[]) => void) =>
+    <Filtros aoLimpar={() => {}} grupos={[{ titulo: "Tipo", marcados, aoMudar, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} />;
+  const seletor = (marcados: string[], aoMudar: (v: string[]) => void) =>
+    <Seletor rotulo="Competência" multiplo opcoes={[{ valor: "r", texto: "Rodovia" }]} valor={marcados} aoMudar={v => aoMudar(v as string[])} />;
+
+  it("o painel do Filtrar é preso de novo na tela, ao marcar e ao desmarcar", () => {
+    expect(marcar(filtros, ".k-filtros", ".k-filtros__painel", -188, 82)).toEqual(["", "-70px", ""]);
+  });
+  it("a lista do Seletor também, na beira direita", () => {
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    expect(marcar(seletor, ".k-seletor", ".k-lista-solta", 0, vw - 140)).toEqual(["", `${-12 - 288 + 140}px`, ""]);
   });
 });
 

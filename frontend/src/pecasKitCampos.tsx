@@ -167,7 +167,8 @@ export const dentroDosLimites = (esquerda: number, largo: number, b: { left: num
   Math.max(b.left + BEIRA, Math.min(esquerda, b.right - BEIRA - largo));
 
 /** A lista ou o painel `solta` abre do lado que a folha manda, a partir da `raiz`; se passar da beira da tela (o gatilho
- *  perto dela, o celular, o zoom), e' preso dentro. A folha presa ao pe' da tela (position: fixed) fica como esta'. */
+ *  perto dela, o celular, o zoom), e' preso dentro. Aberta, mede de novo a cada desenho: marcar uma opcao muda o texto do
+ *  gatilho, e ele cresce ou cai de linha. A folha presa ao pe' da tela (position: fixed) fica como esta'. */
 export function usePresoNaTela(aberto: boolean, raiz: RefObject<HTMLElement>, solta: RefObject<HTMLElement>) {
   useLayoutEffect(() => {
     if (!aberto) return;
@@ -184,7 +185,7 @@ export function usePresoNaTela(aberto: boolean, raiz: RefObject<HTMLElement>, so
     prender();
     window.addEventListener("resize", prender);
     return () => window.removeEventListener("resize", prender);
-  }, [aberto, raiz, solta]);
+  });
 }
 
 /** Abre, fecha no clique fora e no Esc (que devolve o foco ao gatilho). */
