@@ -1817,6 +1817,19 @@ def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam
     assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
 
 
+def test_termo_com_numero_que_corrige_um_sem_numero_de_outra_data_pede_o_numero_do_antigo(tmp_path):
+    tres = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-07-10", "nova_execucao_fim": "2027-03-30"}
+    quatro = {**tres, "chave": "ta-04", "data": "2026-09-15", "numero": "TA 4", "corrige": "ta-03", "nova_execucao_fim": "2027-05-30"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert avisos(tres, quatro) == [
+        "MT-402: ta-04 corrige ta-03, que está sem número e tem outra data de assinatura: contam como dois termos. Escreva no "
+        "arquivo o número de ta-03, mesmo já aplicado; se os dois são o mesmo termo, é o número de ta-04"]
+    # com a mesma data e' o numero que faltava; com o numero escrito no antigo, sao dois termos
+    assert avisos(tres, {**quatro, "data": tres["data"]}) == avisos({**tres, "numero": "TA 3"}, quatro) == []
+
+
 def test_dois_lancamentos_do_mesmo_termo_com_naturezas_diferentes_e_prazo_avisam_para_usar_corrige(tmp_path):
     ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
           "natureza": "reajuste", "nova_execucao_fim": "2027-06-30"}

@@ -968,6 +968,7 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
                       f"contrato. Se {x} é o mesmo termo com a natureza certa, repita o número de {y}")
     avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_diferentes(aditivos, sai)]
     avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_de_outro_termo(aditivos, sai)]
+    avisos += [f"{c['nome_curto']}: {texto}" for texto in correcao_aditivo.sem_numero_e_outra_data(aditivos)]
     correcoes = {a["chave_cadastro"] for a in aditivos if a["corrige_chave"]}
     for chaves in correcao_aditivo.repetidos_que_somam(aditivos, sai):
         avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} " + (

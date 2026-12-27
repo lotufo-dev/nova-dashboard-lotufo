@@ -72,11 +72,13 @@ def _relancados(linhas: list[dict], acima: list[list[int]]) -> list[list[int]]:
         for k in acima[i]:
             if mesmo_termo(x, linhas[k]):
                 _junta(grupo, i, k)
-    # o termo lancado sem numero e corrigido com o numero que faltava: e' o mesmo, se nenhum outro numero ja' e' dele (o
-    # termo seguinte, com numero proprio, que retifica o acerto sem numero de outro continua a' parte)
+    # o termo lancado sem numero e corrigido com o numero que faltava: e' o mesmo, se a data de assinatura se repete e
+    # nenhum outro numero ja' e' dele. O termo seguinte, com numero e data proprios, que retifica o sem numero continua a'
+    # parte (`sem_numero_e_outra_data` avisa)
     for i, x in enumerate(linhas):
         numero, k = _numero(x), next(iter(acima[i]), None)
         if (numero and k is not None and not _numero(linhas[k]) and mesma_forma(x, linhas[k])
+                and x["data_assinatura"] == linhas[k]["data_assinatura"]
                 and {_numero(linhas[j]) for j in grupo[k]} <= {"", numero}):
             _junta(grupo, i, k)
             if i > k:
@@ -224,6 +226,23 @@ def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str]
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
                                 "termo traz (valor e prazos)" + sem_numero))
+    return out
+
+
+def sem_numero_e_outra_data(linhas: list[dict]) -> list[str]:
+    """O aviso do termo com numero que corrige um sem numero, de outra data de assinatura: contam como dois, e so' o numero
+    do antigo diz se sao."""
+    acima, out = _acima(linhas), []
+    grupo = _relancados(linhas, acima)
+    for i, x in enumerate(linhas):
+        k = next(iter(acima[i]), None)
+        if (k is None or not _numero(x) or any(_numero(linhas[j]) for j in grupo[k]) or not mesma_forma(x, linhas[k])
+                or not x["data_assinatura"] or not linhas[k]["data_assinatura"]):
+            continue
+        este, antigo = x["chave_cadastro"], linhas[k]["chave_cadastro"]
+        out.append(f"{este} corrige {antigo}, que está sem número e tem outra data de assinatura: contam como dois termos. "
+                   f"Escreva no arquivo o número de {antigo}, mesmo já aplicado; se os dois são o mesmo termo, é o número "
+                   f"de {este}")
     return out
 
 

@@ -3414,6 +3414,30 @@ def test_termo_seguinte_com_numero_nao_vira_o_acerto_sem_numero_que_ele_retifica
     assert [t["numero"] for t in contratos_mod.termos_que_valem(conn, 1)] == [f"019/2024/01/0{n}" for n in (3, 4, 5, 6)]
 
 
+def test_termo_seguinte_com_numero_nao_engole_o_termo_sem_numero_que_ele_retifica(conn):
+    """O 3º entrou sem numero e o 4º, assinado depois, retifica o 3º: a carta cita os dois, cada um com a data dele, e o
+    pedido de prazo que o 4º atendeu continua atendido. Escrever o numero no 3º, ja' aplicado, acerta a carta."""
+    import datetime
+    from app import prazos
+    tres, quatro = {**TA_3, "numero": None}, {**TA_4, "corrige": "ta-3"}
+    pedido = {"pleitos_anteriores": [_pedido("prazo", "2026-08-20")]}
+    carta_4 = "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da execução em 30/05/2027."
+    cadastro_aplicar.aplicar(conn, 1, _inst([tres, quatro], **pedido))
+    assert _carta(conn) == [CARTA_3.replace("3º", "1º").replace("019/2024/01/03", "s/n"), carta_4]
+    assert prazos.situacao(conn, 1, datetime.date(2026, 12, 26))["pedido"] is None
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, quatro], **pedido))
+    assert _carta(conn) == [CARTA_3, carta_4]
+
+
+def test_termo_seguinte_entra_depois_do_acerto_sem_numero_do_anterior(conn):
+    tres = {**TA_3, "numero": None}
+    acerto = {**TA_4, "chave": "ta-3-a", "numero": None, "data": TA_3["data"], "nova_execucao_fim": "2027-04-30"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([tres, acerto]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([tres, acerto, TA_4]))
+    assert [t["data_assinatura"] for t in contratos_mod.termos_que_valem(conn, 1)] == ["2026-07-10", "2026-09-15"]
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-05-30"
+
+
 @pytest.mark.parametrize("numero", [None, "019/2024/01/03"])
 def test_apostilamento_que_retifica_um_aditivo_e_outro_documento(conn, numero):
     """Sem numero, ou com o numero igual (o orgao que conta os aditivos e os apostilamentos cada um a partir do 1)."""
