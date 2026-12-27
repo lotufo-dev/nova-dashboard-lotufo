@@ -56,6 +56,22 @@ def test_fluxo_previa_gerar_baixar_enviar(client_admin, ambiente_api):
     assert client_admin.get(f"/api/contratos/{cid}/espelho").json()["espelhos"][0]["envio"]["para"] == pe["para"]
 
 
+def test_a_leitura_do_espelho_traz_o_periodo_de_cada_medicao(client_admin, ambiente_api):
+    """O formulario abre com o periodo da medicao: o da planilha vigente, senao o gravado nela; sem ele, nada."""
+    cid = ambiente_api
+    conn = db.get_conn()
+    ids = [conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, periodo_inicio, periodo_fim) "
+                        "VALUES (?,?,'execucao',?,'prevista',?,?)", (cid, n, comp, ini, fim)).lastrowid
+           for n, comp, ini, fim in ((1, "2026-08", None, None), (2, "2026-10", "2026-09-01", "2026-10-31"),
+                                     (3, "2026-12", "2026-12-01", "2026-12-31"))]
+    conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+                 "acumulado_anterior_centavos, origem, motivo) VALUES (?,1,'2026-12-01','2026-12-31',100,0,'manual','revisado'), "
+                 "(?,2,'2026-11-01','2026-12-31',100,0,'manual','revisado')", (ids[2], ids[2]))
+    conn.commit(); conn.close()
+    assert client_admin.get(f"/api/contratos/{cid}/espelho").json()["periodos"] == {
+        str(ids[1]): ["2026-09-01", "2026-10-31"], str(ids[2]): ["2026-11-01", "2026-12-31"]}
+
+
 def test_valor_invalido_e_obra_inexistente(client_admin, ambiente_api):
     cid = ambiente_api
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa",

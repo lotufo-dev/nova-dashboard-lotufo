@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph
+from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, medicao_planilhas
 from app.api_auth import conexao
 from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, peca_validada
 from app.permissoes import exigir
@@ -70,7 +70,9 @@ def regra_e_espelhos(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=F
     r = espelhos.regra_do_contrato(conn, contrato_id)
     regra = None if r is None else {"situacao": r["situacao"], "entradas": r["regra"]["entradas"],
                                     "saidas": len(r["regra"]["saidas"])}
-    return {"regra": regra, "espelhos": espelhos.listar(conn, contrato_id)}
+    ids = [r[0] for r in conn.execute("SELECT id FROM medicoes WHERE contrato_id=?", (contrato_id,))]
+    # o periodo de cada medicao, com que o formulario do espelho abre
+    return {"regra": regra, "espelhos": espelhos.listar(conn, contrato_id), "periodos": medicao_planilhas.periodos(conn, ids)}
 
 
 @router.post("/api/contratos/{contrato_id}/espelho/previa")

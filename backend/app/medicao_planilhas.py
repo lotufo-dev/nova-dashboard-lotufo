@@ -565,18 +565,32 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
     return p, r, base, ciclo
 
 
+def periodos(conn, medicao_ids: list[int]) -> dict[int, tuple[str, str]]:
+    """{medicao: (inicio, fim)}: o periodo da ultima versao da planilha dela (o da medicao congela no envio, e a revisao
+    que o corrige so' o tem na versao); sem versao, o gravado na medicao. O reajuste que foi na planilha da principal nao
+    tem periodo proprio: e' o dela. Sem nenhum, a medicao fica de fora. O espelho e a carta da nota dizem este periodo:
+    a medicao pode cobrir mais de um mes."""
+    out: dict[int, tuple[str, str]] = {}
+    principal: dict[int, int] = {}
+    for i in range(0, len(medicao_ids), 500):
+        lote = medicao_ids[i:i + 500]
+        for r in conn.execute(
+                "SELECT m.*, p.periodo_inicio AS p_ini, p.periodo_fim AS p_fim "
+                "FROM medicoes m LEFT JOIN medicao_planilhas p ON p.medicao_id=m.id AND p.versao=(SELECT MAX(versao) "
+                f"FROM medicao_planilhas WHERE medicao_id=m.id) WHERE m.id IN ({','.join('?' * len(lote))})", lote):
+            if r["p_ini"] and r["p_fim"]:
+                out[r["id"]] = (r["p_ini"], r["p_fim"])
+            elif r["periodo_inicio"] and r["periodo_fim"]:
+                out[r["id"]] = (r["periodo_inicio"], r["periodo_fim"])
+            elif r["tipo"] == "reajuste" and (par := medicoes.outra_metade(conn, r)) is not None:
+                principal[r["id"]] = par["id"]
+    das_principais = periodos(conn, sorted(set(principal.values()))) if principal else {}
+    return out | {rid: das_principais[pid] for rid, pid in principal.items() if pid in das_principais}
+
+
 def _periodo_da_principal(conn, p: dict) -> tuple[str, str]:
-    """O da ultima versao da planilha da principal (o da medicao congela no envio, e a revisao que o corrige so' o tem na
-    versao); sem versao, o da medicao, ou o mes dela."""
-    v = conn.execute("SELECT periodo_inicio, periodo_fim FROM medicao_planilhas WHERE medicao_id=? "
-                     "ORDER BY versao DESC LIMIT 1", (p["id"],)).fetchone()
-    if v is not None and v["periodo_inicio"] and v["periodo_fim"]:
-        return v["periodo_inicio"], v["periodo_fim"]
-    if p["periodo_inicio"] and p["periodo_fim"]:
-        return p["periodo_inicio"], p["periodo_fim"]
-    from app import espelho
-    ini, fim = espelho.periodo_do_mes(p["competencia"])
-    return ini, fim
+    """O da principal (`periodos`), ou o mes dela."""
+    return periodos(conn, [p["id"]]).get(p["id"]) or espelho.periodo_do_mes(p["competencia"])
 
 
 def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados: dict, anexos: dict | None) -> dict:

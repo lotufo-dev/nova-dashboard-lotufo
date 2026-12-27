@@ -240,6 +240,34 @@ def test_gravar_bytes_regrava_arquivo_com_hash_que_nao_bate(ambiente):
     assert alvo.read_bytes() == b"conteudo bom"
 
 
+def _periodo_da_planilha(conn, mid, versao, inicio, fim):
+    conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+                 "acumulado_anterior_centavos, origem, motivo) VALUES (?,?,?,?,100,0,'manual','revisado')", (mid, versao, inicio, fim))
+
+
+def test_previa_avisa_quando_o_periodo_do_espelho_nao_e_o_da_medicao(ambiente):
+    """A medicao que cobre dois meses: o espelho so' do ultimo pediria a nota com o periodo errado."""
+    conn, u, cid = ambiente
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, periodo_inicio, periodo_fim) "
+                 "VALUES (?, 2, 'execucao', '2026-10', 'prevista', '2026-09-01', '2026-10-31')", (cid,))
+    mid = conn.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    aviso = ("O período do espelho (01/10/2026 a 31/10/2026) é diferente do período da medição "
+             "(01/09/2026 a 31/10/2026): confira")
+    assert aviso in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100})["avisos"]
+    dois = espelhos.validar_periodo("2026-10", "2026-09-01", "2026-10-31")
+    assert not any("período" in a for a in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100}, dois)["avisos"])
+    # a planilha vigente manda sobre o periodo gravado na medicao
+    _periodo_da_planilha(conn, mid, 1, "2026-09-01", "2026-10-31"); _periodo_da_planilha(conn, mid, 2, "2026-10-01", "2026-10-31")
+    assert not any("período" in a for a in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100})["avisos"])
+    assert any("período" in a for a in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100}, dois)["avisos"])
+
+
+def test_medicao_sem_periodo_gravado_nao_avisa(ambiente):
+    conn, u, cid = ambiente
+    espelhos.gerar(conn, u, cid, 1, "2026-08", {"medicao": 100}, periodo=("2026-07-01", "2026-08-31"))
+    assert not any("período" in a for a in espelhos.previa(conn, cid, 1, "2026-08", {"medicao": 100})["avisos"])
+
+
 def test_periodo_fora_do_mes_civil_vai_no_docx_e_fica_gravado(ambiente):
     # Terminais BRT 1a: 01/07 a 31/08/2026 na competencia 08; mes inteiro = NULL (nao grava o obvio)
     conn, u, cid = ambiente

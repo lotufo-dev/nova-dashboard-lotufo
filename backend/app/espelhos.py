@@ -318,6 +318,17 @@ def _recusar_envio_reservado(conn, contrato_id, numero, tipos, para: str = "gera
                      "Se o envio foi interrompido, confira a caixa de Enviados do Outlook e libere o envio.")
 
 
+def _aviso_do_periodo(conn, competencia: str, periodo: tuple[str, str] | None, medicao_ids: list[int]) -> str | None:
+    """O periodo do espelho vai na nota: diferente do da medicao (a que cobre dois meses, no espelho so' do ultimo), avisa
+    e segue. A medicao sem periodo gravado nao tem com que comparar."""
+    do_espelho = periodo or espelho.periodo_do_mes(competencia)
+    outro = next((p for p in medicao_planilhas.periodos(conn, medicao_ids).values() if p != do_espelho), None)
+    if outro is None:
+        return None
+    dizer = [f"{_data_br(ini)} a {_data_br(fim)}" for ini, fim in (do_espelho, outro)]
+    return f"O período do espelho ({dizer[0]}) é diferente do período da medição ({dizer[1]}): confira"
+
+
 def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict[str, int],
            periodo: tuple[str, str] | None = None) -> dict:
     """A previa nao recusa a falta do boletim: mostra (`sem_boletim` em cada medicao) para a tela pedir a
@@ -330,6 +341,8 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
     # #955 (P16): o digitado diferente do aprovado (senao do pedido) nao recusa; a diferenca aparece
     difere = espelho.diferencas(r["regra"], entradas, travados)
     avisos, meds = [], []
+    if aviso := _aviso_do_periodo(conn, competencia, periodo, [existentes[t]["id"] for t in por_tipo if t in existentes]):
+        avisos.append(aviso)
     for tipo, valor in por_tipo.items():
         ex = existentes.get(tipo)
         if ex and ex["estado"] not in (*medicoes.ESTADOS_ANTES_DO_ESPELHO, *medicoes.ESTADOS_ESPELHO):

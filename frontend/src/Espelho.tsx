@@ -117,6 +117,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
+  // o periodo da medicao desta pagina (a planilha vigente dela), que pode cobrir mais de um mes
+  const [periodoDaMedicao, setPeriodoDaMedicao] = useState<[string, string] | null>(null);
   const [passo, setPasso] = useState<Passo>({ tipo: "lista" });
   const [form, setForm] = useState<{ numero: string; competencia: string; entradas: Record<string, string>; motivo: string;
     periodoInicio: string; periodoFim: string }>(
@@ -142,11 +144,13 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
   const carregar = async () => {
     const g = geracao.current;
-    const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`);
+    const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[]; periodos?: Record<number, [string, string]> }>(`/api/contratos/${contratoId}/espelho`);
     if (g !== geracao.current) return;
-    setRegra(r.regra); setEspelhos(r.espelhos); setErroCarga("");
+    setRegra(r.regra); setEspelhos(r.espelhos); setPeriodoDaMedicao(r.periodos?.[medicao.id] ?? null); setErroCarga("");
     return r;
   };
+  /** O periodo com que o formulario abre: o da medicao, na competencia dela; sem ele (ou noutra competencia), o mes inteiro. */
+  const periodoDe = (competencia: string, daMedicao = periodoDaMedicao) => (daMedicao && competencia === inicial?.competencia ? daMedicao : mesCivil(competencia));
 
   useEffect(() => {
     geracao.current += 1;
@@ -158,7 +162,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         if (!abrirLogo || !podeEditar || r?.regra?.situacao !== "ativa" || g !== geracao.current) return;
         // medicao prevista (do cronograma): o formulario abre com o numero e a competencia dela
         if (inicial) {
-          const [pi, pf] = mesCivil(inicial.competencia);
+          const [pi, pf] = periodoDe(inicial.competencia, r.periodos?.[medicao.id] ?? null);
           const novo = { numero: String(inicial.numero), competencia: inicial.competencia, entradas: {}, motivo: "", periodoInicio: pi, periodoFim: pf };
           baseForm.current = JSON.stringify(novo);
           setForm(novo);
@@ -220,7 +224,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const abrirForm = (base?: EspelhoDetalhe) => {
     setRecusa("");
     const [pi, pf] = base?.periodo_inicio && base.periodo_fim ? [base.periodo_inicio, base.periodo_fim]
-      : mesCivil(base ? base.competencia : inicial?.competencia ?? "");
+      : periodoDe(base ? base.competencia : inicial?.competencia ?? "");
     const novo = { numero: base ? String(base.numero) : inicial ? String(inicial.numero) : "",
       competencia: base ? base.competencia : inicial?.competencia ?? "",
       entradas: Object.fromEntries(entradas.map(e => {
@@ -380,9 +384,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
             <Campo rotulo="Competência" id="esp-competencia" obrigatorio erro={erroCompetencia}>
               <CampoCompetencia id="esp-competencia" name="competencia" className="k-campo__entrada" value={form.competencia}
                 onChange={v => {
-                  // trocar a competencia volta o periodo ao mes inteiro dela: um periodo proprio da
-                  // competencia anterior nao pode seguir calado para a nova
-                  const [ni, nf] = mesCivil(v);
+                  // trocar a competencia volta o periodo ao dela: um periodo proprio da competencia anterior nao
+                  // pode seguir calado para a nova
+                  const [ni, nf] = periodoDe(v);
                   setForm({ ...form, competencia: v, periodoInicio: ni, periodoFim: nf });
                 }} />
             </Campo>

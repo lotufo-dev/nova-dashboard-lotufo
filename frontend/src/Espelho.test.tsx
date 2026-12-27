@@ -140,6 +140,42 @@ describe("Espelho", () => {
     expect(JSON.parse(api.mock.lastCall![1].body)).toMatchObject({ periodo_inicio: "2026-02-05", periodo_fim: "2026-02-28" });
   });
 
+  // a medicao que cobre dois meses: o espelho so' do ultimo pediria a nota com o periodo errado
+  const DOIS_MESES = { regra: REGRA, espelhos: [], periodos: { 1: ["2026-09-01", "2026-10-31"] } };
+  const periodoNaTela = () => ["Período de", "até"].map(r => (screen.getByLabelText(r) as HTMLInputElement).value);
+
+  it("abre com o período da medição, e o manda ao servidor", async () => {
+    api.mockResolvedValueOnce(DOIS_MESES).mockResolvedValueOnce(PREVIA);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} abrirForm inicial={{ numero: 2, competencia: "2026-10" }} />);
+    await screen.findByLabelText("Período de");
+    expect(periodoNaTela()).toEqual(["2026-09-01", "2026-10-31"]);
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(api.mock.lastCall![1].body)).toMatchObject({ periodo_inicio: "2026-09-01", periodo_fim: "2026-10-31" });
+  });
+
+  it("noutra competência o período é o mês dela, e volta ao da medição na competência da medição", async () => {
+    api.mockResolvedValueOnce(DOIS_MESES);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} abrirForm inicial={{ numero: 2, competencia: "2026-10" }} />);
+    fireEvent.change(await screen.findByLabelText(/Competência/), { target: { value: "2026-11" } });
+    expect(periodoNaTela()).toEqual(["2026-11-01", "2026-11-30"]);
+    fireEvent.change(screen.getByLabelText(/Competência/), { target: { value: "2026-10" } });
+    expect(periodoNaTela()).toEqual(["2026-09-01", "2026-10-31"]);
+  });
+
+  it("gerar novamente um espelho que saiu com o mês inteiro abre com o período da medição; o período próprio do espelho fica", async () => {
+    const inicial = { numero: 10, competencia: "2026-05" }, periodos = { 1: ["2026-04-01", "2026-05-31"] };
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [ESPELHO], periodos });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} inicial={inicial} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(periodoNaTela()).toEqual(["2026-04-01", "2026-05-31"]);
+    cleanup();
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [{ ...ESPELHO, periodo_inicio: "2026-04-10", periodo_fim: "2026-05-31" }], periodos });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} inicial={inicial} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(periodoNaTela()).toEqual(["2026-04-10", "2026-05-31"]);
+  });
+
   // issue #190: valor como em caixa registradora; o que vai ao servidor e' o mesmo texto de antes
   it("digitar 5000000 no valor mostra 50.000,00 e manda \"50.000,00\"; o campo vazio segue vazio (vale zero)", async () => {
     api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] });
