@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from "react";
-import { ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, comPontoFinal, mensagemDeErro, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
+import { ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
 import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } from "./mensagemFlutuante";
@@ -250,7 +250,7 @@ export const SEM_RESPOSTA_DO_ENVIO = "O arquivo foi enviado, mas a resposta do s
 export const SEM_RESPOSTA_DO_REGISTRO = "A resposta do servidor não chegou. Confira se o registro entrou antes de repetir.";
 
 /** O fim do envio, com a resposta na hora ou quando o servidor voltar (`usePedidoConferido`). `reenvia`: o servidor reconhece o arquivo
- *  que ja' tem, e perguntar por ele e' manda'-lo de novo, no lugar de `entrou`; a resposta passa por ela, e quem desiste no X para isso. */
+ *  que ja' tem, e perguntar por ele e' manda'-lo de novo, no lugar de `entrou`, quando ele chegou a subir inteiro; a resposta passa por ela, e quem desiste no X para isso. */
 export type FimDoEnvio<T> = Pick<FimDoPedido<T>, "feito" | "dizer" | "formulario"> & { reenvia?: (r: T) => T };
 
 export type EnvioDeArquivo = {
@@ -315,7 +315,9 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDe
       subiu = entregue(progresso);
       mudar(e => ({ ...e, progresso }));
     }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e; });
-    const envio = conferir(mandar, reenvia ? async () => reenvia(await mandar()) : entrou, {
+    // perguntar e' mandar de novo, e o que nem subiu inteiro nao deixou duvida: quem o manda outra vez e' a pessoa
+    const primeiro = () => (reenvia ? mandar().catch((e: unknown) => { throw !subiu && semResposta(e) ? new RecusaDaTela(mensagemDeErro(e)) : e; }) : mandar());
+    const envio = conferir(primeiro, reenvia ? async () => reenvia(await mandar()) : entrou, {
       ...fim, leva: dados, desistiu: reenvio?.signal,
       // fora de um formulario, outro arquivo na mesma rota e' outro envio, e nao a correcao do primeiro
       ato: fim.formulario ? caminho : `${caminho} ${conteudo(dados)}`,
@@ -476,6 +478,7 @@ export function useFilaDeEnvio<D = undefined>(o: {
   /** O servidor disse depois que este entrou: a tela trata a resposta dele como se tivesse chegado agora. */
   async function chegou({ arquivo, dados }: NaFila<D>, r: unknown) {
     guardar(sem(arquivo));
+    avisarQuemSaiu(null, () => ({ titulo: "Documento anexado.", texto: arquivo.name }));
     await agora.current.enviar({ ...agora.current.envio, enviar: async <T,>() => r as T }, arquivo, dados);
     await agora.current.aoAcabar({ entraram: [arquivo], restam: lista.current.length });
   }

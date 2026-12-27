@@ -999,6 +999,31 @@ describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", (
       expect(entrou).not.toHaveBeenCalled();
     });
 
+    it("o que nem chegou a subir inteiro não vai sozinho depois: não há dúvida a tirar, e quem manda é a pessoa", async () => {
+      render(<Tela><Notas reenvia /></Tela>);
+      soltar("a.pdf");
+      Subida.todas[0].subiu(1, MB);
+      await Subida.todas[0].cai();
+      expect(fichas()).toEqual(["a.pdfSem conexão com o servidor."]);
+      await passar(60_000);
+      expect(Subida.todas).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+      await Subida.todas[1].responde(200, { numero: 171 });
+      expect(fins().at(-1)).toEqual({ entraram: ["a.pdf"], restam: 0 });
+    });
+
+    it("quem saiu da página com a dúvida lê que o arquivo entrou, em vez de a mensagem só sumir", async () => {
+      const { rerender } = render(<Tela><Notas reenvia /></Tela>);
+      soltar("a.pdf");
+      await cair(0);
+      await Subida.todas[1].cai();
+      rerender(<Tela><p>Outra página</p></Tela>);
+      expect(mensagens()).toEqual([["Confira se a.pdf entrou", SEM_RESPOSTA_DO_ENVIO]]);
+      await passar(1000);
+      await Subida.todas[2].responde(200, { numero: 171, repetido: true });
+      expect(mensagens()).toEqual([["Documento anexado.", "a.pdf"]]);
+    });
+
     it("e quem desiste no X para isso: ninguém manda o que ele largou", async () => {
       render(<Tela><Notas reenvia /></Tela>);
       soltar("a.pdf");
