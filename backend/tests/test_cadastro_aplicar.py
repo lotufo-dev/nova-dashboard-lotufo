@@ -3309,6 +3309,29 @@ def test_correcao_sem_numero_e_so_o_termo_que_ela_corrige_diretamente(conn, veze
     assert prazos.situacao(conn, 1, datetime.date(2026, 12, 26))["pedido"] is None        # o 4º atendeu o pedido
 
 
+def test_termo_sem_numero_corrigido_com_o_numero_e_um_termo_so_na_carta(conn):
+    from app import ficha_obra
+    original = {**MISTO_1, "numero": None, "nova_execucao_fim": "2028-03-30"}
+    certo = {**PRAZO_1, "data": MISTO_1["data"], "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([original, certo]))
+    assert _carta(conn) == ["O 1º termo aditivo n.º 019/2024/01/01 foi assinado em 10/07/2026, com término da execução em "
+                            "30/03/2027 e da vigência em 28/06/2027."]
+    assert "'tas': 1," in repr(ficha_obra.da_obra(conn, 1))
+
+
+def test_termo_seguinte_com_numero_nao_vira_o_acerto_sem_numero_que_ele_retifica(conn):
+    """O 4º retifica o 3º pelo acerto dele, lancado sem numero: o acerto ja' e' o 3º, e o 4º continua sendo outro termo.
+    O mesmo com o 5º, que entrou sem numero, foi acertado com o numero dele e e' retificado pelo 6º."""
+    acerto = {**TA_3, "chave": "ta-3-a", "corrige": "ta-3", "numero": None, "delta_valor_centavos": 5_01}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, acerto, {**TA_4, "corrige": "ta-3-a"}]))
+    assert len(_carta(conn)) == 2 and _carta(conn)[0] == CARTA_3
+    com_numero = {**VALOR_1, "chave": "ta-5-a", "corrige": "ta-5", "numero": "019/2024/01/05", "data": "2026-10-10"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([
+        TA_3, acerto, {**TA_4, "corrige": "ta-3-a"}, {**TA_3, "chave": "ta-5", "numero": None, "data": "2026-10-10"}, com_numero,
+        {**TA_4, "chave": "ta-6", "corrige": "ta-5", "numero": "019/2024/01/06", "data": "2026-11-15"}]))
+    assert [t["numero"] for t in contratos_mod.termos_que_valem(conn, 1)] == [f"019/2024/01/0{n}" for n in (3, 4, 5, 6)]
+
+
 @pytest.mark.parametrize("numero", [None, "019/2024/01/03"])
 def test_apostilamento_que_retifica_um_aditivo_e_outro_documento(conn, numero):
     """Sem numero, ou com o numero igual (o orgao que conta os aditivos e os apostilamentos cada um a partir do 1)."""

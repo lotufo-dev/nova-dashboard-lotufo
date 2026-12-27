@@ -25,10 +25,13 @@ def traz(a: dict, campo: str) -> bool:
     return bool(a[campo]) or (campo == VALOR and anula_valor(a))
 
 
+def _numero(x: dict) -> str:
+    return str(x["numero"] or "").strip()
+
+
 def mesmo_numero(x: dict, y: dict) -> bool:
     """O mesmo termo, lancado de novo para acertar a digitacao. Sem numero nao se sabe."""
-    numero = str(x["numero"] or "").strip()
-    return bool(numero) and numero == str(y["numero"] or "").strip()
+    return bool(_numero(x)) and _numero(x) == _numero(y)
 
 
 def mesma_forma(x: dict, y: dict) -> bool:
@@ -38,8 +41,7 @@ def mesma_forma(x: dict, y: dict) -> bool:
 def mesmo_termo(x: dict, y: dict) -> bool:
     """A correcao `x` e' o termo `y`, da mesma forma, lancado de novo: o mesmo numero ou, sem numero escrito na correcao,
     o termo que ela corrige diretamente. O apostilamento que retifica um aditivo e' outro documento."""
-    sem_numero = not str(x["numero"] or "").strip()
-    return mesma_forma(x, y) and (x["corrige_chave"] == y["chave_cadastro"] if sem_numero else mesmo_numero(x, y))
+    return mesma_forma(x, y) and (mesmo_numero(x, y) if _numero(x) else x["corrige_chave"] == y["chave_cadastro"])
 
 
 def substitui(x: dict, y: dict, campo: str) -> bool:
@@ -70,6 +72,15 @@ def _relancados(linhas: list[dict], acima: list[list[int]]) -> list[list[int]]:
         for k in acima[i]:
             if mesmo_termo(x, linhas[k]):
                 _junta(grupo, i, k)
+    # o termo lancado sem numero e corrigido com o numero que faltava: e' o mesmo, se nenhum outro numero ja' e' dele (o
+    # termo seguinte, com numero proprio, que retifica o acerto sem numero de outro continua a' parte)
+    for i, x in enumerate(linhas):
+        numero, k = _numero(x), next(iter(acima[i]), None)
+        if (numero and k is not None and not _numero(linhas[k]) and mesma_forma(x, linhas[k])
+                and {_numero(linhas[j]) for j in grupo[k]} <= {"", numero}):
+            _junta(grupo, i, k)
+            if i > k:
+                grupo[i].sort(reverse=True)
     return grupo
 
 
@@ -197,7 +208,7 @@ def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str]
             # o aditivo assinado na tela nao tem chave: sai pelo numero
             chaves = [str(x["chave_cadastro"] or x["numero"]) for x in reversed(com_data)]
             sem_numero = ("; se são termos diferentes, escreva o número de cada um"
-                          if any(not str(x["numero"] or "").strip() for x in com_data) else "")
+                          if any(not _numero(x) for x in com_data) else "")
             out.append((chaves, f"{' e '.join(chaves)} são o mesmo termo com mais de uma data de assinatura; vale "
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
