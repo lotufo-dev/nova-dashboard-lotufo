@@ -732,6 +732,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       seJa(x => x.situacao_protocolo === "montado" && !x.remontar && (x.carta?.data ?? dataCarta) === dataCarta), {
         leva, feito: () => {
           setRecusa(null);                             // "Espere a carta nova" nao vale mais
+          cartaAssinada.esquecer();                    // a assinada recusada e' da carta de antes: "Tentar novamente" a poria nesta
           mostrar({ titulo: "Carta montada." });
           return reler();
         },

@@ -1790,8 +1790,13 @@ describe("Envio da nota no kit", () => {
     fireEvent.drop(document.querySelector(".k-soltar")!, { dataTransfer: { files: [new File(["%PDF"], "assinada.pdf", { type: "application/pdf" })] } });
     expect(await screen.findByText(MUDOU)).toBeTruthy();
     expect(await screen.findByText(/CT\/096\/EX\/2026/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Montar a carta" })).toBeTruthy();
     expect(screen.getByText(MUDOU)).toBeTruthy();
+    // montada a de agora, a assinada da de antes sai da ficha: "Tentar novamente" a poria nela
+    trocado = false;
+    fireEvent.click(screen.getByRole("button", { name: "Montar a carta" }));
+    expect(await screen.findByText("Carta montada.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(MUDOU)).toBeNull());
+    expect(screen.queryByText("assinada.pdf")).toBeNull();
   });
 
   it("antes de montar o e-mail, o nº do ofício já usado avisa junto do campo", async () => {
