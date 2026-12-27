@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiErro, apiForm } from "./api";
@@ -618,6 +618,23 @@ it("Fechar guarda o que falta salvar e avisa; o Anexar PDF reabre a fila sem ped
   expect(clique).not.toHaveBeenCalled();
   within(janela()).getByRole("article", { name: "cndt.pdf" });
   expect(within(janela()).queryByRole("article", { name: "cpd.pdf" })).toBeNull();   // o recusado sai ao fechar
+  clique.mockRestore();
+});
+
+it("recusado com a janela fechada: o botão da página conta o arquivo, e a volta à fila mostra o motivo", async () => {
+  let terminar!: (v: unknown) => void;
+  vi.mocked(apiForm).mockImplementationOnce(() => new Promise(r => { terminar = r; }));
+  const aoMudarPendentes = vi.fn();
+  const clique = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  render(<Teste aoMudarPendentes={aoMudarPendentes} />);
+  anexar(pdf("cpd.pdf"));
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  await act(async () => { terminar({ ok: false, motivo: "positiva", digitavel: false, mensagem: "Certidão positiva." }); });
+  expect(aoMudarPendentes).toHaveBeenLastCalledWith(1);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar PDF" }));
+  expect(clique).not.toHaveBeenCalled();
+  within(ficha("cpd.pdf")).getByText("Certidão positiva.");
+  expect(aoMudarPendentes).toHaveBeenLastCalledWith(0);
   clique.mockRestore();
 });
 

@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { Cabecalho } from "./obraDados";
 import ObraLado from "./ObraLado";
 
@@ -72,6 +73,44 @@ it("fechar com arquivo por salvar mostra Reabrir a fila, que volta com ela; tudo
   await within(ficha("a.pdf")).findByText(/^Salva:/);
   fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
   expect(within(cartao()).queryByText(/não salvo/)).toBeNull();
+});
+
+it.each([
+  ["a leitura recusa", "Recusado", async () => ({ ok: false, digitavel: false, motivo: "cnpj", mensagem: "CNPJ fora do cadastro." }), "CNPJ fora do cadastro."],
+  ["o servidor falha", "Recusado", async () => { throw new ApiErro(500, "O servidor não respondeu."); }, "O servidor não respondeu."],
+])("fechada durante a leitura: %s, e o aviso continua até a pessoa ver o motivo na ficha", async (_caso, selo, fim, motivo) => {
+  let terminar!: () => void;
+  apiForm.mockImplementation(() => new Promise((ok, falha) => { terminar = () => void fim().then(ok, falha); }));
+  render(<Lado />);
+  await anexar(pdf("a.pdf"));
+  await within(ficha("a.pdf")).findAllByText("Lendo…");
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  within(cartao()).getByText("Ficou 1 arquivo não salvo.");
+  await act(async () => { terminar(); });
+  within(cartao()).getByText("Ficou 1 arquivo não salvo.");
+  fireEvent.click(within(cartao()).getByRole("button", { name: "Reabrir a fila" }));
+  within(ficha("a.pdf")).getByText(selo);
+  within(ficha("a.pdf")).getByText(motivo);
+  expect(!!within(ficha("a.pdf")).queryByRole("button", { name: "Tentar novamente" })).toBe(motivo.startsWith("O servidor"));
+  // visto o motivo, fechar tira a ficha recusada da fila, como antes
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  expect(within(cartao()).queryByText(/não salvo/)).toBeNull();
+});
+
+it("fechada durante a gravação e recusada como já cadastrada: o aviso continua, e a ficha volta também com outro PDF", async () => {
+  let recusar!: () => void;
+  apiForm.mockImplementation((rota: string) => rota.endsWith("/ler") ? Promise.resolve({ ok: true, leitura: LIDA })
+    : new Promise((_, falha) => { recusar = () => falha(new ApiErro(409, "Esta certidão já está cadastrada (válida até 30/12/2026)")); }));
+  render(<Lado />);
+  await anexar(pdf("a.pdf"));
+  await within(ficha("a.pdf")).findByText("Confira");
+  fireEvent.click(within(ficha("a.pdf")).getByRole("button", { name: "Salvar" }));
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  await act(async () => { recusar(); });
+  within(cartao()).getByText("Ficou 1 arquivo não salvo.");
+  await anexar(pdf("b.pdf"));
+  within(ficha("a.pdf")).getByText("Já cadastrada · válida até 30/12/2026");
+  await within(ficha("b.pdf")).findByText("Confira");
 });
 
 it("a lista de empresas que não carregou diz isso, e o Tentar novamente devolve os botões Anexar", async () => {

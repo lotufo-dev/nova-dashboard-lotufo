@@ -20,7 +20,8 @@ import "./janelaAnexo.css";
  * entre as que o cabecalho cita). Na certidao lida do texto do PDF o tipo fica travado (o servidor confere tipo e datas
  * com o texto); "Regularidade mensal" so' aparece quando a leitura disse folha ou o PDF nao tem texto.
  * `empresaPadrao` e `tipoPedido` (Obra, Inicio, Envio da nota, pagina da empresa) abrem a janela ja' com a empresa e o
- * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar: em Documentos o botao Anexar PDF
+ * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar, e o que for
+ * recusado depois de fechada espera a pessoa ver o motivo: em Documentos o botao Anexar PDF
  * reabre a fila; na Obra e no Envio da nota, que nao o tem, o aviso FilaPorSalvar.
  * Apolice e endosso nao entram aqui: sao do cadastro (Administracao). */
 
@@ -57,6 +58,8 @@ type Ficha = {
   respostas?: Resposta[];
   /** As empresas que a folha cita: a escolha da empresa fica entre elas. */
   candidatas?: number[];
+  /** Estava por salvar quando a janela fechou: se terminar recusada, a pessoa ainda nao viu o motivo (`naoVista`). */
+  ficou?: boolean;
 };
 
 /** De onde a janela foi aberta: o documento pedido (chave da certidao ou "regularidade") e a empresa. `voltar`: para
@@ -75,6 +78,9 @@ const SELO_FICHA: Record<EstadoFicha, [TomSelo, string]> = {
   recusado: ["ruim", "Recusado"], jacad: ["neutro", "Já cadastrada"], gravando: ["info", "Salvando…"], gravada: ["bom", "Salva"],
 };
 const PENDENTES: EstadoFicha[] = ["fila", "lendo", "confira", "digite", "gravando"];
+/** Terminou recusada com a janela fechada. Continua na fila ate' a janela abrir e fechar de novo. */
+const naoVista = (x: Ficha) => !!x.ficou && (x.estado === "recusado" || x.estado === "jacad");
+const volta = (x: Ficha) => PENDENTES.includes(x.estado) || naoVista(x);
 const MOTIVO_CORRIGIR = "Corrija o que a leitura errou e salve. A certidão fica marcada como informada manualmente.";
 const MOTIVO_CORRIGIR_DIGITADA = "Corrija os dados e salve. A certidão já salva com este PDF é substituída por esta.";
 /** A certidao ja' esta' salva igual e o PDF tambem vale em outro lugar ("Este PDF também vale como…"). */
@@ -133,7 +139,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   anunciar?: (t: string) => void;
   /** Quantos arquivos ficaram por salvar com a janela fechada (zero com ela aberta): o `FilaPorSalvar` da pagina. */
   aoFicarNaFila?: (n: number) => void;
-  /** Quantos arquivos lidos esperam a pessoa salvar (Confira, Digite): o contador "N não salvas" do botao da pagina. */
+  /** Quantos arquivos lidos esperam a pessoa salvar (Confira, Digite) ou foram recusados com a janela fechada: o contador "N não salvas" do botao da pagina. */
   aoMudarPendentes?: (n: number) => void;
 }>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar, aoFicarNaFila, aoMudarPendentes }, ref) {
   const id = useId();
@@ -172,9 +178,9 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     return !!onde?.matches("input, select, textarea") && !(fid !== undefined && domFicha(fid)?.contains(onde));
   };
 
-  const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite").length;
+  const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite" || (!aberta && naoVista(x))).length;
   useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
-  const naFila = aberta ? 0 : fila.filter(x => PENDENTES.includes(x.estado)).length;
+  const naFila = aberta ? 0 : fila.filter(volta).length;
   useEffect(() => { aoFicarNaFila?.(naFila); }, [naFila, aoFicarNaFila]);
 
   // as URLs do "Ver PDF" saem com a janela (a pagina que a usa pode sair com fila pendente)
@@ -195,8 +201,8 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       ...(ehPdf(arquivo) ? {} : { motivo: "Somente PDF." }),
     }));
     setFila(f => {
-      // a janela fechada e reaberta com arquivos novos so' guarda o que falta salvar
-      const fica = aberta ? f : f.filter(x => { const sai = !PENDENTES.includes(x.estado); if (sai) soltarUrl(x.url); return !sai; });
+      // a janela fechada e reaberta com arquivos novos so' guarda o que falta salvar ou ver
+      const fica = aberta ? f : f.filter(x => { const sai = !volta(x); if (sai) soltarUrl(x.url); return !sai; });
       return [...fica, ...fichas];
     });
     setAberta(true);
@@ -204,7 +210,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   useImperativeHandle(ref, () => ({
     escolher: (tipo?: string, entidadeId?: number) => {
-      if (tipo === undefined && entidadeId === undefined && filaRef.current.some(x => PENDENTES.includes(x.estado))) { setAberta(true); return; }
+      if (tipo === undefined && entidadeId === undefined && filaRef.current.some(volta)) { setAberta(true); return; }
       pedidoDaEscolha.current = { tipo, entidade_id: entidadeId };
       entrada.current?.click();
     },
@@ -412,7 +418,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   }
 
   const fechar = () => {
-    const fica = filaRef.current.filter(x => PENDENTES.includes(x.estado));
+    const fica = filaRef.current.filter(x => PENDENTES.includes(x.estado)).map(x => ({ ...x, ficou: true }));
     filaRef.current.filter(x => !PENDENTES.includes(x.estado)).forEach(x => soltarUrl(x.url));
     setFila(fica);
     setAberta(false);
