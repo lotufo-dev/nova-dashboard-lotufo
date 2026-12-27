@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { desfazerRegistro, RecusaDoDesfazer, useAoDesfazerDeFora, type TentarDesfazer } from "./desfazerRegistro";
-import { ProvedorMensagens, useMensagem } from "./mensagemFlutuante";
+import { ProvedorMensagens, useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 
 // O Desfazer sem resposta do servidor (docs/adr/0025): a falha fica no passo, com outra chance ate' o prazo do servidor.
 
@@ -11,7 +11,7 @@ const PRAZO = 55_000;
 const semRede = () => new ApiErro(0, "Sem conexão com o servidor.");
 
 function Passo({ pedir, jaDesfeito = async () => false, aoDesfazer }: { pedir: () => Promise<unknown>; jaDesfeito?: () => Promise<boolean>; aoDesfazer: () => void }) {
-  const mostrar = useMensagem();
+  const mostrar = useMensagem(), retirar = useRetirarMensagem();
   const naTela = useRef(true);
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const [falha, setFalha] = useState<{ frase: string; tentar: TentarDesfazer | null } | null>(null);
@@ -19,7 +19,7 @@ function Passo({ pedir, jaDesfeito = async () => false, aoDesfazer }: { pedir: (
   return (
     <>
       <button type="button" onClick={() => void desfazerRegistro({ pedir, jaDesfeito, ate, oQue: "o registro do envio",
-        onde: "Obra de Exemplo, 3ª medição", medicaoId: 3, mostrar, feito: { titulo: "Registro do envio desfeito." },
+        onde: "Obra de Exemplo, 3ª medição", medicaoId: 3, mostrar, retirar, feito: { titulo: "Registro do envio desfeito." },
         aoFalhar: (frase, tentar) => { setFalha({ frase, tentar: tentar ?? null }); return naTela.current; },
         aoDesfazer: () => { setFalha(null); aoDesfazer(); return naTela.current; } })}>Desfazer</button>
       {falha && <RecusaDoDesfazer frase={falha.frase} tentar={falha.tentar} />}

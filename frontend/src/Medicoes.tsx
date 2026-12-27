@@ -83,7 +83,7 @@ export type Medicao = {
   final?: number; final_em?: string | null;       // bloco 7: medicao final poe o contrato em encerramento
   // #284: boletins do orgao, do 1o ao vigente (#290: tambem na lista da obra, que a pagina da medicao le)
   boletins?: { id: number; tem_arquivo: boolean; valor_centavos?: number; atestado_em?: string | null;
-    meio?: string | null; numero_orgao?: string | null }[];
+    meio?: string | null; numero_orgao?: string | null; sha256?: string | null }[];
   /** #753: "mtpar" na obra cujo boletim é o do modelo da MT-PAR (leitor e passo próprios); nas outras, nulo */
   boletim_modelo?: string | null;
   /** #753: a medição seguiu sem o boletim e ainda não foi recebida (o passo do boletim não trava) */

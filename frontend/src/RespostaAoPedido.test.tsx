@@ -3,7 +3,10 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PedidoDaResposta } from "./RespostaAoPedido";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import type { RespostaOrgao } from "./respostasOrgao";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({})), apiForm: vi.fn() }));
@@ -49,6 +52,16 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
       { method: "POST", body: JSON.stringify({ dia: "2026-11-11" }) });
   });
 
+  it("Respondi por fora: enquanto grava, não dá para cancelar", async () => {
+    api.mockReturnValue(new Promise(() => {}));
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    const janela = screen.getByRole("dialog", { name: "Respondi por fora" });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar" }));
+    expect((within(janela).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+  });
+
   it("fechado: diz como e oferece Reabrir", async () => {
     const aoMudar = vi.fn();
     render(<PedidoDaResposta r={{ ...base, pedido_aberto: false, responde_pelo_sistema: false,
@@ -59,59 +72,145 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
     expect(api).toHaveBeenCalledWith("/api/medicoes/3/respostas-orgao/7/reabrir", { method: "POST" });
   });
 
-  it("mantém o anexo aceito e identifica o recusado e o que ainda falta", async () => {
-    const inicio = { recusa: null, arquivos: [], reserva: null, documentos_da_obra: [] };
-    api.mockResolvedValue(inicio);
-    const aceito = { id: 1, nome: "primeiro.pdf", tamanho: 12 };
-    apiForm.mockReset().mockResolvedValueOnce({ ...inicio, arquivos: [aceito] })
-      .mockRejectedValueOnce(new ApiErro(422, "Arquivo inválido."));
-    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
-    await screen.findByText("Documento pedido");
-    const escolher = (...nomes: string[]) => fireEvent.change(document.querySelector("input[type=file]")!, {
-      target: { files: nomes.map(n => new File(["a"], n, { type: "application/pdf" })) },
+  describe("os documentos soltos juntos", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    /** Guarda cada arquivo, uma vez so' (repetir devolve a mesma lista); `cai` diz o que acontece depois de guardar o de um nome. */
+    function servidor(cai: (nome: string, s: { fora: boolean }) => Error | null = () => null) {
+      const s = { fora: false, arquivos: [] as { id: number; nome: string; tamanho: number }[] };
+      const situacao = () => ({ recusa: null, arquivos: [...s.arquivos], reserva: null, documentos_da_obra: [] });
+      api.mockImplementation(async (...a: unknown[]) => {
+        if (s.fora) throw QUEDA;
+        const tirado = /arquivos\/(\d+)\/tirar$/.exec(a[0] as string);
+        if (tirado) { s.arquivos = s.arquivos.filter(x => x.id !== Number(tirado[1])); const e = cai("tirar", s); if (e) throw e; }
+        return situacao();
+      });
+      apiForm.mockReset().mockImplementation(async (_url: string, fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => {
+        if (s.fora) throw QUEDA;
+        aoProgresso({ enviados: 9, total: 9 });
+        const f = fd.get("arquivo") as File;
+        if (f.name === "invalido.pdf") throw new ApiErro(422, "Arquivo inválido.");
+        if (s.arquivos.some(x => x.nome === f.name)) return situacao();
+        s.arquivos.push({ id: s.arquivos.length + 1, nome: f.name, tamanho: f.size });
+        const e = cai(f.name, s);
+        if (e) throw e;
+        return situacao();
+      });
+      return s;
+    }
+    async function abrir() {
+      render(<ProvedorMensagens><PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} /></ProvedorMensagens>);
+      fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+      await screen.findByText("Documento pedido");
+    }
+    const soltar = (...nomes: string[]) => act(async () => { fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: nomes.map(n => new File(["a"], n, { type: "application/pdf" })) } }); });
+    const anexados = () => screen.queryAllByRole("button", { name: /^Tirar / }).map(b => b.getAttribute("aria-label")!.slice(6));
+    const recusados = () => screen.queryAllByRole("alert").map(a => a.querySelector(".k-anexo-arquivo__texto")?.textContent ?? a.textContent);
+    const enviados = () => apiForm.mock.calls.map(c => ((c[1] as FormData).get("arquivo") as File).name);
+
+    // o recusado segurava os outros, e o motivo dizia quais ficaram por enviar
+    it("o recusado fica com o motivo dele e não segura os outros; tentar de novo manda só ele", async () => {
+      servidor();
+      await abrir();
+      await soltar("primeiro.pdf", "invalido.pdf", "terceiro.pdf");
+      await waitFor(() => expect(anexados()).toEqual(["primeiro.pdf", "terceiro.pdf"]));
+      expect(recusados()).toEqual(["invalido.pdfArquivo inválido."]);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+      expect(enviados()).toEqual(["primeiro.pdf", "invalido.pdf", "terceiro.pdf", "invalido.pdf"]);
+      fireEvent.click(screen.getByRole("button", { name: "Desistir de invalido.pdf" }));
+      expect(recusados()).toEqual([]);
     });
-    escolher(aceito.nome, "segundo.pdf", "terceiro.pdf");
-    expect(await screen.findByText(/segundo.pdf.*Arquivo inválido.*terceiro.pdf/)).toBeTruthy();
-    expect(screen.getByText(aceito.nome)).toBeTruthy();
-    expect(apiForm).toHaveBeenCalledTimes(2);
-    apiForm.mockResolvedValueOnce({ ...inicio, arquivos: [aceito, { id: 2, nome: "corrigido.pdf", tamanho: 15 }] });
-    escolher("corrigido.pdf");
-    expect(await screen.findByText("corrigido.pdf")).toBeTruthy();
-    expect(screen.queryByText(/Arquivo inválido/)).toBeNull();
-    expect(apiForm).toHaveBeenCalledTimes(3);
+
+    it("a confirmação que não chega de um arquivo que entrou: ele vale, uma vez só, e o seguinte vai", async () => {
+      servidor(nome => (nome === "primeiro.pdf" ? QUEDA : null));
+      await abrir();
+      await soltar("primeiro.pdf", "segundo.pdf");
+      await waitFor(() => expect(anexados()).toEqual(["primeiro.pdf", "segundo.pdf"]));
+      expect(recusados()).toEqual([]);
+    });
+
+    it("o erro do servidor depois de guardar: a lista mostra o arquivo, e tentar de novo não o repete", async () => {
+      servidor(nome => (nome === "primeiro.pdf" ? new ApiErro(503, "Servidor indisponível.") : null));
+      await abrir();
+      await soltar("primeiro.pdf", "segundo.pdf");
+      await waitFor(() => expect(anexados()).toEqual(["primeiro.pdf", "segundo.pdf"]));
+      expect(recusados()).toEqual(["primeiro.pdfServidor indisponível."]);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+      expect([anexados(), recusados()]).toEqual([["primeiro.pdf", "segundo.pdf"], []]);
+    });
+
+    it("sem servidor depois de entregue: diz que não sabe; com ele de volta, o documento aparece sozinho", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const s = servidor((_nome, x) => { x.fora = true; return QUEDA; });
+        await abrir();
+        await soltar("primeiro.pdf");
+        expect([recusados(), anexados()]).toEqual([[`primeiro.pdf${SEM_RESPOSTA_DO_ENVIO}`], []]);
+        s.fora = false;
+        await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+        expect([recusados(), anexados()]).toEqual([[], ["primeiro.pdf"]]);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("tirar um documento com a resposta perdida: a lista mostra o que o servidor tem, sem recusa", async () => {
+      servidor(nome => (nome === "tirar" ? QUEDA : null));
+      await abrir();
+      await soltar("primeiro.pdf", "segundo.pdf");
+      await waitFor(() => expect(anexados()).toHaveLength(2));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tirar primeiro.pdf" })); });
+      expect([anexados(), recusados()]).toEqual([["segundo.pdf"], []]);
+    });
   });
 
-  it.each([0, 503])("relê os anexos se perdeu a confirmação do envio (%i)", async status => {
-    const inicio = { recusa: null, arquivos: [], reserva: null, documentos_da_obra: [] };
-    api.mockResolvedValue(inicio);
-    apiForm.mockReset().mockRejectedValueOnce(new ApiErro(status, "Conexão interrompida."));
-    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
-    await screen.findByText("Documento pedido");
-    api.mockClear().mockResolvedValueOnce({ ...inicio, arquivos: [{ id: 1, nome: "aceito.pdf", tamanho: 12 }] });
-    fireEvent.change(document.querySelector("input[type=file]")!, {
-      target: { files: ["aceito.pdf", "pendente.pdf"].map(n => new File(["a"], n, { type: "application/pdf" })) },
-    });
-    expect(await screen.findByText("aceito.pdf")).toBeTruthy();
-    expect(screen.getByText(/pendente.pdf/)).toBeTruthy();
-    expect(apiForm).toHaveBeenCalledTimes(1);
-    expect(api).toHaveBeenCalledOnce();
-    expect(api).toHaveBeenCalledWith("/api/medicoes/3/respostas-orgao/7/resposta");
-  });
+  // a tela dizia "Sem conexão com o servidor", com o pedido ja' respondido ou reaberto
+  describe("a resposta que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    const FECHADO = { ...base, pedido_aberto: false, responde_pelo_sistema: false, atendimento: { como: "fora" as const, em: "2026-11-11T12:00:00Z", por: null, dia: "2026-11-11" } };
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+    /** Grava o primeiro pedido e perde a resposta, com o servidor `fora` depois; recusa os seguintes. */
+    function servidor(r: RespostaOrgao) {
+      const s = { fora: false, pedidos: 0, r };
+      api.mockImplementation(async (...a: unknown[]) => {
+        const op = a[1] as { method?: string; body?: string } | undefined;
+        if (s.fora) throw QUEDA;
+        if (op?.method !== "POST") return [s.r];
+        if (++s.pedidos > 1) throw new ApiErro(409, "O pedido já está fechado");
+        s.r = (a[0] as string).endsWith("/reabrir") ? base : { ...FECHADO, atendimento: { ...FECHADO.atendimento, dia: JSON.parse(op.body!).dia } };
+        s.fora = true;
+        throw QUEDA;
+      });
+      return s;
+    }
+    const clicar = (nome: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name: nome })); });
+    const segundo = () => act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+    const registrarFora = async () => { fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+      fireEvent.change(screen.getByLabelText(/Dia da resposta/), { target: { value: "2026-11-11" } }); await clicar("Registrar"); };
 
-  it("impede montar com uma lista desatualizada quando a releitura também falha", async () => {
-    api.mockResolvedValue({ recusa: null, arquivos: [], reserva: null, documentos_da_obra: [] });
-    apiForm.mockReset().mockRejectedValueOnce(new TypeError("offline"));
-    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
-    await screen.findByText("Documento pedido");
-    api.mockRejectedValueOnce(new TypeError("offline"));
-    fireEvent.change(document.querySelector("input[type=file]")!, {
-      target: { files: [new File(["a"], "incerto.pdf", { type: "application/pdf" })] },
+    it.each([
+      ["Respondi por fora", base, registrarFora, "se a resposta por fora foi registrada", "Pedido registrado como respondido por fora."],
+      ["Reabrir", FECHADO, () => clicar("Reabrir"), "se o pedido foi reaberto", "Pedido reaberto."],
+    ] as const)("%s: sem servidor, diz que não sabe; com ele de volta, termina sozinho", async (_nome, r, agir, se, feito) => {
+      const s = servidor(r), aoMudar = vi.fn();
+      render(<ProvedorMensagens><PedidoDaResposta r={r} medicaoId={3} aoMudar={aoMudar} /></ProvedorMensagens>);
+      await agir();
+      expect(screen.getByRole("alert").textContent).toBe(`Não foi possível confirmar ${se}. Sem conexão com o servidor.`);
+      s.fora = false;
+      await segundo();
+      expect(screen.getByText(feito)).toBeTruthy();
+      expect([aoMudar.mock.calls.length, s.pedidos, screen.queryByRole("dialog"), screen.queryByRole("alert")]).toEqual([1, 1, null, null]);
     });
-    expect(await screen.findByText(/incerto.pdf.*reabra/i)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Montar o e-mail" }).hasAttribute("disabled")).toBe(true);
+
+    it("corrigir o dia e registrar de novo não confirma o dia que não foi", async () => {
+      const s = servidor(base);
+      render(<ProvedorMensagens><PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} /></ProvedorMensagens>);
+      await registrarFora();
+      s.fora = false;
+      fireEvent.change(screen.getByLabelText(/Dia da resposta/), { target: { value: "2026-11-10" } });
+      await clicar("Registrar");
+      expect(screen.getByRole("alert").textContent).toBe(`O pedido já está fechado. ${JA_ENTROU}`);
+      expect([s.pedidos, screen.queryByText("Pedido registrado como respondido por fora.")]).toEqual([2, null]);
+    });
   });
 
   it("Responder com documento: escolhe da obra, monta e envia na conversa", async () => {
@@ -183,26 +282,37 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
   }
 
   it("anexar mostra o arquivo subindo, e quem gira é a ficha dele, não o “Montar o e-mail”", async () => {
-    servidor();
     let andar!: (p: ProgressoDoEnvio) => void, entregar!: (r: unknown) => void;
     apiForm.mockImplementation((_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise(ok => { andar = aoProgresso; entregar = ok; }));
-    const { janela } = await abrir();
+    const s = servidor(), { janela } = await abrir();
     fireEvent.change(janela.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "memoria.pdf", { type: "application/pdf" })] } });
     act(() => andar({ enviados: 4 * 1024, total: 10 * 1024 }));
+    await demorar();
     expect(janela.querySelector('.k-anexo-arquivo[data-estado="enviando"]')!.textContent).toMatch(/^memoria\.pdfEnviando… 40% de 10\sKB$/);
     const montar = within(janela).getByRole("button", { name: "Montar o e-mail" }) as HTMLButtonElement;
     expect([montar.getAttribute("aria-busy"), montar.disabled]).toEqual([null, true]);
-    await act(async () => { entregar({ ...SITUACAO, arquivos: [...SITUACAO.arquivos, { id: 2, nome: "memoria.pdf", tamanho: 4096 }] }); });
+    s.situacao = { ...SITUACAO, arquivos: [...SITUACAO.arquivos, { id: 2, nome: "memoria.pdf", tamanho: 4096 }] };
+    await act(async () => { entregar(s.situacao); });
+    await sairDaVista();
     expect(within(janela).getByText("memoria.pdf")).toBeTruthy();
     expect(janela.querySelector("[data-estado]")).toBeNull();
     expect(montar.disabled).toBe(false);
   });
 
-  it("enquanto envia a janela não fecha; no fim, a mensagem diz que saiu, para quem e a que horas", async () => {
+  // dizia "Pode sair desta página" e trancava a saida: sem o X, com o Esc morto
+  it("a janela se fecha no meio do envio; a recusa chega na mensagem", async () => {
+    const { s, janela } = await enviando();
+    fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => { s.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
+    const aviso = (await screen.findByText("Não foi possível enviar a resposta ao pedido")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.querySelector(".k-toast__texto")!.textContent).toMatch(/Anexos acima do limite do e-mail\.$/);
+  });
+
+  it("no fim do envio, a mensagem diz que saiu, para quem e a que horas", async () => {
     const { s, janela, aoMudar } = await enviando();
     expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();
     expect(within(janela).getByText(/^Pode sair desta página: o envio continua no servidor/)).toBeTruthy();
-    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
     await act(async () => { s.ok({ envio_id: 1, na_conversa: false }); });
     const aviso = (await screen.findByText("Resposta enviada ao órgão.")).closest<HTMLElement>(".k-toast")!;
     expect(aviso.querySelector(".k-toast__texto")!.textContent).toMatch(
@@ -218,18 +328,33 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
-  it("a conexão cai e o pedido segue aberto: pede para conferir os Enviados e mostra o envio que ficou retido", async () => {
-    const { s, janela, aoMudar } = await enviando();
-    const trazidos: Element[] = [];
-    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
-    s.situacao = { ...SITUACAO, reserva: { tabela: "medicao_resposta_pedido_envios", id: 5, envio_reservado_em: "2026-11-11 12:00:00", reservado_por: "Engenharia" } };
-    await act(async () => { s.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
-    const alerta = await within(janela).findByRole("alert");
-    expect(alerta.textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
-    expect(trazidos).toEqual([alerta]);
-    expect(await within(janela).findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
-    expect(within(janela).getByRole("button", { name: "Enviar resposta" })).toBeTruthy();
-    expect(aoMudar).not.toHaveBeenCalled();
+  // mandava olhar o Outlook com o servidor ali para dizer
+  it.each([
+    ["segue aberto", null, 3000, /o e-mail não saiu\. Tente novamente\./],
+    ["ficou com o envio retido", { tabela: "medicao_resposta_pedido_envios", id: 5, envio_reservado_em: "2026-11-11 12:00:00", reservado_por: "Engenharia" }, 121_000,
+      /o e-mail pode ter saído\. Confira a caixa de Enviados do Outlook/],
+  ])("a conexão cai e o pedido %s: a janela espera o servidor dizer, e só então diz", async (_caso, reserva, prazo, motivo) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { s, janela, aoMudar } = await enviando();
+      const trazidos: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
+      s.situacao = { ...SITUACAO, reserva };
+      await act(async () => { s.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();
+      expect(within(janela).queryByRole("alert")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(prazo));
+      const alerta = within(janela).getByRole("alert");
+      expect(alerta.textContent).toMatch(motivo);
+      expect(trazidos).toEqual([alerta]);
+      expect(!!within(janela).queryByText("Envio iniciado e não concluído por Engenharia.")).toBe(!!reserva);
+      expect(within(janela).getByRole("button", { name: "Enviar resposta" })).toBeTruthy();
+      expect(aoMudar).not.toHaveBeenCalled();
+      s.atendido = true;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText("Resposta enviada ao órgão.")).toBeTruthy();
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 });
 

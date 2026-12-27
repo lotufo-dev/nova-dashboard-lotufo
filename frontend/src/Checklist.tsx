@@ -59,13 +59,16 @@ export default function Checklist({ itens, legenda, editavel, ocupado, aoAnexar,
                     <label className="btn btn--pequeno espelho__anexar">
                       Anexar
                       <input type="file" className="espelho__arquivo" aria-label={`Anexar ${it.rotulo}`}
-                        name={`anexo-${it.chave}`} accept={it.aceita ?? ".xlsx,application/pdf"} disabled={ocupado}
-                        onChange={ev => aoAnexar(it.chave, ev.currentTarget)} />
+                        name={`anexo-${it.chave}`} accept={it.aceita ?? ".xlsx,application/pdf"}
+                        // `disabled` tiraria o foco de quem escolheu o arquivo pelo teclado
+                        aria-disabled={ocupado || undefined} onClick={ev => { if (ocupado) ev.preventDefault(); }}
+                        onChange={ev => { if (!ocupado) aoAnexar(it.chave, ev.currentTarget); }} />
                     </label>
                   )}
                   {!it.semRemover && it.arquivos.map(a => (
-                    <button key={a.id} type="button" className="btn btn--pequeno" disabled={ocupado}
-                      aria-label={`Remover ${a.nome}`} onClick={() => aoRemover(a.id, a.nome)}>
+                    <button key={a.id} type="button" className="btn btn--pequeno" disabled={ocupado} aria-label={`Remover ${a.nome}`}
+                      // o segundo clique de um clique duplo cairia no arquivo que subiu para o lugar do removido
+                      onClick={ev => { if (ev.detail < 2) aoRemover(a.id, a.nome); }}>
                       Remover
                     </button>
                   ))}

@@ -3,8 +3,8 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, baixarArquivoJson } from "./api";
 import {
-  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, SEM_RESPOSTA_DO_ENVIO, textoDoProgresso, useBaixar,
-  useEnvioDeArquivo,
+  AnexarNaHora, Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM,
+  SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
 } from "./arquivosKit";
 import { Botao, Recusa } from "./medicaoKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -41,6 +41,43 @@ function servidor() {
 const Tela = ({ children }: { children: React.ReactNode }) => <ProvedorMensagens>{children}</ProvedorMensagens>;
 const regiaoDe = (link: HTMLElement) => link.nextElementSibling as HTMLElement;
 
+describe("um botão que troca de arquivo", () => {
+  function DoMes({ mes }: { mes: string }) {
+    const csv = useBaixar(mes);
+    return <><button type="button" onClick={() => void csv.baixar(aoProgresso => baixarArquivoJson(`/api/${mes}.csv`, "{}", `${mes}.csv`, aoProgresso), { nome: `${mes}.csv` })}>{csv.baixando ? csv.texto : "Exportar CSV"}</button>
+      <FalhaAoBaixar controle={csv} /></>;
+  }
+
+  it("o de agora não espera o de antes: cada um tem o seu andamento, e os dois chegam", async () => {
+    const s = servidor();
+    const { rerender } = render(<Tela><DoMes mes="outubro" /></Tela>);
+    const botao = screen.getByRole("button", { name: "Exportar CSV" });
+    fireEvent.click(botao);
+    expect(botao.textContent).toBe("Baixando…");
+    rerender(<Tela><DoMes mes="novembro" /></Tela>);
+    expect(botao.textContent).toBe("Exportar CSV");
+    fireEvent.click(botao);
+    expect(botao.textContent).toBe("Baixando…");
+    expect(s.pedir.mock.calls.map(c => c[0])).toEqual(["/api/outubro.csv", "/api/novembro.csv"]);
+    rerender(<Tela><DoMes mes="outubro" /></Tela>);
+    fireEvent.click(botao);                                          // o de outubro ainda vem: nao se pede outra vez
+    expect(s.pedir).toHaveBeenCalledTimes(2);
+    await s.responde(arquivo("outubro.csv"));
+    await s.responde(arquivo("novembro.csv"));
+    expect(salvos).toEqual(["outubro.csv", "novembro.csv"]);
+  });
+
+  it("a falha do de antes vai na mensagem, e não no lugar do de agora", async () => {
+    const s = servidor();
+    const { rerender } = render(<Tela><DoMes mes="outubro" /></Tela>);
+    fireEvent.click(screen.getByRole("button"));
+    rerender(<Tela><DoMes mes="novembro" /></Tela>);
+    await s.responde(recusa(409, RECUSA));
+    expect(document.querySelector(".k-toast__titulo")!.textContent).toBe("Não foi possível baixar outubro.csv");
+    expect(document.querySelector(".k-falha")).toBeNull();
+  });
+});
+
 describe("Baixar", () => {
   it("no clique vira “Baixando…” com o girador, avisa o leitor de tela e ignora o segundo clique; no fim, “Baixado” com o nome do servidor", async () => {
     const s = servidor();
@@ -63,6 +100,25 @@ describe("Baixar", () => {
     expect(link.textContent).toBe("Exportar CSV");
     expect(link.getAttribute("aria-busy")).toBeNull();
     expect(regiaoDe(link).textContent).toBe("");
+  });
+
+  // no celular, "Baixar" crescia 53 px e empurrava o "Trocar" e o X do lado, e 0,3 s depois eles voltavam
+  it("onde “Baixando…” não cabe, o arquivo rápido só gira, na largura do clique, com o texto para o leitor de tela; o que demora diz", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return [...this.childNodes].some(n => n.nodeType === Node.TEXT_NODE && /Baixando/.test(n.textContent ?? "")) ? 97 : 44;
+    });
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv" style={{ width: "44px" }}>Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" });
+    fireEvent.click(link);
+    expect(link.querySelector(".k-girador")).not.toBeNull();
+    expect(link.querySelector(".k-so-leitor")!.textContent).toBe("Baixando…");
+    expect([link.offsetWidth, link.style.minWidth]).toEqual([44, "44px"]);
+    await passar(MS_MINIMO_BAIXANDO);                             // o servidor ainda nao respondeu
+    expect(link.querySelector(".k-so-leitor")).toBeNull();
+    expect(link.textContent).toBe("Baixando…");
+    await s.responde(arquivo("medicoes.csv"));
+    expect(link.textContent).toBe("Baixar");
   });
 
   it("na recusa, o motivo do servidor e “Tentar novamente”, sem sair da página; tentar de novo baixa, e o foco volta ao link", async () => {
@@ -358,7 +414,7 @@ describe("enviar arquivo", () => {
       <form onSubmit={ev => { ev.preventDefault(); void registrar(); }}>
         <input type="file" aria-label="Planilha" onChange={ev => setPlanilha(ev.target.files![0])} />
         <p data-testid="escolhido">{planilha?.name}</p>
-        {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+        <BarraDoEnvio envio={envio} />
         {envio.erro && <Recusa>{envio.erro}</Recusa>}
         <Botao type="submit" tom="cheio" ocupado={envio.enviando} gerundio={envio.texto}>Registrar revisão</Botao>
       </form>
@@ -382,6 +438,7 @@ describe("enviar arquivo", () => {
     expect((subida.dados!.get("planilha") as File).name).toBe("Planilha 13.xlsx");
     subida.subiu(7.2 * MB, 18 * MB);
     expect(botao().textContent).toBe("Enviando… 40%");
+    await passar(MS_ATE_MOSTRAR);
     const barra = screen.getByRole("progressbar", { name: "Envio dos arquivos" });
     expect(barra.getAttribute("aria-valuenow")).toBe("40");
     expect(barra.textContent!.replace(/\u00a0/g, " ")).toBe("Enviando 1 arquivo, 18,0 MB: 40%");
@@ -391,6 +448,36 @@ describe("enviar arquivo", () => {
     await subida.responde(200, { versao: 2 });
     expect(aoRegistrar.mock.calls).toEqual([[{ versao: 2 }]]);     // uma vez: o segundo pedido foi ignorado por inteiro
     expect(botao().textContent).toBe("Registrar revisão");
+    await passar(MS_A_VISTA);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("o leitor de tela ouve o começo e a espera da barra, e não cada porcentagem", async () => {
+    render(<Tela><Formulario /></Tela>);
+    const voz = document.querySelector<HTMLElement>('form .k-so-leitor[aria-live="polite"]')!;     // existe antes do envio
+    expect(voz.textContent).toBe("");
+    const ouvido: string[] = [];
+    const ouvir = new MutationObserver(() => { if (voz.textContent) ouvido.push(voz.textContent); });
+    ouvir.observe(voz, { childList: true, characterData: true, subtree: true });
+    escolher("Boletim.pdf");
+    fireEvent.click(botao());
+    await passar(MS_ATE_MOSTRAR);
+    for (let pct = 0; pct <= 100; pct += 1) { Subida.todas[0].subiu(pct * MB, 100 * MB); await passar(1); }
+    expect(screen.getByRole("progressbar").textContent).toBe("Arquivo enviado. Conferindo…");
+    expect(screen.getByRole("progressbar").querySelector("[aria-live]")).toBeNull();
+    ouvir.disconnect();
+    expect([...new Set(ouvido)]).toEqual(["Enviando 1 arquivo.", "Arquivo enviado. Conferindo…"]);
+  });
+
+  it("o arquivo pequeno em rede boa não faz a barra piscar: o botão responde, e o que está embaixo não anda", async () => {
+    render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    expect(botao().textContent).toBe("Enviando…");
+    await passar(MS_ATE_MOSTRAR - 1);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await Subida.todas[0].responde(200, { versao: 2 });
+    await passar(MS_ATE_MOSTRAR);
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
@@ -422,6 +509,79 @@ describe("enviar arquivo", () => {
     expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
   });
 
+  describe("a resposta que se perde, na tela que sabe perguntar ao servidor se o envio entrou", () => {
+    /** O servidor que o teste le: `gravou` e' o que ele tem; `nada`, a leitura que falha. */
+    const noServidor = { gravou: null as { versao: number } | null, fora: false, lido: 0 };
+    beforeEach(() => { Object.assign(noServidor, { gravou: null, fora: false, lido: 0 }); });
+    const entrou = async () => { noServidor.lido += 1; if (noServidor.fora) throw new ApiErro(0, "Sem conexão com o servidor."); return noServidor.gravou; };
+    function Registro() {
+      const envio = useEnvioDeArquivo();
+      const [feito, setFeito] = useState("");
+      const dados = new FormData();
+      dados.append("planilha", pdf("Planilha 13.xlsx"));
+      const registrar = async () => {
+        try { setFeito(`Versão ${(await envio.enviar<{ versao: number }>("/api/medicoes/7/planilhas", dados, entrou)).versao} registrada`); } catch { /* o motivo esta' em envio.erro */ }
+      };
+      return <>{envio.erro && <Recusa>{envio.erro}</Recusa>}<p data-testid="feito">{feito}</p><Botao ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void registrar()}>Registrar</Botao></>;
+    }
+    const cai = async (i: number) => { Subida.todas[i].subiu(MB, MB); await Subida.todas[i].cai(); await passar(0); };
+    const feito = () => screen.getByTestId("feito").textContent;
+
+    it("entrou: vale como a resposta, sem recusa nenhuma na tela", async () => {
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      noServidor.gravou = { versao: 2 };
+      await cai(0);
+      expect(feito()).toBe("Versão 2 registrada");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(botao().getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("ainda não entrou: pede para conferir; a tentativa seguinte pergunta antes, e não grava outra vez", async () => {
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await cai(0);
+      expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
+      noServidor.gravou = { versao: 2 };                            // o primeiro pedido terminou depois
+      fireEvent.click(botao());
+      await passar(0);
+      expect(Subida.todas).toHaveLength(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(feito()).toBe("Versão 2 registrada");
+    });
+
+    it("o primeiro pedido termina no meio da segunda tentativa, que o servidor recusa por já ter: vale o que ele tem", async () => {
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await cai(0);
+      fireEvent.click(botao());
+      await passar(0);
+      noServidor.gravou = { versao: 2 };
+      await Subida.todas[1].responde(422, { detail: "Esta planilha já é a Versão 2" });
+      await passar(0);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(feito()).toBe("Versão 2 registrada");
+    });
+
+    it("nem a leitura responde: fica o pedido para conferir", async () => {
+      noServidor.fora = true;
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await cai(0);
+      expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
+      expect(feito()).toBe("");
+    });
+
+    it("a recusa que o servidor respondeu é recusa: ninguém pergunta se entrou", async () => {
+      noServidor.gravou = { versao: 2 };                            // a versao que outra pessoa registrou
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await Subida.todas[0].responde(422, { detail: "A planilha é de outra obra" });
+      expect(screen.getByRole("alert").textContent).toBe("A planilha é de outra obra");
+      expect(noServidor.lido).toBe(0);
+    });
+  });
+
   it("quem saiu da página fica sabendo do envio que falhou", async () => {
     const { rerender } = render(<Tela><Formulario /></Tela>);
     escolher("Planilha 13.xlsx");
@@ -431,8 +591,62 @@ describe("enviar arquivo", () => {
     expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar Planilha 13.xlsxArquivo grande demais.");
   });
 
+  it("quem saiu da página e perdeu a resposta: o arquivo pode ter entrado, e a mensagem não diz que não deu", async () => {
+    const { rerender } = render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(MB, MB);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").querySelector(".k-toast__titulo")!.textContent).toBe("Confira se Planilha 13.xlsx entrou");
+    expect(screen.getByRole("alert").querySelector(".k-toast__texto")!.textContent).toBe("A resposta do servidor não chegou.");
+  });
+
+  it("quem saiu da página, com a conexão que caiu antes de o arquivo subir inteiro: nada entrou, e a mensagem diz isso", async () => {
+    const { rerender } = render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(1, MB);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar Planilha 13.xlsxSem conexão com o servidor.");
+  });
+
+  /** O formulario em que o arquivo e' opcional, enviado sem ele. */
+  function SemArquivo() {
+    const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: "Registrando…", oQue: "o envio externo" });
+    const dados = new FormData();
+    dados.append("meio", "SIGA");
+    return <><BarraDoEnvio envio={envio} />{envio.erro && <Recusa>{envio.erro}</Recusa>}
+      <Botao ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void envio.enviar("/api/medicoes/7/envio-externo", dados).catch(() => {})}>Registrar</Botao></>;
+  }
+
+  it("sem arquivo no formulário, a resposta que se perde fala do registro, e não de um arquivo que não existe", async () => {
+    render(<Tela><SemArquivo /></Tela>);
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(300, 300);
+    await passar(MS_ATE_MOSTRAR);
+    expect(botao().textContent).toBe("Registrando…");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
+    expect(SEM_RESPOSTA_DO_REGISTRO).not.toMatch(/arquivo/);
+  });
+
+  it.each([
+    ["recusado", (s: Subida) => s.responde(422, { detail: "Data inválida" }), "Não foi possível registrar o envio externo", "Data inválida."],
+    ["sem resposta", (s: Subida) => s.cai(), "Confira se o envio externo entrou", "A resposta do servidor não chegou."],
+  ])("sem arquivo, quem saiu da página lê o que era (%s)", async (_caso, fim, titulo, texto) => {
+    const { rerender } = render(<Tela><SemArquivo /></Tela>);
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(300, 300);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await fim(Subida.todas[0]);
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => screen.getByRole("alert").querySelector(c)!.textContent)).toEqual([titulo, texto]);
+  });
+
   /** O "Anexar" que envia assim que se escolhe: a ficha e' o lugar do andamento e da recusa. */
-  function Anexos() {
+  function Anexos({ desligado }: { desligado?: boolean }) {
     const envio = useEnvioDeArquivo();
     const [anexados, setAnexados] = useState<string[]>([]);
     const anexar = async (arquivo: File) => {
@@ -443,8 +657,8 @@ describe("enviar arquivo", () => {
     };
     return (
       <>
-        <input type="file" aria-label="Anexar" disabled={envio.enviando} onChange={ev => void anexar(ev.target.files![0])} />
-        <FichaDoEnvio envio={envio} aoTentar={anexar} />
+        <AnexarNaHora envio={envio} rotulo="Anexar" desligado={desligado} aoEscolher={anexar}>Anexar o assinado</AnexarNaHora>
+        <FichaDoEnvio calada envio={envio} aoTentar={anexar} />
         <p data-testid="anexados">{anexados.join()}</p>
       </>
     );
@@ -459,6 +673,7 @@ describe("enviar arquivo", () => {
     expect(voz.textContent).toBe("");
     anexar("assinado.pdf");
     const [subida] = Subida.todas;
+    await passar(MS_ATE_MOSTRAR);
     expect(ficha()!.getAttribute("data-estado")).toBe("enviando");
     subida.subiu(1.5 * MB, 3 * MB);
     expect(ficha()!.textContent!.replace(/\u00a0/g, " ")).toBe("assinado.pdfEnviando… 50% de 3,0 MB");
@@ -467,18 +682,99 @@ describe("enviar arquivo", () => {
     expect(barra.value).toBe(50);
     subida.subiu(3 * MB, 3 * MB);
     expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Conferindo…");
-    expect(voz.textContent).toBe("assinado.pdf enviado. Conferindo.");
+    expect(voz.textContent).toBe("assinado.pdf enviado. Conferindo…");
     await subida.responde(200, {});
+    expect(screen.getByTestId("anexados").textContent).toBe("assinado.pdf");
+    await passar(MS_A_VISTA);
     expect(ficha()).toBeNull();
     expect(voz.textContent).toBe("");
-    expect(screen.getByTestId("anexados").textContent).toBe("assinado.pdf");
+  });
+
+  it("a ficha não pisca: não aparece no que acaba logo e, uma vez na tela, não some na mesma hora", async () => {
+    render(<Tela><Anexos /></Tela>);
+    anexar("foto.pdf");
+    await passar(MS_ATE_MOSTRAR - 1);
+    expect(ficha()).toBeNull();
+    await Subida.todas[0].responde(200, {});
+    await passar(MS_ATE_MOSTRAR);
+    expect(ficha()).toBeNull();
+    anexar("planilha.pdf");
+    await passar(MS_ATE_MOSTRAR);
+    expect(ficha()!.textContent).toContain("planilha.pdf");
+    await Subida.todas[1].responde(200, {});                        // logo depois de aparecer
+    await passar(MS_A_VISTA - 1);
+    expect(ficha()!.textContent).toContain("planilha.pdf");
+    await passar(1);
+    expect(ficha()).toBeNull();
+  });
+
+  it("a ficha diz ao leitor de tela a mesma espera que está escrita, com a frase da tela", async () => {
+    function Notas() {
+      const envio = useEnvioDeArquivo({ depois: "Lendo…" });
+      const dados = new FormData();
+      dados.append("arquivo", pdf("NF 2318.pdf"));
+      return <><button type="button" onClick={() => void envio.enviar("/api/medicoes/7/notas", dados)}>Anexar</button><FichaDoEnvio envio={envio} aoTentar={() => {}} /></>;
+    }
+    render(<Tela><Notas /></Tela>);
+    fireEvent.click(screen.getByRole("button", { name: "Anexar" }));
+    await passar(MS_ATE_MOSTRAR);
+    Subida.todas[0].subiu(MB, MB);
+    expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Lendo…");
+    expect(document.querySelector('.k-so-leitor[aria-live="polite"]')!.textContent).toBe("NF 2318.pdf enviado. Lendo…");
+  });
+
+  it("o Anexar que envia na hora: o botão gira e diz o andamento, o campo não perde o foco, e outro arquivo não entra no meio", async () => {
+    render(<Tela><Anexos /></Tela>);
+    const campo = screen.getByLabelText("Anexar") as HTMLInputElement, botao = screen.getByText("Anexar o assinado");
+    campo.focus();
+    anexar("assinado.pdf");
+    expect(botao.textContent).toBe("Enviando…");
+    expect(botao.querySelector(".k-girador")).not.toBeNull();
+    expect(botao.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(campo);
+    expect([campo.disabled, campo.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+    expect(fireEvent.click(campo)).toBe(false);                    // a escolha de arquivo nao abre
+    anexar("outro.pdf");
+    expect(Subida.todas).toHaveLength(1);
+    Subida.todas[0].subiu(1.5 * MB, 3 * MB);
+    expect(botao.textContent).toBe("Enviando… 50%");
+    Subida.todas[0].subiu(3 * MB, 3 * MB);
+    expect(botao.textContent).toBe("Conferindo…");
+    await Subida.todas[0].responde(200, {});
+    expect(botao.textContent).toBe("Anexar o assinado");
+    expect(document.activeElement).toBe(campo);
+    expect(campo.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("o Anexar desligado por outro ato não gira nem abre a escolha", () => {
+    render(<Tela><Anexos desligado /></Tela>);
+    const botao = screen.getByText("Anexar o assinado");
+    expect([botao.getAttribute("aria-disabled"), botao.getAttribute("aria-busy")]).toEqual(["true", null]);
+    expect(fireEvent.click(screen.getByLabelText("Anexar"))).toBe(false);
+    anexar("assinado.pdf");
+    expect(Subida.todas).toHaveLength(0);
+  });
+
+  it("“Tentar novamente” e o X da ficha saem da tela com ela: o foco volta a quem escolheu o arquivo", async () => {
+    render(<Tela><Anexos /></Tela>);
+    const campo = screen.getByLabelText("Anexar");
+    campo.focus();
+    anexar("assinado.pdf");
+    for (const nome of ["Tentar novamente", "Desistir de assinado.pdf"]) {
+      await Subida.todas.at(-1)!.responde(422, { detail: "O PDF está protegido por senha" });
+      const botao = screen.getByRole("button", { name: nome });
+      botao.focus();
+      fireEvent.click(botao);
+      expect(botao.isConnected).toBe(false);
+      expect(document.activeElement).toBe(campo);
+    }
   });
 
   it("recusada, a ficha diz por quê e tenta de novo com o mesmo arquivo; o X desiste dele", async () => {
     render(<Tela><Anexos /></Tela>);
     anexar("assinado.pdf");
     await Subida.todas[0].responde(422, { detail: "O PDF está protegido por senha" });
-    const recusada = screen.getByRole("alert");
+    const recusada = screen.getByRole("alert");                     // a recusa nao espera
     expect(recusada).toBe(ficha());
     expect(recusada.getAttribute("data-estado")).toBe("erro");
     expect(recusada.textContent).toContain("assinado.pdfO PDF está protegido por senha");
@@ -495,7 +791,194 @@ describe("enviar arquivo", () => {
     expect([null, parte, tudo].map(p => textoDoProgresso(p))).toEqual(["Enviando…", "Enviando… 40%", "Conferindo…"]);
     const daTela = { antes: "Registrando…", depois: "Gravando…" };
     expect([null, parte, tudo].map(p => textoDoProgresso(p, daTela))).toEqual(["Registrando…", "Enviando… 40%", "Gravando…"]);
-    render(<BarraDoEnvio progresso={tudo} arquivos={2} depois="Arquivos enviados. Gravando a medição…" />);
+    render(<BarraDoEnvio envio={{ aVista: { progresso: tudo, arquivos: ["a", "b"] } }} depois="Arquivos enviados. Gravando a medição…" />);
     expect(screen.getByRole("progressbar").textContent).toBe("Arquivos enviados. Gravando a medição…");
+  });
+});
+
+// Os arquivos soltos juntos: um recusado parava a fila, com os outros "Na fila" para sempre, ou sumia com o painel que fechava
+describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", () => {
+  const acabou = vi.fn<(fim: { entraram: string[]; restam: number }) => Promise<unknown> | void>();
+  beforeEach(() => { acabou.mockReset(); Subida.todas = []; vi.stubGlobal("XMLHttpRequest", Subida); });
+  function Documentos() {
+    const fila = useFilaDeEnvio<string>({
+      enviar: (envio, arquivo, tipo) => { const fd = new FormData(); fd.append("tipo", tipo); fd.append("arquivo", arquivo); return envio.enviar("/api/protocolos/7/pecas", fd); },
+      aoAcabar: ({ entraram, ...fim }) => acabou({ entraram: entraram.map(f => f.name), ...fim }),
+    });
+    return (
+      <>
+        <input type="file" multiple aria-label="Documentos" onChange={ev => fila.juntar([...ev.target.files!], "anexo")} />
+        <FilaDoEnvio fila={fila} />
+        <p data-testid="andando">{fila.andando ? "andando" : "parada"}</p>
+      </>
+    );
+  }
+  const soltar = (...nomes: string[]) => fireEvent.change(screen.getByLabelText("Documentos"), { target: { files: nomes.map(pdf) } });
+  const fichas = () => [...document.querySelectorAll(".k-anexo-arquivo")].map(x => (x.textContent ?? "").replace(/Tentar novamente$/, ""));
+  const andando = () => screen.getByTestId("andando").textContent;
+  const fins = () => acabou.mock.calls.map(c => c[0]);
+
+  it("um por vez; o recusado fica com o motivo, e os outros seguem; no fim, o que entrou e quantos restam", async () => {
+    render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf", "b.pdf", "c.pdf");
+    expect(Subida.todas).toHaveLength(1);
+    expect(Subida.todas[0].dados!.get("tipo")).toBe("anexo");
+    expect(fichas()).toEqual([]);                                   // o que acaba logo nao faz a tela pular
+    await passar(MS_ATE_MOSTRAR);
+    expect(fichas()).toEqual(["a.pdfEnviando…", "b.pdfNa fila", "c.pdfNa fila"]);
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    expect(fichas()).toEqual(["b.pdfEnviando…", "a.pdfO PDF está protegido por senha", "c.pdfNa fila"]);
+    await Subida.todas[1].responde(200, {});
+    expect(fins()).toEqual([]);
+    await Subida.todas[2].responde(200, {});
+    expect(fins()).toEqual([{ entraram: ["b.pdf", "c.pdf"], restam: 1 }]);
+    await passar(MS_A_VISTA);
+    expect(fichas()).toEqual(["a.pdfO PDF está protegido por senha"]);
+    expect(andando()).toBe("parada");
+  });
+
+  it("Tentar novamente manda o mesmo, com o foco de volta a quem escolheu; desistir também diz que acabou", async () => {
+    render(<Tela><Documentos /></Tela>);
+    const campo = screen.getByLabelText("Documentos");
+    campo.focus();
+    soltar("a.pdf", "b.pdf");
+    for (const s of [0, 1]) await Subida.todas[s].responde(503, { detail: "Banco de dados ocupado" });
+    const [tentar] = screen.getAllByRole("button", { name: "Tentar novamente" });
+    tentar.focus();
+    fireEvent.click(tentar);
+    expect(document.activeElement).toBe(campo);
+    expect((Subida.todas[2].dados!.get("arquivo") as File).name).toBe("a.pdf");
+    await Subida.todas[2].responde(200, {});
+    expect(fichas()).toEqual(["b.pdfBanco de dados ocupado"]);
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de b.pdf" }));
+    expect(fichas()).toEqual([]);
+    expect(fins()).toEqual([{ entraram: [], restam: 2 }, { entraram: ["a.pdf"], restam: 1 }, { entraram: [], restam: 0 }]);
+  });
+
+  it("os que chegam no meio, ou durante a releitura do fim, entram na mesma fila; a resposta que se perdeu não segura os outros", async () => {
+    let reler!: () => void;
+    acabou.mockImplementationOnce(() => new Promise<void>(ok => { reler = ok; }));
+    render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf");
+    soltar("b.pdf");
+    expect(Subida.todas).toHaveLength(1);
+    await Subida.todas[0].responde(200, {});
+    Subida.todas[1].subiu(MB, MB);
+    await Subida.todas[1].cai();
+    expect(fins()).toEqual([{ entraram: ["a.pdf"], restam: 1 }]);
+    expect(andando()).toBe("andando");
+    soltar("c.pdf");
+    expect(Subida.todas).toHaveLength(2);
+    await act(async () => reler());
+    expect((Subida.todas[2].dados!.get("arquivo") as File).name).toBe("c.pdf");
+    await Subida.todas[2].responde(200, {});
+    expect(fins()[1]).toEqual({ entraram: ["c.pdf"], restam: 1 });
+    expect(andando()).toBe("parada");
+  });
+
+  const mensagens = () => [...document.querySelectorAll(".k-toast")].map(m => [".k-toast__titulo", ".k-toast__texto"].map(c => m.querySelector(c)?.textContent));
+
+  it("quem sai da página não para a fila, e lê o que foi recusado numa mensagem só, com os nomes", async () => {
+    const { rerender } = render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf", "b.pdf", "c.pdf", "d.pdf");
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    expect(mensagens()).toEqual([["Não foi possível enviar a.pdf", "O PDF está protegido por senha."]]);
+    await Subida.todas[1].responde(200, {});
+    await Subida.todas[2].responde(413, { detail: "Arquivo grande demais" });
+    await Subida.todas[3].responde(415, { detail: "O PDF está protegido por senha" });
+    expect(mensagens()).toEqual([["Não foi possível enviar 3 arquivos", "a.pdf, d.pdf: O PDF está protegido por senha. c.pdf: Arquivo grande demais."]]);
+    expect(fins()).toEqual([{ entraram: ["b.pdf"], restam: 3 }]);
+  });
+
+  it("a recusa que acabou de chegar vai com quem sai: a página pode trocar de passo sozinha antes de alguém a ler", async () => {
+    const { rerender } = render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf", "b.pdf");
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    await Subida.todas[1].responde(200, {});
+    expect(mensagens()).toEqual([]);
+    rerender(<Tela><p>O passo seguinte</p></Tela>);
+    expect(mensagens()).toEqual([["Não foi possível enviar a.pdf", "O PDF está protegido por senha."]]);
+  });
+
+  it("a recusa que já se leu não vai atrás de quem sai", async () => {
+    const { rerender } = render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf");
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    await passar(10_000);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    expect(mensagens()).toEqual([]);
+  });
+
+  describe("a resposta que se perde", () => {
+    const servidor = { tem: null as object | null, fora: true };
+    beforeEach(() => { Object.assign(servidor, { tem: null, fora: true }); });
+    const entrou = vi.fn(async () => { if (servidor.fora) throw new ApiErro(0, "Sem conexão com o servidor."); return servidor.tem; });
+    beforeEach(() => { entrou.mockClear(); });
+    const lidos: unknown[] = [];
+    beforeEach(() => { lidos.length = 0; });
+    /** `reenvia`: a rota reconhece o PDF que ja' tem, e a pergunta e' o proprio envio. */
+    function Notas({ reenvia }: { reenvia?: boolean }) {
+      const fila = useFilaDeEnvio({
+        enviar: async (envio, arquivo) => {
+          const fd = new FormData(); fd.append("arquivo", arquivo);
+          lidos.push(await envio.enviar("/api/medicoes/7/notas", fd, entrou, { ...(reenvia && { reenvia: (r: object) => ({ ...r, repetido: false }) }) }));
+        },
+        aoAcabar: ({ entraram, ...fim }) => acabou({ entraram: entraram.map(f => f.name), ...fim }),
+      });
+      return <><input type="file" multiple aria-label="Documentos" onChange={ev => fila.juntar([...ev.target.files!], undefined)} /><FilaDoEnvio fila={fila} /></>;
+    }
+    const cair = async (i: number) => { Subida.todas[i].subiu(MB, MB); await Subida.todas[i].cai(); };
+
+    it("com o servidor de volta, a ficha vermelha sai e a tela trata a resposta como se tivesse chegado agora", async () => {
+      render(<Tela><Notas /></Tela>);
+      soltar("a.pdf");
+      await cair(0);
+      expect(fichas()).toEqual([`a.pdf${SEM_RESPOSTA_DO_ENVIO}`]);
+      await passar(3000);
+      expect(fichas()).toHaveLength(1);
+      Object.assign(servidor, { fora: false, tem: { numero: 171 } });
+      await passar(1000);
+      expect(fichas()).toEqual([]);
+      expect(lidos).toEqual([{ numero: 171 }]);
+      expect(fins().at(-1)).toEqual({ entraram: ["a.pdf"], restam: 0 });
+      expect(Subida.todas).toHaveLength(1);
+    });
+
+    it("quem desiste no X continua sabendo do que entrou", async () => {
+      render(<Tela><Notas /></Tela>);
+      soltar("a.pdf");
+      await cair(0);
+      fireEvent.click(screen.getByRole("button", { name: "Desistir de a.pdf" }));
+      Object.assign(servidor, { fora: false, tem: { numero: 171 } });
+      await passar(1000);
+      expect(lidos).toEqual([{ numero: 171 }]);
+      expect(fins().at(-1)).toEqual({ entraram: ["a.pdf"], restam: 0 });
+    });
+
+    it("onde o servidor reconhece o arquivo que já tem, perguntar é mandar de novo: a tela trata a resposta como a do primeiro envio", async () => {
+      render(<Tela><Notas reenvia /></Tela>);
+      soltar("a.pdf");
+      await cair(0);
+      expect(Subida.todas).toHaveLength(2);                          // a pergunta, na hora: a rede ainda nao voltou
+      await Subida.todas[1].cai();
+      await passar(1000);
+      expect((Subida.todas[2].dados!.get("arquivo") as File).name).toBe("a.pdf");
+      await Subida.todas[2].responde(200, { numero: 171, repetido: true });
+      expect(lidos).toEqual([{ numero: 171, repetido: false }]);
+      expect(fichas()).toEqual([]);
+      expect(entrou).not.toHaveBeenCalled();
+    });
+
+    it("e quem desiste no X para isso: ninguém manda o que ele largou", async () => {
+      render(<Tela><Notas reenvia /></Tela>);
+      soltar("a.pdf");
+      await cair(0);
+      await Subida.todas[1].cai();
+      fireEvent.click(screen.getByRole("button", { name: "Desistir de a.pdf" }));
+      await passar(5000);
+      expect(Subida.todas).toHaveLength(2);
+      expect(lidos).toEqual([]);
+    });
   });
 });

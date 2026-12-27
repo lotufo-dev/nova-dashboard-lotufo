@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Abas, AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Carregando, EsqueletoLinhas, FIM_DA_CARGA, CartaoNumero, Chip, Dica, DicaIcone, EVENTO_JANELA, Falha, Ficha, Fichas,
-  idDaAba, Janela, LinhaGrupo, LinhaVazia, MaisAcoes, Numeros, Pares, Parada, Periodo, Prazo, Selo, Tabela, Vazio,
+  idDaAba, Janela, LinhaGrupo, LinhaVazia, MaisAcoes, Numeros, Pares, Parada, Periodo, Prazo, Selo, Tabela, Trava, Vazio,
 } from "./pecasKit";
 
 afterEach(cleanup);
@@ -85,6 +85,50 @@ describe("Janela", () => {
     const janela = screen.getByRole("dialog") as HTMLDialogElement;
     original.call(janela);   // fechada por fora
     expect(janela.hasAttribute("open")).toBe(true);
+  });
+
+  it("a tela que grava e não aceita fechar: fechada por fora (o terceiro Esc do Chrome), a janela volta, com a recusa que chegar", async () => {
+    let recusar!: () => void;
+    function Gravando() {
+      const [aberta, setAberta] = useState(true);
+      const [gravando, setGravando] = useState(true);
+      recusar = () => setGravando(false);
+      return <Janela titulo="Registrar carta" aberta={aberta} aoFechar={() => { if (!gravando) setAberta(false); }}>{!gravando && <p role="alert">Data inválida</p>}</Janela>;
+    }
+    render(<Gravando />);
+    const janela = screen.getByRole("dialog") as HTMLDialogElement;
+    act(() => janela.close());
+    await waitFor(() => expect(janela.hasAttribute("open")).toBe(true));
+    act(() => recusar());
+    expect(within(janela).getByRole("alert").textContent).toBe("Data inválida");
+    act(() => janela.close());                                     // agora a tela aceita
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await new Promise(r => setTimeout(r, 5));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // o cancel e o close da janela de dentro chegam, pelo React, tambem a' de fora: fechar a confirmacao levava junto o e-mail escrito
+  it("janela dentro de janela: o Esc e o fechamento pelo navegador fecham só a de cima", async () => {
+    function Email() {
+      const [email, setEmail] = useState(true);
+      const [confirmar, setConfirmar] = useState(true);
+      return (
+        <Janela titulo="E-mail" aberta={email} aoFechar={() => setEmail(false)}>
+          <button type="button" onClick={() => setConfirmar(true)}>Enviar</button>
+          <Janela titulo="Confirmar" aberta={confirmar} aoFechar={() => setConfirmar(false)}><button type="button">Confirmar e enviar</button></Janela>
+        </Janela>
+      );
+    }
+    render(<Email />);
+    const abertas = () => screen.queryAllByRole("dialog").map(d => within(d).getAllByRole("heading")[0].textContent);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Confirmar e enviar" }), { key: "Escape" });
+    expect(abertas()).toEqual(["E-mail"]);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    act(() => (screen.getByRole("dialog", { name: "Confirmar" }) as HTMLDialogElement).close());
+    await new Promise(r => setTimeout(r, 5));
+    expect(abertas()).toEqual(["E-mail"]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(abertas()).toEqual([]);
   });
 
   it("focoAoFechar: aberta sem foco (arrasto), ao fechar o foco vai para o alvo e não para o body", () => {
@@ -586,6 +630,53 @@ describe("Tabela, vazio, falha, espera e aviso", () => {
   it("aviso com tom e papel", () => {
     render(<Aviso tom="alerta" titulo="Backup atrasado" papel="status">Último há 3 dias.</Aviso>);
     expect(screen.getByRole("status").className).toBe("k-aviso k-aviso--alerta");
+  });
+});
+
+describe("Trava", () => {
+  const campo = () => screen.getByLabelText("Nº do ofício") as HTMLInputElement;
+  const formulario = (gravando: boolean) => (
+    <><Trava fechada={gravando}><label>Nº do ofício<input /></label></Trava><button type="button">Cancelar</button></>
+  );
+  /** O Chrome tira o foco do campo no instante em que ele se desliga, com o React ainda mexendo na pagina (o jsdom, nao). */
+  function comoNoChrome() {
+    const escrever = Element.prototype.setAttribute;
+    vi.spyOn(HTMLFieldSetElement.prototype, "setAttribute").mockImplementation(function (this: Element, nome: string, valor: string) {
+      if (nome === "disabled" && this.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      escrever.call(this, nome, valor);
+    });
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it("desliga os campos enquanto grava e, na recusa, devolve o foco a quem o tinha", () => {
+    comoNoChrome();
+    const { rerender } = render(formulario(false));
+    campo().focus();
+    rerender(formulario(true));
+    expect(campo().matches(":disabled")).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    rerender(formulario(false));
+    expect(campo().matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(campo());
+  });
+
+  it("quem estava em outro lugar, ou foi para ele no meio, fica onde está", () => {
+    comoNoChrome();
+    const { rerender } = render(formulario(false));
+    const gravar = () => { rerender(formulario(true)); rerender(formulario(false)); };
+    gravar();
+    expect(document.activeElement).toBe(document.body);
+    act(() => campo().focus());
+    act(() => campo().blur());                          // saiu do campo antes de gravar
+    gravar();
+    expect(document.activeElement).toBe(document.body);
+    act(() => campo().focus());
+    rerender(formulario(true));
+    act(() => screen.getByRole("button", { name: "Cancelar" }).focus());
+    rerender(formulario(false));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancelar" }));
+    gravar();                                           // o campo de antes nao puxa o foco numa gravacao seguinte
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancelar" }));
   });
 });
 

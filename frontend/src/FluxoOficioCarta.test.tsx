@@ -39,7 +39,7 @@ describe("Texto da carta mudado e ainda não montado", () => {
     expect(falta.textContent).toContain("o PDF assinado deixa de valer e a carta nova precisa ser assinada");
     expect(pdf()).toBeNull();
     expect(botao("Baixar para assinar (3 páginas)").disabled).toBe(true);
-    expect((screen.getByLabelText("Anexar o PDF assinado") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByLabelText("Anexar o PDF assinado").getAttribute("aria-disabled")).toBe("true");
     expect(botao("Prévia do e-mail").disabled).toBe(true);
     expect(botao("Montar carta").disabled).toBe(false);
     escrever("Pedimos 90 dias a mais.");                       // voltou ao texto do PDF: nada falta
@@ -267,6 +267,7 @@ describe("Duas pessoas no mesmo ofício", () => {
   const MOTIVO = "Esta carta foi montada por Engenharia em 27/12 às 10:05, depois que esta página foi aberta: confira o texto de agora";
   const mudou = () => new ApiErro(409, MOTIVO, { codigo: "CARTA_MUDOU", mensagem: MOTIVO });
   const cartao = (p: Pleito, aoMudar: () => void) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>;
+  const montagens = () => api.mock.calls.filter(c => c[0] === "/api/pleitos/4/montar").map(c => JSON.parse(c[1].body));
 
   it("montar diz qual carta a tela mostrava; recusado, o texto digitado fica e o da colega aparece ao lado", async () => {
     api.mockRejectedValueOnce(mudou()).mockResolvedValue({});
@@ -275,14 +276,14 @@ describe("Duas pessoas no mesmo ofício", () => {
     escrever("Pedimos 90 dias a mais. Meu parágrafo.");
     fireEvent.click(botao("Montar carta"));
     expect((await screen.findByRole("alert")).textContent).toBe(MOTIVO);
-    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ corpo: "Pedimos 90 dias a mais. Meu parágrafo.", carta_vista: LIDO.montado_sha256, assinada_vista: null });
+    expect(montagens()).toEqual([{ corpo: "Pedimos 90 dias a mais. Meu parágrafo.", carta_vista: LIDO.montado_sha256, assinada_vista: null }]);
     expect(aoMudar).toHaveBeenCalledTimes(1);
     rerender(cartao(DA_COLEGA, aoMudar));
     expect(texto().value).toBe("Pedimos 90 dias a mais. Meu parágrafo.");
     expect(screen.getByText("Pedimos 90 dias a mais. Parágrafo da colega.")).toBeTruthy();
     fireEvent.click(botao("Montar carta"));                              // a pessoa viu e decidiu: vale o dela
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-    expect(JSON.parse(api.mock.calls[1][1].body).carta_vista).toBe(DA_COLEGA.montado_sha256);
+    await waitFor(() => expect(montagens()).toHaveLength(2));
+    expect(montagens()[1].carta_vista).toBe(DA_COLEGA.montado_sha256);
   });
 
   it("a colega anexou a assinada depois: montar é recusado, o cartão a mostra, e o clique seguinte pergunta antes de trocá-la", async () => {
@@ -296,8 +297,8 @@ describe("Duas pessoas no mesmo ofício", () => {
     rerender(cartao({ ...LIDO, situacao: "assinado", assinado_arquivo: "pleitos/a.pdf", assinado_sha256: "9".repeat(64) }, aoMudar));
     fireEvent.click(botao("Montar carta"));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Montar de novo" }));
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-    expect(JSON.parse(api.mock.calls[1][1].body)).toMatchObject({ carta_vista: LIDO.montado_sha256, assinada_vista: "9".repeat(64) });
+    await waitFor(() => expect(montagens()).toHaveLength(2));
+    expect(montagens()[1]).toMatchObject({ carta_vista: LIDO.montado_sha256, assinada_vista: "9".repeat(64) });
   });
 
   it("quem monta e segue escrevendo antes de a página se reler não lê que foi outra tela; a colega que monta depois aparece", async () => {

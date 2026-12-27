@@ -344,6 +344,23 @@ describe("Exportar CSV da competência", () => {
     expect(await screen.findByText("Baixado: medicoes-2026-10-sinfra.csv")).toBeTruthy();
   });
 
+  // o botao do outro mes girava com o arquivo deste, e o clique nele nao fazia nada
+  it("trocado o mês com o arquivo a caminho, o botão baixa o do mês novo, e os dois chegam", async () => {
+    const entregar: ((nome: string) => void)[] = [];
+    baixarArquivo.mockImplementation(() => new Promise<string>(ok => { entregar.push(ok); }));
+    await abrirComMensagens("/medicoes/mes?competencia=2026-10");
+    fireEvent.click(exportar());
+    await act(async () => { trocarBusca({ competencia: "2026-09" }); });
+    fireEvent.click(exportar());
+    expect(baixarArquivo.mock.calls.map(c => c[1])).toEqual(["medicoes-2026-10.csv", "medicoes-2026-09.csv"]);
+    expect(screen.getByRole("link", { name: "Baixando…" })).toBeTruthy();
+    await act(async () => { entregar[1]("medicoes-2026-09.csv"); });
+    await act(async () => { entregar[0]("medicoes-2026-10.csv"); });
+    expect(await screen.findByText("Baixado: medicoes-2026-09.csv")).toBeTruthy();
+    expect(await screen.findByText("Baixado: medicoes-2026-10.csv")).toBeTruthy();
+    expect(exportar()).toBeTruthy();
+  });
+
   it("a falha é do recorte pedido: trocado o mês, ela sai; a que chega depois diz de qual arquivo é", async () => {
     let recusar!: (e: Error) => void;
     baixarArquivo.mockRejectedValueOnce(new ApiErro(500, "Falhou")).mockReturnValueOnce(new Promise((_, erro) => { recusar = erro; }));

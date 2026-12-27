@@ -46,11 +46,13 @@ async function montarCartaCom(e: ReturnType<typeof servidor>, falha: Falha, tela
   fireEvent.change(campoDaCarta()!, { target: { value: DIGITADO } });
   e.cai = falha;
   fireEvent.click(screen.getByRole("button", { name: "Montar carta" }));
-  await screen.findAllByText(erroDe(falha, true).message);
-  // so' o servidor que respondeu com erro pode ter deixado um envio retido: ai' a tela se le de novo
+  await screen.findAllByText(falha === "rede" ? /Sem conexão com o servidor\.$/ : erroDe(falha, true).message);
+  // so' o servidor que respondeu com erro pode ter deixado um envio retido: ai' a tela se le de novo. Sem resposta, so' se
+  // pergunta se o pedido entrou: a releitura falharia junto
   if (falha === "servidor") await waitFor(() => expect(e.leiturasFalhas).toBeGreaterThan(0));
   await new Promise(ok => setTimeout(ok, 20));
-  if (falha !== "servidor") expect(e.leiturasFalhas).toBe(0);
+  if (falha === "sessao") expect(e.leiturasFalhas).toBe(0);
+  if (falha !== "servidor") expect(screen.queryByText(/Não foi possível atualizar/)).toBeNull();
   expect(campoDaCarta()?.value).toBe(DIGITADO);
 }
 
@@ -109,14 +111,14 @@ describe("O texto digitado fica depois do erro", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Enviar a nota" }));
     // sem a resposta, o e-mail pode ter saido: a frase diz isso, e nao so' que a rede caiu
     const motivo = falha === "rede" ? /o e-mail pode ter saído\. Confira a caixa de Enviados/ : erroDe(falha, true).message;
-    expect(await within(screen.getByRole("dialog")).findByText(motivo)).toBeTruthy();
-    if (falha !== "sessao") await screen.findByText("Não foi possível atualizar o envio.");
+    expect(await within(screen.getByRole("dialog")).findByText(motivo, {}, { timeout: 8000 })).toBeTruthy();
+    if (falha === "servidor") await screen.findByText("Não foi possível atualizar o envio.");
     await new Promise(ok => setTimeout(ok, 20));
     expect(assunto()?.value).toBe("Assunto que a pessoa escreveu");
-    if (falha === "sessao") return;
     e.cai = null;
+    if (falha !== "servidor") { expect(screen.queryByText("Não foi possível atualizar o envio.")).toBeNull(); return; }
     fireEvent.click(within(screen.getByText("Não foi possível atualizar o envio.").closest(".k-falha") as HTMLElement).getByRole("button", { name: "Tentar novamente" }));
     await waitFor(() => expect(screen.queryByText("Não foi possível atualizar o envio.")).toBeNull());
     expect(assunto()?.value).toBe("Assunto que a pessoa escreveu");
-  });
+  }, 12_000);
 });

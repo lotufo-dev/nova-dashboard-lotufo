@@ -2,6 +2,7 @@
 // envia segue no servidor mesmo que a aba recarregue; a reserva do envio impede o segundo e-mail.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, ApiErro } from "./api";
+import type { SituacaoDoEmail } from "./emailAoOrgao";
 import { fmtTamanho } from "./formato";
 
 export type Andamento = {
@@ -50,6 +51,10 @@ export function useAndamento(pid: number | null, ativo: boolean, aoAcabar?: (l: 
   }, [pid, ativo]);
   return ativo ? andamento : null;
 }
+
+/** O e-mail da nota, para quem perdeu a resposta do envio. Reservado e sem pedido enviando, o envio ficou retido. */
+export const situacaoDaNota = (pid: number): Promise<SituacaoDoEmail> => api<LeituraAndamento>(`/api/notas/envio/${pid}/andamento`)
+  .then(l => (l.enviado ? "saiu" : l.andamento ? "saindo" : l.envio_reservado_em ? "retido" : "nao"));
 
 /** A barra do envio: a frase do passo e os bytes que ja' subiram. */
 export function ProgressoEnvio({ andamento }: { andamento: Andamento | null }) {

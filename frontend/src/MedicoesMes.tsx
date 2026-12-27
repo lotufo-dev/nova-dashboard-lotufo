@@ -1,6 +1,6 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useEffect, useState, type ReactNode } from "react";
-import { Baixar, FalhaAoBaixar, useBaixar, type ControleDeBaixar } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import { focarQuandoSair } from "./foco";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -151,8 +151,6 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
   const { dados: lidos, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
-  const baixador = useBaixar();
-  const [csvPedido, setCsvPedido] = useState("");
   const opera = usuario.perfil !== "diretoria";
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
@@ -258,7 +256,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   if (etapa) csv.set("etapa", etapa);
   if (texto) csv.set("busca", texto);
   const urlCsv = `/api/medicoes/mes.csv?${csv.toString()}`;
-  const exportar: ControleDeBaixar = { ...baixador, baixar: (pedir, op) => { setCsvPedido(urlCsv); return baixador.baixar(pedir, op); } };
+  const exportar = useBaixar(urlCsv);
   const titulo = etapa
     ? (
       <span className="k-chip k-chip--ficha">
@@ -427,7 +425,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       {cartaoComp}
       {/* a falha e' do recorte pedido: trocado o mes ou o filtro, sai da tela, e a que ainda chegar vai na mensagem, com o
           nome do arquivo */}
-      {csvPedido === urlCsv && <FalhaAoBaixar controle={baixador} />}
+      <FalhaAoBaixar controle={exportar} />
       <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência">
         {cabT}
         {corpo}

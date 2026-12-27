@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { EnvioFeito, enviosDoGrupo } from "./PassoEnvio";
+import { MS_PERGUNTA } from "./pedidoConferido";
 import type { ProtocoloDet } from "./Protocolo";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
@@ -76,6 +77,40 @@ describe("Envio da nota feito", () => {
     expect((screen.getByLabelText("Nº do processo no órgão") as HTMLInputElement).value).toBe("PROC-00");
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(screen.getByText("PROC-0001")).toBeTruthy();
+  });
+
+  // a leitura que falha ficava em "Lendo…" para sempre, com o campo pronto para gravar por cima do processo que ja' existe
+  it("a lista de envios que não se leu: o motivo e o Tentar novamente, sem dizer que não há envio nem oferecer o campo", async () => {
+    let ler!: () => void;
+    const aoLerProtocolos = vi.fn(() => new Promise<void>(ok => { ler = ok; }));
+    const m = med();
+    const passo = (protocolos: ProtocoloDet[] | null, erroProtocolos = "") => (
+      <EnvioFeito m={m} grupo={[m]} junta={false} contratoId={20} protocolos={protocolos} erroProtocolos={erroProtocolos} aoLerProtocolos={aoLerProtocolos} podeEditar aoMudar={() => {}} />);
+    const { rerender } = render(passo(null, "Banco de dados ocupado"));
+    const falha = screen.getByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível ler o envio e o processo no órgão.");
+    expect(falha.textContent).toContain("Banco de dados ocupado");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText("—")).toBeNull();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(screen.getByRole("button", { name: "Tentar novamente" }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => ler());
+    rerender(passo([PROTOCOLO]));
+    expect(screen.getByText("PROC-0001")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // quem ja' escrevia quando a leitura falhou nao perde o que escreveu
+    cleanup();
+    const { rerender: falhar } = render(passo(null));
+    fireEvent.change(screen.getByLabelText("Nº do processo no órgão"), { target: { value: "PROC-00" } });
+    falhar(passo(null, "Banco de dados ocupado"));
+    expect((screen.getByLabelText("Nº do processo no órgão") as HTMLInputElement).value).toBe("PROC-00");
+  });
+
+  it("a medição só com envio externo não depende dessa lista: o campo aparece mesmo com ela sem se ler", () => {
+    const m = med({ protocolos: [reg(9, "2026-11-14", { numero_processo: "PROC-0009" })] });
+    montar({ m, grupo: [m], protocolos: null, erroProtocolos: "Banco de dados ocupado" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("PROC-0009")).toBeTruthy();
   });
 
   it("Salvar grava o link do SIGA: no lugar do campo fica o que foi gravado, por quem e quando, e a página lê de novo", async () => {
@@ -187,18 +222,62 @@ describe("Envio da nota feito", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
-  it("quem saiu da página antes da resposta fica sabendo que o processo não foi salvo", async () => {
+  it.each([
+    ["recusou", new ApiErro(422, "Link do SIGA inválido"), "O processo não foi salvo", "16ª Medição. Link do SIGA inválido."],
+    ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira se o processo foi salvo", "16ª Medição. A resposta do servidor não chegou."],
+  ])("quem saiu da página antes da resposta lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
     let recusar: (e: unknown) => void = () => {};
-    api.mockImplementation(() => new Promise((_, r) => { recusar = r; }));
+    api.mockImplementation((_rota: string, pedido?: RequestInit) => (pedido?.method === "POST" ? new Promise((_, r) => { recusar = r; }) : Promise.reject(erro)));
     const m = med();
     const { rerender } = render(<EnvioFeito m={m} grupo={[m]} junta={false} contratoId={20} protocolos={[SEM_PROCESSO]} podeEditar aoMudar={() => {}} />, { wrapper: ProvedorMensagens });
     fireEvent.change(screen.getByRole("textbox", { name: "Nº do processo no órgão" }), { target: { value: "PROC-0002" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     rerender(<p>Outra página</p>);
-    recusar(new ApiErro(0, "Sem conexão com o servidor."));
+    recusar(erro);
     const mensagem = await screen.findByRole("alert");
-    expect(mensagem.textContent).toContain("O processo não foi salvo");
-    expect(mensagem.textContent).toContain("16ª Medição. Sem conexão com o servidor.");
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => mensagem.querySelector(c)!.textContent)).toEqual([titulo, texto]);
+  });
+
+  // o servidor tinha salvo, e a tela dizia "Sem conexão com o servidor."
+  it.each([
+    ["o nº, no envio pelo sistema", "PROC-0002", { numero_orgao: "PROC-0002" }, {}],
+    ["o link, no envio pelo sistema", "https://siga.exemplo.gov.br/p?codigo=SIGA-77", { siga: { codigo: "SIGA-77", link: null } }, {}],
+    ["o nº, no envio externo", "PROC-0002", null, { protocolos: [reg(9, "2026-11-14", { numero_processo: "PROC-0002" })] }],
+    ["o link, no envio externo", "https://siga.exemplo.gov.br/p?codigo=SIGA-77", null, { protocolos: [reg(9, "2026-11-14")], siga_registrado_em: "2026-12-25" }],
+  ])("a resposta que se perde: com o servidor de volta, ele diz que salvou (%s)", async (_caso, digitado, protocolo, medicao) => {
+    vi.useFakeTimers();
+    try {
+      let fora = true;
+      api.mockImplementation(async (rota: string, pedido?: RequestInit) => {
+        if (fora || pedido?.method === "POST") throw new ApiErro(0, "Sem conexão com o servidor.");
+        return rota.endsWith("/protocolos") ? { protocolos: protocolo ? [{ ...SEM_PROCESSO, ...protocolo }] : [] } : med(medicao);
+      });
+      const m = protocolo ? med() : med({ protocolos: [reg(9, "2026-11-14")] });
+      const { aoMudar } = montar({ m, comSiga: true, protocolos: protocolo ? [SEM_PROCESSO] : [] });
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: digitado } });
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("alert").textContent).toBe("Não foi possível confirmar se o processo foi salvo. Sem conexão com o servidor.");
+      expect(aoMudar).not.toHaveBeenCalled();
+      fora = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+      expect(screen.getByText("Processo salvo.")).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("o processo de antes não passa pelo que se mandou", async () => {
+    api.mockImplementation(async (rota: string, pedido?: RequestInit) => {
+      if (pedido?.method === "POST") throw new ApiErro(0, "Sem conexão com o servidor.");
+      return rota.endsWith("/protocolos") ? { protocolos: [PROTOCOLO] } : med();
+    });
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Trocar o processo" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "PROC-0002" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
+    expect(screen.queryByText("Processo salvo.")).toBeNull();
   });
 
   it("vazio, Salvar diz o que falta e não grava", () => {

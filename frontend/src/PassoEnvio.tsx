@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { IconeKit } from "./iconesKit";
 import { FINAIS, tituloMedicao } from "./medicao";
 import { Bloco, BotaoLink, Botao, Campo, FeitoEm, LinhaLista, Lista, Recusa, Traco } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
-import { Selo } from "./pecasKit";
+import { Falha, Selo } from "./pecasKit";
+import { usePedidoConferido } from "./pedidoConferido";
 import type { ProtocoloDet } from "./Protocolo";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, fmtHora } from "./tempo";
@@ -45,17 +46,25 @@ const ehLink = (t: string) => /^https?:\/\//i.test(t);
 /** O processo da medicao no orgao como o servidor o guarda: o nº (o do envio pelo sistema ou, no externo, o do registro mais
  *  novo) e o processo do SIGA ligado pelo link. No envio externo a lista da obra so' diz que ha' um link gravado. */
 type Gravado = { numero: string | null; link: string | null; codigo: string | null };
+const linkGravadoEm = (x: Medicao) => (x as Medicao & { siga_registrado_em?: string | null }).siga_registrado_em ?? null;
 
 function gravadoDe(x: Medicao, protocolos: ProtocoloDet[] | null): Gravado | null {
   const doSistema = (protocolos ?? []).filter(p => p.situacao === "enviado" && p.medicoes.some(y => y.id === x.id));
   const externos = x.protocolos.filter(r => !r.protocolo_id);
   const siga = doSistema.map(p => p.siga).find(Boolean) ?? null;
   const numero = doSistema.map(p => p.numero_orgao).find(Boolean) ?? externos.map(r => r.numero_processo).filter(Boolean).at(-1) ?? null;
-  const linkDoExterno = doSistema.length === 0 && externos.length > 0 && !!(x as Medicao & { siga_registrado_em?: string | null }).siga_registrado_em;
+  const linkDoExterno = doSistema.length === 0 && externos.length > 0 && !!linkGravadoEm(x);
   return numero || siga || linkDoExterno ? { numero, link: siga?.link ?? null, codigo: siga?.codigo ?? null } : null;
 }
 
-export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar, comSiga = false, atual, aoIrAtual, aoMudar }: {
+/** O processo que a medicao tem `agora` e' o que se mandou? Do link no envio externo o servidor so' diz quando ele foi gravado. */
+function processoEntrou(texto: string, antes: Medicao, agora: Medicao, protocolos: ProtocoloDet[]): boolean {
+  const g = gravadoDe(agora, protocolos);
+  if (!ehLink(texto)) return g?.numero === texto;
+  return g?.codigo ? texto.includes(g.codigo) : !!g && linkGravadoEm(agora) !== linkGravadoEm(antes);
+}
+
+export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, erroProtocolos = "", aoLerProtocolos, podeEditar, comSiga = false, atual, aoIrAtual, aoMudar }: {
   /** a medicao da pagina e o grupo (no par, a medicao e o reajuste) */
   m: Medicao; grupo: Medicao[];
   /** o orgao junta medicao e reajuste num processo so' (SINFRA, Pref. VG) */
@@ -63,6 +72,8 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar
   contratoId: number;
   /** os protocolos da obra (useProtocolos(...).dados?.protocolos); null enquanto le */
   protocolos: ProtocoloDet[] | null;
+  /** por que a lista nao se leu, e a leitura de novo */
+  erroProtocolos?: string; aoLerProtocolos?: () => Promise<unknown>;
   podeEditar: boolean;
   /** a obra acompanha o processo pelo SIGA: o campo e' "Processo ou link do SIGA" */
   comSiga?: boolean;
@@ -78,12 +89,18 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar
   const edita = podeEditar && !FINAIS.includes(m.estado);
   const unidades = abertas.length === 0 ? [] : junta ? [abertas] : abertas.map(x => [x]);
   const rotulo = comSiga ? "Processo ou link do SIGA" : "Nº do processo no órgão";
+  // o envio pelo sistema e o processo dele so' estao na lista: sem ela, nao da' para dizer que nao ha' nada
+  const naLista = (x: Medicao) => x.protocolos.some(r => r.protocolo_id);
+  const semLer = protocolos === null && !!erroProtocolos && grupo.some(naLista);
+  const [lendoDeNovo, setLendoDeNovo] = useState(false);
+  const lerDeNovo = () => { setLendoDeNovo(true); void aoLerProtocolos?.().finally(() => setLendoDeNovo(false)); };
 
   return (
     <>
       <FeitoEm data={dia(primeiro)} atual={atual} aoIrAtual={aoIrAtual} />
       <Bloco titulo="Envios">
-        {linhas.length === 0 && <p className="k-texto"><Traco /></p>}
+        {semLer ? <Falha titulo="Não foi possível ler o envio e o processo no órgão." aoTentar={lerDeNovo} tentando={lendoDeNovo}>{erroProtocolos}</Falha>
+          : linhas.length === 0 && <p className="k-texto"><Traco /></p>}
         {linhas.map(l => (
           <p key={l.chave} className="k-texto">
             {l.sistema
@@ -98,13 +115,13 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar
             const qual = !junta && grupo.length > 1 ? tituloMedicao(u[0]) : null;
             const gravado = u.map(x => gravadoDe(x, protocolos)).find(Boolean);
             return gravado ? <Lista key={u.map(x => x.id).join("-")}><LinhaDoProcesso gravado={gravado} qual={qual} /></Lista>
-              : <p key={u.map(x => x.id).join("-")} className="k-texto">{qual && <>{qual}: </>}<Traco /></p>;
+              : semLer ? null : <p key={u.map(x => x.id).join("-")} className="k-texto">{qual && <>{qual}: </>}<Traco /></p>;
           })
         ) : unidades.map(u => {
           const qual = unidades.length > 1 ? tituloMedicao(u[0]) : null;
-          return <ProcessoNoOrgao key={u.map(x => x.id).join("-")} ms={u} rotulo={qual ? `${rotulo} · ${qual}` : rotulo} qual={qual}
+          return <ProcessoNoOrgao key={u.map(x => x.id).join("-")} contratoId={contratoId} ms={u} rotulo={qual ? `${rotulo} · ${qual}` : rotulo} qual={qual}
             gravado={u.map(x => gravadoDe(x, protocolos)).find(Boolean) ?? null} comSiga={comSiga} aoMudar={aoMudar}
-            lendo={protocolos === null && u.some(x => x.protocolos.some(r => r.protocolo_id))} />;
+            lendo={protocolos === null && u.some(naLista)} semLer={semLer && u.some(naLista)} />;
         })}
         {edita && (
           <p className="k-texto">
@@ -138,10 +155,12 @@ function LinhaDoProcesso({ gravado, qual, porVoceAs, acao }: {
 
 /** O processo (o nº ou o link do SIGA) de uma unidade: no par que o orgao junta, gravado nas duas medicoes. Issue #1114:
  *  o que esta' gravado se le; o campo so' abre sem nada gravado, no "Trocar" ou na recusa. */
-function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }: {
-  ms: Medicao[]; rotulo: string; qual: string | null; gravado: Gravado | null;
+function ProcessoNoOrgao({ contratoId, ms, rotulo, qual, gravado, lendo, semLer, comSiga, aoMudar }: {
+  contratoId: number; ms: Medicao[]; rotulo: string; qual: string | null; gravado: Gravado | null;
   /** a lista de envios da obra ainda nao chegou: o processo pode ja' estar gravado */
   lendo: boolean;
+  /** ela nao se leu: o campo gravaria por cima do processo que ninguem viu */
+  semLer: boolean;
   comSiga: boolean; aoMudar: (aviso?: string) => void;
 }) {
   const id = useId();
@@ -167,8 +186,7 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
   const mudou = !vale || !!erro || numero.trim() !== atual;
   const erroNumero = tentou && !numero.trim() ? (comSiga ? "Informe o nº do processo ou o link do SIGA." : "Informe o nº do processo no órgão.") : undefined;
 
-  const naTela = useRef(false);
-  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  const conferir = usePedidoConferido();
   // o foco acompanha: do Trocar para o campo, e do Salvar ou Cancelar, que saem da tela, para o Trocar
   const foco = useRef(false);
   useEffect(() => {
@@ -189,23 +207,35 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
     setOcupado(true); setErro("");
     const gravadas: string[] = [];
     try {
-      for (const x of ms) {
-        await api(`/api/notas/${x.id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: texto }) });
-        gravadas.push(tituloMedicao(x));
-      }
-      setSalvo({ texto, as: fmtHora(new Date().toISOString()), antes: leitura });
-      trocar(false);
-      mostrar({ titulo: "Processo salvo." });
-      aoMudar();
+      await conferir<unknown>(async () => {
+        for (const x of ms) {
+          await api(`/api/notas/${x.id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: texto }) }).catch((e: unknown) => {
+            throw e instanceof ApiErro && gravadas.length > 0
+              ? new ApiErro(e.status, `${comPontoFinal(e.message)} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.`) : e;
+          });
+          gravadas.push(tituloMedicao(x));
+        }
+      }, async () => {
+        const { protocolos } = await api<{ protocolos: ProtocoloDet[] }>(`/api/contratos/${contratoId}/protocolos`);
+        for (const x of ms) if (!processoEntrou(texto, x, await api<Medicao>(`/api/medicoes/${x.id}`), protocolos)) return null;
+        return true;
+      }, {
+        leva: texto, formulario: true, dizer: setErro,
+        feito: (_r, aberto) => {
+          setSalvo({ texto, as: fmtHora(new Date().toISOString()), antes: leitura });
+          if (aberto) trocar(false);
+          mostrar({ titulo: "Processo salvo." });
+          aoMudar();
+        },
+        recado: () => ({ naoDeu: "O processo não foi salvo", se: "se o processo foi salvo", onde: ms.map(tituloMedicao).join(" e ") }),
+      });
     } catch (e) {
-      const motivo = gravadas.length > 0 ? `${comPontoFinal(mensagemDeErro(e))} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.` : mensagemDeErro(e);
-      setErro(motivo);
-      // quem ja' foi a outra pagina nao ve o campo
-      if (!naTela.current) mostrar({ titulo: "O processo não foi salvo", texto: `${ms.map(tituloMedicao).join(" e ")}. ${comPontoFinal(motivo)}`, tom: "alerta", permanente: true });
-      if (gravadas.length > 0) aoMudar();   // a pagina le de novo e mostra o que ja' foi gravado
+      setErro(mensagemDeErro(e));
+      if (gravadas.length > 0) aoMudar();          // a pagina le de novo e mostra o que ja' foi gravado
     } finally { setOcupado(false); }
   }
 
+  if (semLer && !trocando) return null;            // quem ja' escrevia continua com o que escreveu
   if (!aberto) {
     return (
       <Lista>

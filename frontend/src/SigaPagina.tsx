@@ -5,7 +5,7 @@ import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
 import { ConfirmarOutroProcesso, outrosProcessos, rotuloDaMedicao, semProcessoAntes } from "./medicaoComOutroProcesso";
-import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada, TentarNovamente } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada, TentarNovamente, Trava } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
@@ -288,7 +288,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
           {gravando ? <><Girador />Acompanhando…</> : "Acompanhar"}
         </button>
       </>}>
-      <fieldset className="k-form__trava" disabled={gravando}>
+      <Trava fechada={gravando}>
         {topo && (
           <Aviso tom="ruim" titulo={topo.texto} papel="alert">
             {topo.id !== null && <button type="button" className="k-link" onClick={() => aoAbrirExistente(topo.id as number)}>Abrir o processo</button>}
@@ -405,7 +405,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
             : "A prévia do nome aparece quando a categoria e a obra estiverem escolhidas."}</p>
         </div>
         {desligado && !gravando && !existente && falta.length > 0 && <p className="k-form__nota" id="sg-falta">Para acompanhar, preencha: {juntarComE(falta)}.</p>}
-      </fieldset>
+      </Trava>
     </Janela>
   );
 }
