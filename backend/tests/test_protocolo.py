@@ -681,7 +681,8 @@ def test_oficio_com_um_reajuste_sem_termo_cita_so_a_competencia_coberta(cenario)
     m24 = _reajuste(c, ids["mtpar"], 24, "2027-09")
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"], m24], "303")
     texto = _carta_montada(c, ids, pid)
-    assert FRASE in texto and "09/2027" not in texto and "{" not in texto
+    # a frase do termo so' cita a coberta; o periodo da carta diz os dois meses
+    assert FRASE in texto and "competência 09/2027" not in texto and "01/09/2027 a 30/09/2027" in texto and "{" not in texto
     assert [x["mensagem"] for x in protocolo.detalhe(c, pid)["pendencias"] if x["codigo"] == "sem_apostilamento"] == [
         "Nenhum apostilamento cobre 09/2027; a nota de reajuste não pode sair antes dele."]
 
@@ -1841,3 +1842,24 @@ def test_fiscal_novo_sem_email_tira_o_de_antes_do_email_da_nota(cenario):
     assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "fiscal_sem_email"] == [
         "Carlos Exemplo, fiscal da obra agora, está sem e-mail no cadastro, e fiscal@exemplo.gov.br, do fiscal de antes, saiu do "
         "Para e do Cc: confira quem recebe"]
+
+
+def test_notas_de_dois_meses_no_mesmo_envio_dizem_os_dois(cenario):
+    """O botao "Juntar" serve para a nota de outro mes: a carta, o assunto e o nome do PDF dizem o de cada medicao, e nao so' o
+    da primeira. A medicao e o reajuste do mesmo mes seguem com um periodo so'."""
+    c, ids = cenario
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) VALUES (?, 24, 'execucao', '2026-10', "
+              "'nota_emitida')", (ids["mtpar"],))
+    outra = c.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    c.commit()
+    k = dict(c.execute("SELECT * FROM contratos WHERE id=?", (ids["mtpar"],)).fetchone())
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"], outra], "301")
+    p = protocolo._linha(c, pid)
+
+    def campos(quais):
+        ms = [dict(c.execute("SELECT * FROM medicoes WHERE id=?", (m,)).fetchone()) for m in quais]
+        r = protocolo._campos(c, p, k, "mtpar", {}, ms, "")
+        return r["competencia"], r["periodo"]
+    assert campos([ids["mtpar_exec"], outra]) == ("09/2026 e 10/2026", "01/09/2026 a 30/09/2026 e 01/10/2026 a 31/10/2026")
+    assert campos([ids["mtpar_exec"], ids["mtpar_reaj"]]) == ("09/2026", "01/09/2026 a 30/09/2026")
+    assert protocolo.nome_arquivo(c, p) == "CT-301-LT-2026 - Obra MTPAR - 23ª e 24ª Medição (09.2026 e 10.2026).pdf"

@@ -205,6 +205,15 @@ def _periodo(conn, m: dict) -> str:
     return f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}"
 
 
+def _de_cada_mes(ms: list[dict]) -> list[dict]:
+    """A primeira medicao de cada competencia do envio, na ordem dele: a medicao e o reajuste do mesmo mes contam uma vez."""
+    return list({m["competencia"]: m for m in reversed(ms)}.values())[::-1]
+
+
+def _periodos(conn, ms: list[dict]) -> str:
+    return " e ".join(dict.fromkeys(_periodo(conn, m) for m in _de_cada_mes(ms)))
+
+
 def _docs_nota(conn, medicao_ids: list[int]) -> list[dict]:
     """Os PDFs de nota e a FRC assinada que vao ao orgao, na ordem do envio: a unica lista de onde saem o PDF unico,
     os anexos soltos, os numeros da carta, o corpo do e-mail e o passo de envio da tela."""
@@ -612,7 +621,8 @@ def _campos(conn, p: dict, c: dict, familia: str, regras: dict, ms: list[dict], 
             "a_medicao": " e ".join(("ao " if m["tipo"] == "reajuste" else "à ") + titulo(m) for m in ms),
             "municipio": c.get("municipio") or "Cuiabá",
             "numero": f"{m0['numero']}ª", "numero_extenso": carta.ordinal_extenso(m0["numero"]),
-            "periodo": _periodo(conn, m0), "competencia": f"{m0['competencia'][5:7]}/{m0['competencia'][:4]}",
+            "periodo": _periodos(conn, ms),
+            "competencia": " e ".join(f"{m['competencia'][5:7]}/{m['competencia'][:4]}" for m in _de_cada_mes(ms)),
             "obra": _obra(c), "instrumento": c.get("numero_instrumento") or "",
             "objeto": carta.objeto_na_frase(carta.objeto_do_contrato(c)),
             "lista": lista, "saudacao": espelhos.saudacao()}
@@ -778,12 +788,13 @@ def oficios_previstos(conn, p: dict) -> list[dict]:
 def nome_arquivo(conn, p: dict) -> str:
     """Spec §4.4: `{OFICIO} - {obra} - {nº}ª {Natureza} ({MM.AAAA}).pdf`."""
     c = _contrato(conn, p["contrato_id"])
-    m = medicoes.no_orgao(conn, _medicoes(conn, p["id"])[0])
+    ms = [medicoes.no_orgao(conn, m) for m in _medicoes(conn, p["id"])]
     doc = p["numero_oficio"] or ("NOTA" if p["etapa"] == "nota" else "PROTOCOLO")
     if p["numero_oficio"] and len(numeros := [x["numero_oficio"] for x in oficios_previstos(conn, p)]) > 1:
         doc = " e ".join(numeros)                   # issue #956 (P39): as cartas por NF da MTPAR, no mesmo PDF
-    comp = f"{m['competencia'][5:7]}.{m['competencia'][:4]}"
-    return f"{doc} - {_obra(c)} - {m['numero']:02d}ª {ROTULO_NATUREZA[p['natureza']]} ({comp}).pdf"
+    comp = " e ".join(f"{m['competencia'][5:7]}.{m['competencia'][:4]}" for m in _de_cada_mes(ms))
+    numeros = " e ".join(dict.fromkeys(f"{m['numero']:02d}ª" for m in ms))
+    return f"{doc} - {_obra(c)} - {numeros} {ROTULO_NATUREZA[p['natureza']]} ({comp}).pdf"
 
 
 # --- certidoes do envio (issue #956, P19) -----------------------------------------------------------
@@ -1241,7 +1252,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
     partes: list[bytes | carta.Carta | list[str]] = []         # PDF pronto, carta a gerar ou linhas da capa/divisoria
     if e.capa:
-        partes.append([" e ".join(titulo(medicoes.no_orgao(conn, m)) for m in ms).upper(), f"PERÍODO: {_periodo(conn, ms[0])}"])
+        partes.append([" e ".join(titulo(medicoes.no_orgao(conn, m)) for m in ms).upper(), f"PERÍODO: {_periodos(conn, ms)}"])
     pecas = _pecas(conn, protocolo_id)
     config_pecas = _config_pecas(regras)
     frcs_no_pacote: list[int] | None = None
