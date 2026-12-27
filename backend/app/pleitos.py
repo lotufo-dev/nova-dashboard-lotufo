@@ -955,6 +955,10 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         atual = _linha(conn, pleito_id)
         if atual["situacao"] == "descartado":
             raise ValueError("Pleito descartado enquanto se preparava o envio: nada foi enviado")
+        # registrado por fora no meio (o registro que chega com a reserva feita ja' e' recusado por ela): 409, como dois envios
+        if atual["situacao"] == "enviado":
+            raise envio_reserva.EnvioEmAndamento("Este ofício foi registrado como enviado por fora enquanto se preparava o "
+                                                 "envio: nada foi enviado pelo sistema", "ENVIO_CONCLUIDO_NO_MEIO")
         # Ja' com a reserva, a carta e os anexos nao mudam ate' o e-mail (`_anexos_mudaveis` recusa): confere tudo
         # de novo sobre a linha relida e manda exatamente isso. Memoria divergente, anexos acima do limite ou
         # pendencia que a pessoa nao viu na previa (cronograma tirado na outra aba, carta remontada) param aqui

@@ -432,6 +432,37 @@ def test_pleito_descartado_durante_o_envio_nao_sai(api, monkeypatch):
     assert _estado(pid) == ({"situacao": "descartado", "envio_id": None, "envio_reservado_em": None}, 0)
 
 
+def test_envio_e_registro_por_fora_ao_mesmo_tempo_um_passa_e_o_outro_recebe_409(api, monkeypatch):
+    """Dois pedidos de verdade: o envio ja' leu o oficio quando a outra pessoa o registra como protocolado no orgao. O
+    registro passa, o envio recebe 409 e nenhum e-mail sai."""
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    lido, registrado = threading.Event(), threading.Event()
+    reservar = envio_reserva.reservar
+
+    def espera_o_registro(*a, **k):
+        lido.set()
+        assert registrado.wait(20)
+        return reservar(*a, **k)
+
+    monkeypatch.setattr(envio_reserva, "reservar", espera_o_registro)
+    respostas = {}
+    envio = threading.Thread(target=lambda: respostas.update(envio=cl.post(f"/api/pleitos/{pid}/enviar", json=corpo)))
+    envio.start()
+    assert lido.wait(20)
+    respostas["por_fora"] = cl.post(f"/api/pleitos/{pid}/envio-externo",
+                                    data={"data": tempo.hoje_local().isoformat(), "meio": "protocolo", "protocolo": "123"})
+    registrado.set()
+    envio.join(30)
+    assert {k: r.status_code for k, r in respostas.items()} == {"por_fora": 200, "envio": 409}, respostas["envio"].text
+    detalhe = respostas["envio"].json()["detail"]
+    assert detalhe["codigo"] == "ENVIO_CONCLUIDO_NO_MEIO" and "registrado como enviado por fora" in detalhe["mensagem"]
+    assert falso.enviados == []
+    assert _estado(pid) == ({"situacao": "enviado", "envio_id": None, "envio_reservado_em": None}, 0)
+
+
 def test_corpo_formatado_do_pleito_sai_sanitizado(api, tmp_path):
     """Issue #191: o HTML do editor passa pela lista fechada antes de ir ao orgao."""
     from tests.test_html_email import LIMPO, PERIGOSO, corpo_enviado
