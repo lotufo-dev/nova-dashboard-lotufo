@@ -128,17 +128,28 @@ const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_b
 
 /** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
  *  contrato com reajuste e sem data-base no cadastro (#951, `data_base_digitavel`: a data-base e' digitada). Trocar a
- *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra.
+ *  chave tira do campo o que o sistema pos; o digitado para uma medicao nao vai para outra, mas o digitado enquanto o nº
+ *  ou a competencia ainda chegavam (`chegando`) fica: e' da medicao que chegar.
  *  `preencher` (#1078): o lancamento a' mao poe o sugerido no campo que a pessoa nao digitou; o reajuste junto da planilha/carta nao (o campo
  *  vem vazio, com o calculado ao lado: o valor sem documento nao entra sem a pessoa digitar). */
 function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void,
-  tipo = "", preencher = true) {
+  { tipo = "", preencher = true, chegando = false }: { tipo?: string; preencher?: boolean; chegando?: boolean } = {}) {
   const [sug, setSug] = useState<SugestaoReajuste | null>(null);
-  const atual = useRef({ valor, aoMudar });
-  useEffect(() => { atual.current = { valor, aoMudar }; });
+  // a medicao que o nº e a competencia dizem; vazia enquanto falta um deles
+  const chave = !chegando && COMP.test(competencia) && /^\d{1,3}$/.test(numero) ? `${tipo}|${competencia}|${numero}` : "";
+  const doSistema = useRef<string[]>([]);   // os valores que a ultima sugestao podia pôr no campo
+  const digitadoPara = useRef("");          // a chave na hora em que a pessoa digitou o valor que esta' no campo
+  const atual = useRef({ valor, aoMudar, chave });
+  useEffect(() => { atual.current = { valor, aoMudar, chave }; });
+  useEffect(() => { digitadoPara.current = valor.valor ? atual.current.chave : ""; }, [valor.valor]);
   useEffect(() => {
     let vivo = true;
-    const zerar = () => { const v = atual.current.valor; if (v.valor || v.dataBase) atual.current.aoMudar({ valor: "", dataBase: "" }); };
+    const zerar = () => {
+      const { valor: v, chave: agora } = atual.current;
+      const fica = ativo && !!v.valor && !doSistema.current.includes(v.valor)
+        && (!agora || !digitadoPara.current || digitadoPara.current === agora);
+      if ((v.valor && !fica) || v.dataBase) atual.current.aoMudar({ valor: fica ? v.valor : "", dataBase: "" });
+    };
     setSug(null);
     zerar();
     if (!ativo || !COMP.test(competencia)) return () => { vivo = false; };
@@ -150,7 +161,9 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
           if (!vivo) return;
           const s = { ...r, bases: r.bases ?? [] };
           setSug(s);
-          // o campo foi esvaziado no comeco desta leitura: o que ha' nele agora a pessoa digitou, e fica
+          doSistema.current = [...s.bases, ...(s.pedido_da_prevista ? [s.pedido_da_prevista] : [])]
+            .flatMap(b => (b.valor_centavos == null ? [] : [centavosParaCampo(b.valor_centavos)]));
+          // o que o sistema pos saiu no comeco desta leitura: o que ha' no campo agora a pessoa digitou, e fica
           const digitado = atual.current.valor.valor;
           if (s.bases.length === 0) {
             // #951: sem data-base no cadastro, o pedido que a prevista desse nº ja' tem vem no campo (nada vai sem a
@@ -167,6 +180,8 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
   }, [contratoId, competencia, numero, ativo, tipo, preencher]);
+  // o digitado antes de a chave chegar passa a ser da que chegou
+  useEffect(() => { if (chave && !digitadoPara.current) digitadoPara.current = chave; }, [chave]);
   return sug;
 }
 
@@ -510,7 +525,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   }, [contratoId, s.tipo, s.numero, s.competencia, s.inicio, s.fim]);
 
   // #951 (P01): o reajuste da mesma competencia acompanha a planilha/carta de execucao e a de projeto
-  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), s.tipo, false);
+  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), { tipo: s.tipo, preencher: false });
   const comReajuste = !!reajSug && (reajSug.bases.length > 0 || !!reajSug.data_base_digitavel);
   const lendo = !sug || sug.tipo !== s.tipo;
   const confDoNumero = conf && conf.chave === chave ? conf : null;
@@ -1359,7 +1374,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
       .finally(() => { if (vivo) setLendo(false); });
     return () => { vivo = false; };
   }, [contratoId, serie, doEndereco, inicial.competencia]);
-  const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj);
+  const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj, { chegando: lendo });
   const calculado = calculadoDe(sug, reaj);
   const nOk = /^\d{1,3}$/.test(numero) && Number(numero) >= 1;
   const tp = tipo === "projeto" ? " de Projeto" : tipo === "reajuste" ? " de reajuste" : "";

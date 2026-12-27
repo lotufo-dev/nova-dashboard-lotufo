@@ -726,6 +726,34 @@ describe("Nova medição: lançamento manual, na obra sem a planilha e carta", (
     expect(valor.value).toBe("1.000,00");
   });
 
+  it("reajuste: o que se digita antes de o nº chegar fica inteiro; mudado o nº depois, o valor da outra medição sai", async () => {
+    const previsto = { competencia: "2026-11", data_base_mes: "2024-06",
+      bases: [{ data_base_mes: "2024-06", aplica_a: null, ciclo: 1, valor_centavos: 2345678, origem: null, origem_texto: "previsto", aviso: null }] };
+    responder({ regra: null, reajuste: previsto });
+    const ok = api.getMockImplementation()!;
+    let chegar: (() => void) | null = null, segurar = false;
+    api.mockImplementation((url: string, o?: unknown) => (segurar && url.includes("/planilhas/sugestao")
+      ? new Promise(r => { chegar = () => r(ok(url, o)); }) : ok(url, o)));
+    await abrir();
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    segurar = true;
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    await waitFor(() => expect(chegar).toBeTruthy());
+    const valor = screen.getByLabelText("Valor") as HTMLInputElement;
+    const teclar = (t: string) => { for (const d of t) fireEvent.input(valor, { target: { value: valor.value + d }, inputType: "insertText", data: d }); };
+    teclar("1234");
+    await act(async () => { chegar!(); });           // o nº chega no meio da digitacao
+    teclar("567");
+    expect(valor.value).toBe("12.345,67");
+    await waitFor(() => expect(texto(valor.closest(".k-campo"))).toContain("Calculado: R$ 23.456,78"));
+    expect(valor.value).toBe("12.345,67");
+    fireEvent.change(screen.getByLabelText("Nº"), { target: { value: "14" } });
+    expect(valor.value).toBe("");
+    await waitFor(() => expect(valor.value).toBe("23.456,78"));
+    fireEvent.change(screen.getByLabelText("Nº"), { target: { value: "15" } });      // o previsto da outra sai na hora
+    expect(valor.value).toBe("");
+  });
+
   it("reajuste: data-base e valor, que aceita negativo", async () => {
     responder({ regra: null, reajuste: { competencia: "2026-11", data_base_mes: "2025-03",
       bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: 1, valor_centavos: null, origem: null, origem_texto: null, aviso: null }] } });
