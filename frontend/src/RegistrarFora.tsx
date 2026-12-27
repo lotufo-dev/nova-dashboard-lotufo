@@ -10,6 +10,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { mensagem, type Envio } from "./NotasAEnviar";
 import { brl } from "./formato";
 import { Janela } from "./pecasKit";
+import { useRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 
 // "Registrar envio externo" da nota (prototipo aprovado em 03/12/2026, final-kit/janelas.js, nota-fora): a janela unica
@@ -78,6 +79,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   const [processo, setProcesso] = useState("");
   const [obs, setObs] = useState("");
   const [eml, setEml] = useState<File | null>(null);
+  useRascunho(!!eml);
   const [apesar, setApesar] = useState(false);
   const [justificativa, setJustificativa] = useState("");
   const [tentou, setTentou] = useState(false);

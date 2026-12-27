@@ -16,6 +16,7 @@ import {
 import type { Medicao } from "./Medicoes";
 import { Aviso, Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { diaMes } from "./Passos";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
 import { centavosDoTexto, type DetalhePlanilha, registrarRevisao, rotuloVersao, type Versao } from "./PlanilhaCarta";
@@ -255,6 +256,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
   const { agir, erro, ocupado } = useAgirLocal();
   const [texto, setTexto] = useState(resposta.classificacao === "outros" ? resposta.classificacao_texto ?? "" : "");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  useRascunho(!!arquivo);
   const envio = useEnvioDeArquivo({ antes: "Salvando…", depois: arquivo ? undefined : "Salvando…", oQue: "a classificação da resposta" });
   const [tentou, setTentou] = useState(false);
   const falta = !texto.trim() && !arquivo ? "Escreva o que o órgão disse ou anexe o documento." : undefined;

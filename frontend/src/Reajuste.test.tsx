@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { haRascunho } from "./rascunho";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Reajuste from "./Reajuste";
 import { ApiErro } from "./api";
@@ -670,6 +671,7 @@ describe("Reajuste", () => {
     fireEvent.change(within(form).getByLabelText("Data"), { target: { value: "2026-10-20" } });
     fireEvent.change(within(form).getByLabelText("Documento"), { target: { value: "Ofício 77/2026 do órgão" } });
     fireEvent.change(within(form).getByLabelText("Texto"), { target: { value: "Índice não previsto" } });
+    expect(haRascunho()).toBe(true);      // trocar de aba com ela preenchida pergunta
     fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/pleitos/10/respostas")).toBe(true));
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/10/respostas")!;

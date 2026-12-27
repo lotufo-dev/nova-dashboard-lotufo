@@ -948,6 +948,7 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
   const [data, setData] = useState("");
   const [texto, setTexto] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  useRascunho(!!arquivo);
   const envio = useEnvioDeArquivo({ oQue: "o espelho feito fora do sistema", ...(!arquivo && { antes: "Registrando…", depois: "Registrando…" }) });
   const [tentou, setTentou] = useState(false);
   const erroData = tentou && !data ? "Informe a data do espelho." : tentou && data > hoje ? "Não aceita data futura." : undefined;

@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiErro, apiForm } from "./api";
 import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
+import { haRascunho } from "./rascunho";
 import type { EmpresaDoc } from "./documentosTela";
 
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiForm: vi.fn() }));
@@ -83,6 +84,20 @@ it("conta as lidas não salvas para a página e diz o que salvou; a página comp
     "Salva: Construtora Alfa Ltda · Trabalhista (CNDT) · válida até 21/12/2026. Fora de A renovar agora e da cobrança de amanhã.");
   expect(aoGravar).toHaveBeenCalledWith({ documento: "certidao", entidade_id: 1, tipo: "trabalhista" });
   expect(aoMudarPendentes).toHaveBeenLastCalledWith(0);
+});
+
+it("a fila por salvar: fechar a janela não pergunta, porque ela reabre com tudo; sair da tela, sim", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: LIDA });
+  const confirmar = vi.spyOn(window, "confirm");
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  await within(await within(janela()).findByRole("article", { name: "cndt.pdf" })).findByText("Confira");
+  expect(haRascunho()).toBe(true);
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  expect(confirmar).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(haRascunho()).toBe(true);
+  confirmar.mockRestore();
 });
 
 it("Corrigir: o lido vira campos, selo Correção manual; Salvar manda corrigido=1 e marca informada manualmente", async () => {

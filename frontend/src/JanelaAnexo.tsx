@@ -7,6 +7,7 @@ import { Girador, IconeKit } from "./iconesKit";
 import { type EmpresaDoc } from "./documentosTela";
 import { fraseSaiuDe, type SaiuDe } from "./matriz";
 import { Aviso, Campo, Janela, Selo, type TomSelo } from "./pecasKit";
+import { useRascunho } from "./rascunho";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
 import "./janelaAnexo.css";
@@ -182,6 +183,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite" || (!aberta && naoVista(x))).length;
   useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
+  useRascunho(porSalvar > 0);
   const naFila = aberta ? 0 : fila.filter(volta).length;
   useEffect(() => { aoFicarNaFila?.(naFila); }, [naFila, aoFicarNaFila]);
 
@@ -650,7 +652,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
           pedidoDaEscolha.current = null;
           receber(arquivos, pedido ?? undefined);
         }} />
-      <Janela aberta={aberta} aoFechar={fechar} largura="larga" formulario focoInicial="janela" className="anexo-janela"
+      <Janela aberta={aberta} guarda aoFechar={fechar} largura="larga" formulario focoInicial="janela" className="anexo-janela"
         focoAoFechar={() => voltar.current}
         titulo="Anexar PDF"
         aoLadoDoTitulo={iLendo >= 0 && <Selo tom="info" pequeno glifo={false} className="anexo-selo-titulo">Lendo {iLendo + 1} de {fila.length}</Selo>}
