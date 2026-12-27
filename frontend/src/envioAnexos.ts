@@ -72,7 +72,9 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
     valor: n.valor_centavos, estado: "ok" }));
   semPdf.forEach((n, k) => linhas.push({
     chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `Nota ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
-    apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" } }));
+    apoio: n.cancelada ? "cancelada: falta a nova" : n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta",
+    // o PDF da cancelada seria recusado, e a nova chega pelo faturamento ou pelo passo Notas
+    acao: n.cancelada ? undefined : { tipo: "notas" } }));
   if (itemNotas && itemNotas.estado !== "ok" && semPdf.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }

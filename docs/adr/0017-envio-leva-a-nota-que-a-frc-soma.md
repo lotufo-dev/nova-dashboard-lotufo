@@ -63,7 +63,9 @@ tinha as de antes.
   nota de outra empresa que chegou pela resposta do faturamento (a do subempreiteiro, para controle) não vai, inclusive
   a que já estava guardada na medição. A que a pessoa anexou à mão continua indo.
 - **A nota que a própria impressão mostra cancelada não vai** (26/12/2026), nem ela nem as outras vias da mesma nota, em
-  obra própria ou de consórcio: a nota da consorciada não está no RM, e a impressão é a única fonte. Só a do portal
+  obra própria ou de consórcio, mesmo que a impressão tenha caído em outra medição: a nota da consorciada não está no
+  RM, e a impressão é a única fonte. Na obra própria ela segue ligada até o RM registrar o cancelamento, e o envio diz
+  que falta a nova. Só a do portal
   nacional diz a situação. Nas outras, a via que chega depois da FRC não derruba a assinada (é a mesma nota). Se a nota que vai
   chegou em mais de uma via, antes ou depois da FRC, a confirmação do envio pede para conferir se ela não foi cancelada;
   gerar a FRC de novo, ou com o número da assinada, não tira o aviso.

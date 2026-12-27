@@ -189,12 +189,22 @@ def _notas_sem_pdf(conn, m: dict) -> list[dict]:
     """O que falta anexar numa medicao do envio que ainda nao tem PDF de nota: as notas ja' ligadas a ela (as mesmas
     do passo Notas, que conta a nota do RM mesmo sem o PDF), uma linha por nota, com o numero. O passo Notas dizia
     "2 de 2" e o envio "Falta a nota fiscal", sem dizer de qual: a nota existe, o que falta e' o PDF dela. Sem nota
-    ligada, uma linha so', sem numero (falta a nota mesmo)."""
+    ligada, uma linha so', sem numero (falta a nota mesmo). `cancelada`: a impressao diz que a nota foi cancelada; o PDF
+    dela seria recusado, e o que falta e' a nova."""
     ligadas = [n for n in notas._alocadas(conn, m["id"])
                if (n.get("situacao") or "ativa") == "ativa" and not n.get("desconsiderada_em") and not n.get("excluida_rm_em")]
     base = {"natureza": m["tipo"], "medicao_id": m["id"]}
-    return [{**base, "numero": _sem_zeros(n["numero"]), "valor_centavos": n["valor_alocado_centavos"]} for n in ligadas] \
+    canceladas = {n["id"] for n in notas.canceladas_sem_a_nova(conn, m["id"])}
+    return [{**base, "numero": _sem_zeros(n["numero"]), "valor_centavos": n["valor_alocado_centavos"],
+             **({"cancelada": True} if n["id"] in canceladas else {})} for n in ligadas] \
         or [{**base, "numero": None, "valor_centavos": None}]
+
+
+def _esperam_a_nova(conn, m: dict) -> list[dict]:
+    """Das notas da medicao que ja' tem PDF para o envio, as que a impressao mostra canceladas: sem esta linha, o e-mail
+    sairia com uma nota a menos e nada diria. No consorcio, quem diz e' a FRC (`protocolo.faltas_consorcio`)."""
+    return [] if frc.de_consorcio(conn, m["id"]) else [x for x in _notas_sem_pdf(conn, m) if x.get("cancelada")]
+
 
 def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
            oferecidas: list[dict] | None = None) -> tuple[list[dict], list[dict], list[str]]:
@@ -224,13 +234,15 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
     for d in nfs:
         por_natureza.setdefault(NATUREZA[tipo_de[d["medicao_id"]]], []).append(d["numero_nf"] or d["nome"])
     detalhe = " · ".join(f"NFS {', '.join(v)} ({k})" for k, v in por_natureza.items())
-    if sem_nota:
-        detalhe = "; ".join(x for x in (detalhe, "Falta a nota: " + ", ".join(medicoes.titulo(m) for m in sem_nota))
-                            if x)
+    esperam = [x for m in ms if m not in sem_nota for x in _esperam_a_nova(conn, m)]
+    if sem_nota or esperam:
+        detalhe = "; ".join(x for x in (
+            detalhe, "Falta a nota: " + ", ".join(medicoes.titulo(m) for m in sem_nota) if sem_nota else "",
+            *(f"NF {x['numero']} cancelada: falta a nova" for x in esperam)) if x)
         curtos.append("Falta a nota fiscal")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
-                  "detalhe": detalhe, "estado": "falta" if sem_nota else "ok",
-                  "sem_pdf": [x for m in sem_nota for x in _notas_sem_pdf(conn, m)]})
+                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam else "ok",
+                  "sem_pdf": [*(x for m in sem_nota for x in _notas_sem_pdf(conn, m)), *esperam]})
     if c.get("entidade_id"):
         faltas = protocolo.faltas_consorcio(conn, c, ms)
         consorciadas = conn.execute("SELECT 1 FROM entidade_consorciadas WHERE consorcio_id=?",

@@ -1355,8 +1355,13 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
     if p["situacao"] != "enviado":
         out += faltas_de_apostilamento(apostilamentos(conn, familia, ms))
     if "notas" in e.partes or "notas" in e.soltos:
+        from app import notas
         for m in ms:
-            if m["estado"] in SEM_NOTA or not _docs_nota(conn, [m["id"]]):
+            # a nota que a impressao mostra cancelada nao vai, e a nova ainda nao chegou; no consorcio, quem diz e' a FRC
+            canceladas = [] if frc.de_consorcio(conn, m["id"]) else notas.canceladas_sem_a_nova(conn, m["id"])
+            out += [{"codigo": "sem_nota", "mensagem": f"{titulo(m)}: a NF {str(n['numero']).lstrip('0')} está cancelada e "
+                                                       "falta a nova"} for n in canceladas]
+            if not canceladas and (m["estado"] in SEM_NOTA or not _docs_nota(conn, [m["id"]])):
                 out.append({"codigo": "sem_nota", "mensagem": f"{titulo(m)}: nota fiscal não anexada"})
         # A-18 (testes de quebra 10/10/2026): onde medicao e reajuste vao juntos (D9: SINFRA, Pref. VG), a irma com
         # nota emitida que ficou fora do e-mail vira pendencia (confirmada no envio). Nao junta sozinho.

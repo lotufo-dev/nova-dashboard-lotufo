@@ -24,8 +24,8 @@ export type ItemEnvio = {
   frc_gerada?: number | null;   // issue #148: numero da FRC gerada (sem assinatura) vigente, no item da FRC
   bloqueia?: boolean;           // o item trava o envio sem ser certidao vencida (FRC assinada recusada, notas_envio._itens)
   // no item "notas": as notas das medicoes do envio que ainda nao tem o PDF anexado (as ja' ligadas a' medicao, com o
-  // numero; sem nota ligada, uma linha sem numero)
-  sem_pdf?: { numero: string | null; natureza: string; medicao_id: number; valor_centavos: number | null }[];
+  // numero; sem nota ligada, uma linha sem numero). `cancelada`: a impressao diz que a nota foi cancelada, e falta a nova
+  sem_pdf?: { numero: string | null; natureza: string; medicao_id: number; valor_centavos: number | null; cancelada?: boolean }[];
 };
 // `numero` nulo: o PDF anexado que a leitura nao entendeu e que nao esta' ligado a nenhuma nota; vale o nome do arquivo
 export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null };

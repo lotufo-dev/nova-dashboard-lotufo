@@ -290,6 +290,22 @@ def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     return out
 
 
+def canceladas_sem_a_nova(conn, medicao_id: int) -> list[dict]:
+    """As notas ligadas a' medicao que a impressao mostra canceladas (`_canceladas_no_pdf`), enquanto a que as substitui nao
+    chegou. Elas seguem ligadas ate' o RM registrar o cancelamento, e nao vao no envio. A nova que chega antes disso e' a
+    "nota a mais" (`_sem_saida`), que trava ate' la': com ela, nao falta nenhuma."""
+    canceladas = _canceladas_no_pdf(conn, medicao_id)
+    if not canceladas:
+        return []
+    cnpj = dict(conn.execute("SELECT coligada_rm, cnpj FROM entidades WHERE coligada_rm IS NOT NULL").fetchall())
+    ligadas = [n for n in _alocadas(conn, medicao_id) if (n.get("situacao") or "ativa") == "ativa"]
+    fora = [n for n in ligadas if n["documento_id"] in canceladas or canceladas & vias_da_nota(
+        conn, medicao_id, n["prestador_cnpj"] or cnpj.get(n["coligada"]), n["numero"])]
+    atendem = {e["nota_id"] for e in esperadas(conn, medicao_id)} | {n["id"] for n in fora}
+    a_mais = any(n["id"] not in atendem and n["coligada"] == x["coligada"] for n in ligadas for x in fora)
+    return [] if a_mais else fora
+
+
 def documentos_inativos(conn, medicao_id: int) -> set[int]:
     """Uma NF pode ter varias impressoes e apenas um documento_id. Retira
     tambem as outras vias da mesma medicao, empresa e numero, sem tocar no

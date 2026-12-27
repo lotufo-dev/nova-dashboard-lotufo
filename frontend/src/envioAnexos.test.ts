@@ -49,6 +49,13 @@ describe("gruposDeAnexos", () => {
     expect(notas.linhas).toEqual([expect.objectContaining({ texto: "Nota 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
   });
 
+  it("a nota cancelada diz que falta a nova, sem oferecer anexar o PDF dela, que seria recusado", () => {
+    const e = envio({ notas: [], itens: [{ chave: "notas", rotulo: "Notas fiscais (0)", estado: "falta",
+      sem_pdf: [{ numero: "3106", natureza: "execucao", medicao_id: 10, valor_centavos: 100, cancelada: true }] }] });
+    const [linha] = gruposDeAnexos(e, null, null)[0].linhas;
+    expect([linha.texto, linha.apoio, linha.estado, linha.acao]).toEqual(["Nota 3106", "cancelada: falta a nova", "falta", undefined]);
+  });
+
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {
     const e = envio({ itens: [{ chave: "frc:10", rotulo: "FRC assinada", estado: "falta", bloqueia: true, detalhe: "FRC fora do cadastro", medicao_id: 10 },
       { chave: "regularidade:alfa", rotulo: "Regularidade mensal", estado: "ok", detalhe: "10/2026", entidade_id: 1 }] });

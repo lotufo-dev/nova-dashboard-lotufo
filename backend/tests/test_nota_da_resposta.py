@@ -961,6 +961,47 @@ def test_impressao_cancelada_que_chega_noutra_medicao_tira_a_nota_do_envio_de_on
     assert _anexos_da_propria(conn, cid, mid) == ["NF 3106.pdf"]
 
 
+def _item_das_notas(conn, mid) -> dict:
+    (envio,) = [e for e in notas_envio.a_enviar(conn)["envios"] if mid in e["medicao_ids"]]
+    return next(i for i in envio["itens"] if i["chave"] == "notas")
+
+
+def _faltas_de_nota(conn, cid, mid) -> list[str]:
+    pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+    return [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "sem_nota"]
+
+
+@pytest.mark.parametrize("com_outra", [False, True], ids=["so-ela", "com-outra-nota"])
+def test_nota_cancelada_pela_impressao_o_envio_diz_que_falta_a_nova(conn, propria, _texto, com_outra):
+    """O RM ainda nao registrou o cancelamento e a nota segue ligada: o passo Envio pedia o PDF dela, que e' recusado, ou,
+    com outra nota na medicao, nao dizia nada e o e-mail sairia com uma nota a menos."""
+    cid, mid = propria
+    esp = notas._espelho_vigente(conn, mid)
+    (saida,) = esp["saidas"]
+    if com_outra:
+        segunda = {**saida, "chave": "segunda", "municipio": "Cuiabá", "valor": 1234567, "iss": 0, "inss": 0, "irrf": 0,
+                   "liquido": 1234567}
+        conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps([saida, segunda]), esp["id"]))
+        conn.commit()
+        _texto(_nota_como(segunda, 3107))
+        notas.anexar_pdf(conn, U, mid, PDF + b"%segunda", "NF 3107.pdf")
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    _texto(boa)
+    notas.anexar_pdf(conn, U, mid, PDF + b"%boa", "NF 3106.pdf")
+    assert _estado(conn, mid) == "nota_emitida"
+    assert (_item_das_notas(conn, mid)["sem_pdf"], _faltas_de_nota(conn, cid, mid)) == ([], [])
+    _texto(_cancelada_no_portal(boa))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%cancelada", "NF 3106 cancelada.pdf")
+    item = _item_das_notas(conn, mid)
+    assert item["estado"] == "falta" and item["sem_pdf"] == [
+        {"natureza": "execucao", "medicao_id": mid, "numero": "3106", "valor_centavos": 71919072, "cancelada": True}]
+    assert _faltas_de_nota(conn, cid, mid) == ["27ª Medição: a NF 3106 está cancelada e falta a nova"]
+    # a nova chegou: ela trava ate' a antiga sair no RM (a nota a mais), e nao falta nenhuma
+    _texto(boa.replace("NÚMERO DA NFS-E  3106", "NÚMERO DA NFS-E  3110"))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%nova", "NF 3110.pdf")
+    assert (_item_das_notas(conn, mid)["sem_pdf"], _faltas_de_nota(conn, cid, mid)) == ([], [])
+
+
 def test_nota_digitalizada_solta_de_novo_depois_de_cancelada_diz_que_ela_esta_cancelada(conn, propria, _texto):
     """O PDF digitalizado nao tem numero na leitura: a frase usa o que a pessoa digitou, em vez de erro do sistema."""
     _, mid = propria
