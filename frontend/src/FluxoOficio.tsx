@@ -249,20 +249,22 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   agora.current = { montada: p.montado_sha256, previa };
   const vezDaPrevia = useRef(0);
   // a releitura traz o texto de agora, menos por cima do que se escreveu e nao se montou: ai' o de la' aparece ao lado
-  const lido = useRef({ id: p.id, texto: textoLido });
+  const lido = useRef({ id: p.id, texto: textoLido, numero: p.numero_oficio });
   const [outroTexto, setOutroTexto] = useState(false);
   // os textos que esta tela montou: o que ja' se sabe que entrou e os das tentativas sem resposta. A releitura que traz um deles nao e' de outra
   const montadoAqui = useRef(new Set<string>());
   useEffect(() => {
-    const antes = lido.current;
-    lido.current = { id: p.id, texto: textoLido };
+    const antes = lido.current, numero = p.numero_oficio;
+    lido.current = { id: p.id, texto: textoLido, numero };
+    // montada em janeiro, a carta troca o ano do nº: o que se escreveu e ainda nao se montou passa a citar o de agora
+    if (antes.id === p.id && mudouDeAno(antes.numero, numero)) setCorpo(c => renumerado(c, antes.numero, numero));
     if (antes.id === p.id && antes.texto === textoLido) return;
     if (antes.id === p.id && ![antes.texto.trim(), textoLido.trim()].includes(corpoDeAgora.current.trim())) {
       setOutroTexto(!montadoAqui.current.has(textoLido.trim()));
       return;
     }
     setCorpo(textoLido); setOutroTexto(false);
-  }, [p.id, textoLido]);
+  }, [p.id, textoLido, p.numero_oficio]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
   const mudou = editavel && corpo.trim() !== textoLido.trim();   // carta editada e ainda nao montada
   useRascunho(mudou);
@@ -392,15 +394,15 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     && mesmoTexto(texto ? renumerado(texto, p.numero_oficio, x.numero_oficio) : x.corpo_padrao ?? "", x.corpo_carta);
   const montar = () => {
     const texto = corpo.trim();
-    const pedir = (carta_vista: string | null, assinada_vista: string | null): Promise<Montada> => api<Montada>(`/api/pleitos/${p.id}/montar`, { method: "POST",
-      body: JSON.stringify({ corpo, carta_vista, assinada_vista }) }).catch(async (e: unknown) => {
+    const pedir = (carta_vista: string | null, assinada_vista: string | null, leva = corpo): Promise<Montada> => api<Montada>(`/api/pleitos/${p.id}/montar`, {
+      method: "POST", body: JSON.stringify({ corpo: leva, carta_vista, assinada_vista }) }).catch(async (e: unknown) => {
       if (semResposta(e)) montadoAqui.current.add(texto);
       const x = cartaMudou(e) ? await doServidor().catch(() => null) : null;
       if (x && x.montado_sha256 !== carta_vista) {
         // o navegador repete sozinho o pedido cuja conexao caiu: a recusa do segundo pode ser o primeiro, que entrou
         if (foiDaqui(x, texto)) return x;
-        // ou a carta de la' e' a da tentativa de antes, cuja resposta se perdeu: esta entra no lugar dela
-        if ([...montadoAqui.current].some(t => foiDaqui(x, t))) return pedir(x.montado_sha256 ?? null, null);
+        // ou a carta de la' e' a da tentativa de antes, cuja resposta se perdeu: esta entra no lugar dela, com o nº que ela deixou
+        if ([...montadoAqui.current].some(t => foiDaqui(x, t))) return pedir(x.montado_sha256 ?? null, null, renumerado(corpo, p.numero_oficio, x.numero_oficio));
       }
       throw e;
     });
@@ -413,7 +415,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         if (corpoDeAgora.current.trim() !== texto) setRecusada({ ato: "montar", motivo: JA_ENTROU, reserva: null });
         else {
           if (r?.corpo_carta) setCorpo(r.corpo_carta);          // a caixa vazia saiu com o texto padrao, ou o ano do nº mudou
-          avisar({ titulo: "Carta montada.", texto: r?.numero_mudou ?? mudouDeAno(p.numero_oficio, r?.numero_oficio)
+          avisar({ titulo: "Carta montada.", texto: r?.numero_mudou || mudouDeAno(p.numero_oficio, r?.numero_oficio)
             ? `Nº ${r.numero_oficio}, com o ano da data da carta.` : p.numero_oficio ?? undefined });
         }
         return aoMudar();

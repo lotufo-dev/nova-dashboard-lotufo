@@ -46,10 +46,11 @@ function servidor(inicial: Pleito, { perder = 1, cai = true, ano = 2026, repete 
     montar: ({ corpo, carta_vista, assinada_vista }) => {
       conferir(carta_vista, assinada_vista);
       s.vez += 1;
-      const numero = s.agora.numero_oficio!.replace(/\d{4}$/, String(ano)), mudou = numero !== s.agora.numero_oficio;
+      const antes = s.agora.numero_oficio!, numero = antes.replace(/\d{4}$/, String(ano)), naCarta = (n: string) => n.replaceAll("-", "/");
+      const renumerar = (t: string) => t.replaceAll(naCarta(antes), naCarta(numero));
       s.agora = { ...s.agora, ...SEM_CARTA, situacao: "montado", numero_oficio: numero, montado_sha256: String(s.vez).repeat(64), montado_paginas: 1, nome_documento: "Oficio 301.pdf",
-        corpo_carta: (String(corpo).trim() || s.agora.corpo_padrao!).replaceAll("EX/2026", `EX/${ano}`) };
-      return { ...s.agora, numero_mudou: mudou };
+        corpo_padrao: renumerar(s.agora.corpo_padrao!), corpo_carta: renumerar(String(corpo).trim() || s.agora.corpo_padrao!) };
+      return { ...s.agora, numero_mudou: numero !== antes };
     },
     corrigir: ({ visto, ...novo }) => {
       const numero = `CT-${String((novo as Record<string, string>).numero_oficio.match(/\d+/)![0]).padStart(3, "0")}-EX-2026`, v = visto as Partial<Pleito>;
@@ -149,6 +150,32 @@ describe("Montar a carta com a resposta perdida", () => {
     await passar(MS_PERGUNTA);
     expect(screen.getByText("Nº CT-301-EX-2027, com o ano da data da carta.")).toBeTruthy();
     expect([alerta(), texto().value]).toEqual(["", "Pedimos 90 dias a mais, no ofício CT/301/EX/2027."]);
+  });
+
+  // o servidor so' troca no texto o nº que o oficio tinha: a primeira tentativa ja' o tinha mudado, e a segunda carta citava o antigo
+  it("na virada do ano, o texto mudado antes da segunda tentativa sai com o nº de agora, e a mensagem também", async () => {
+    const s = servidor(RASCUNHO, { ano: 2027 });
+    render(<Tela inicial={RASCUNHO} />);
+    await clicar("Montar carta");
+    escrever(`${PADRAO} Mais um parágrafo.`);
+    s.fora = false;
+    await clicar("Montar carta");
+    expect(screen.getByText("Nº CT-301-EX-2027, com o ano da data da carta.")).toBeTruthy();
+    const NOVO = "Pedimos 90 dias a mais, no ofício CT/301/EX/2027. Mais um parágrafo.";
+    expect([alerta(), s.agora.corpo_carta, texto().value]).toEqual(["", NOVO, NOVO]);
+  });
+
+  it("na virada do ano, quem seguiu escrevendo tem o nº de agora no texto da caixa", async () => {
+    const s = servidor(RASCUNHO, { ano: 2027 });
+    render(<Tela inicial={RASCUNHO} />);
+    await clicar("Montar carta");
+    escrever(`${PADRAO} Mais um parágrafo.`);
+    s.fora = false;
+    await passar(MS_PERGUNTA);
+    const NOVO = "Pedimos 90 dias a mais, no ofício CT/301/EX/2027. Mais um parágrafo.";
+    expect([alerta(), texto().value]).toEqual([JA_ENTROU, NOVO]);
+    await clicar("Montar carta");
+    expect([alerta(), s.agora.corpo_carta]).toEqual(["", NOVO]);
   });
 
   it("o navegador que repete sozinho o pedido: a recusa do segundo não esconde a carta que o primeiro montou", async () => {
