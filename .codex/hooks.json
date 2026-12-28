@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/barrar-instalacao.ps1",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.claude/hooks/rodar.sh\" barrar-instalacao",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/barrar-instalacao.ps1",
             "timeout": 15
           }
         ]
@@ -18,7 +19,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/formatar.ps1",
+            "command": "node \"$(git rev-parse --show-toplevel)/.codex/formatar.mjs\" sh .claude/hooks/rodar.sh formatar",
+            "commandWindows": "node .codex/formatar.mjs powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/formatar.ps1",
             "timeout": 120
           }
         ]
@@ -29,7 +31,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/preparar-worktree.ps1",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.claude/hooks/rodar.sh\" preparar-worktree",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/preparar-worktree.ps1",
             "timeout": 60
           }
         ]
@@ -40,7 +43,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/preparar-worktree.ps1",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.claude/hooks/rodar.sh\" preparar-worktree",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .claude/hooks/preparar-worktree.ps1",
             "timeout": 60
           }
         ]

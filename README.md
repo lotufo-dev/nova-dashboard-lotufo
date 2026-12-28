@@ -122,6 +122,10 @@ E no `~/.zshrc`: `export DASH_SERVIDOR=` seguido do nome do servidor de produç�
   teste que só vale no Windows é pulado ou pode falhar no Mac.
 - Os hooks do Claude passam por `.claude/hooks/rodar.sh`, que roda o `.ps1` no Windows e o `.sh` de mesmo nome
   no Mac; num worktree, `node_modules` e `.venv` viram links simbólicos para os do clone principal.
+- O Codex usa os mesmos scripts por `.codex/hooks.json`. No Mac, passa por `rodar.sh`. No Windows,
+  `commandWindows` chama o PowerShell sem precisar de `sh`. Para conferir os arquivos de uma edição,
+  `.codex/formatar.mjs` usa o Node do frontend e entrega um caminho por vez ao hook de lint.
+  Veja o [guia de hooks do Codex](https://developers.openai.com/codex/hooks/).
 - `DASH_SERVIDOR` é o nome do servidor de produção para a varredura de dado real nos hooks do git. Sem ela,
   o commit e o push param (o Mac não tem `COMPUTERNAME`). Copie também a lista local
   `scripts/vazamento-nomes.txt` do Windows; sem ela, a checagem de nomes de pessoas é pulada.
