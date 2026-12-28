@@ -509,11 +509,12 @@ const sigaInteiro = () => api<PainelSiga>("/api/siga");
  *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
  *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
 export default function PassoAnalise({ m, par = [m], planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true,
-  lerSiga = sigaInteiro, aoMudar, aoRevisar, aoRecusar }: {
+  lerSiga = sigaInteiro, conferindoRevisao, aoMudar, aoRevisar, aoRecusar }: {
   m: Medicao;
   /** as duas metades do par, quando ha': as respostas do reajuste que saiu em e-mail proprio aparecem junto */
   par?: Medicao[];
   planilha: DetalhePlanilha | null; podeEditar: boolean;
+  conferindoRevisao?: boolean;
   feito?: boolean;
   /** #955 (P32): a medicao do espelho direto passou da Analise sem boletim (`passos_nao_feitos` do servidor) */
   naoFeito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
@@ -572,7 +573,8 @@ export default function PassoAnalise({ m, par = [m], planilha, podeEditar, feito
   );
   // o bloco do processo fica acima do formulario do boletim: os dois aparecem juntos
   const comFormulario = podeEditar && !ehFeito;
-  const junto = useApareceJunto(!comFormulario || !comSiga || !!siga || sigaFalhou);
+  // Só o SIGA tem tempo máximo de espera. A revisão decide se o formulário pode aparecer.
+  const junto = useApareceJunto(!comFormulario || !comSiga || !!siga || sigaFalhou) && !conferindoRevisao;
   // #boletim: a caixa (filha) ja' focou no efeito dela, que roda antes deste; a ancora e' consumida (uma vez)
   useEffect(() => { if (focarBoletim && junto) aoFocar?.(); }, [focarBoletim, junto, aoFocar]);
 

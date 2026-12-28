@@ -367,7 +367,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const gerada = m?.estado === "planilha_gerada";
   const chaveRevisao = m ? `${m.id}:${m.estado}` : "";
   const [planilhaDe, setPlanilhaDe] = useState<{ chave: string; d: DetalhePlanilha } | null>(null);
-  const lerPlanilha = comPlanilha && (enviada || gerada);
+  // Pelo link do SIGA, a conferência inclui o reajuste com planilha própria. O detalhe já saiu na abertura.
+  const conferirBoletim = focarBoletim && m?.estado === "planilha_enviada" && (comPlanilha || !!m.passos?.includes(1));
+  const lerPlanilha = (comPlanilha && (enviada || gerada)) || conferirBoletim;
   useEffect(() => {
     if (!lerPlanilha) return;
     let vivo = true;
@@ -511,9 +513,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // #753: na MT-PAR o passo 2 e' o do boletim assinado pelo fiscal, sem planilha/carta enviada antes dele
   const passoBoletim = m?.boletim_modelo === "mtpar" && passos.includes(2) && !passos.includes(1);
   // A revisao registrada e nao enviada devolve a vez ao passo 1 (e' la' que ela sai).
-  // O reajuste com planilha propria (#966) nao le a planilha no alto (`comPlanilha`): enquanto o passo 1 nao abre, vale o
-  // passo que o servidor manda, o da linha da Fila.
-  const revisaoDoReajuste = m?.tipo === "reajuste" && revisao === "conferindo" && linha?.passo?.numero === 1;
+  // No reajuste com planilha própria sem leitura do detalhe, vale o passo que o servidor manda na Fila.
+  const revisaoDoReajuste = m?.tipo === "reajuste" && !lerPlanilha && revisao === "conferindo" && linha?.passo?.numero === 1;
   const atual = !m ? 0 : temPassosPlanilha && m.estado === "planilha_enviada" && (revisao === "pendente" || revisaoDoReajuste) ? 1
     // #996: a nota que espera o "Validar" (o PDF chegou depois de o RM fechar a nota) segura a medicao no passo Notas
     // #1014: no par, a nota da outra metade que espera o "Validar" tambem segura a pagina no passo Notas
@@ -557,7 +558,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const podeBoletim = !!m && podeEditar && !descontaNaNota(m) && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada"
     && !(temPassosPlanilha && m.estado === "prevista");
   const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
-  const boletimNoMenu = podeBoletim && !boletimNaEtapa && semPasso2;
+  const boletimNoMenu = podeBoletim && !boletimNaEtapa && semPasso2
+    && (!conferirBoletim || revisao === "livre" || revisao === "pendente");
   // #boletim na obra sem o passo 2: a janela do boletim do Mais acoes ja' aberta, enquanto a ancora nao foi consumida
   // (fechar a consome: `fechar`). Os passos que mostram o boletim consomem pelo `consumirAncora`, depois do foco.
   const painel: Painel = painelPedido ?? (focarBoletim && boletimNoMenu ? "boletim" : null);
@@ -639,7 +641,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const geradaLivre = reservaDe?.chave === chaveRevisao && !reservaDe.reservado && revisao !== "falhou";
   // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho. #1076: a
   // revisao so' fica pendente antes do boletim (revisaoPendente); depois dele o espelho nao espera a leitura da planilha
-  const esperaRevisao = comPlanilha && m.estado === "planilha_enviada";
+  const esperaRevisao = lerPlanilha && m.estado === "planilha_enviada";
   const espelhoEspera = (esperaRevisao && revisao !== "livre") || (comPlanilha && gerada && !geradaLivre);
   // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela. O passo futuro nao abre (a ancora
   // para ele cai no passo da vez); abrem a metade pronta do par no Envio e, para quem grava, os Espelhos antes do
@@ -707,7 +709,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   };
   const irAtual = () => trocarPasso(null);
   const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
-  const falhaConferencia = comPlanilha && (enviada || gerada) && revisao === "falhou" && (
+  const falhaConferencia = lerPlanilha && revisao === "falhou" && (
     <Falha aoTentar={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Não foi possível conferir a planilha/carta.</Falha>
   );
   const passoPlanilha = (
@@ -753,7 +755,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         return <>{planilhaMtpar}<PassoBoletim ms={grupo} podeEditar={podeEditar}
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} aoRecusar={aoRecusar} /></>;
       }
+      // A revisão pode devolver a vez à Planilha e carta. Só use a âncora depois de conferir.
+      if (conferirBoletim && revisao === "falhou") return falhaConferencia;
       return <>{falhaConferencia}<PassoAnalise m={m} par={grupo} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
+        conferindoRevisao={conferirBoletim && revisao === "conferindo"}
         aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={!semSiga} lerSiga={lerSiga} aoMudar={recarregar} aoRecusar={aoRecusar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
