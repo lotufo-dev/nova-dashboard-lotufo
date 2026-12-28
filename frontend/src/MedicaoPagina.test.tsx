@@ -2675,6 +2675,57 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     await waitFor(() => expect(document.getElementById("form-boletim")!.contains(document.activeElement)).toBe(true));
   });
 
+  // O SIGA chega antes do detalhe da medição. Só liberamos a planilha depois de a Análise aparecer.
+  async function abrirBoletimComConsultaLenta(tipo = "execucao") {
+    irPara("boletim");
+    let responderDetalhe!: (d: ReturnType<typeof detalhePlanilha>) => void;
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada", { tipo, passos: [1, 2, 3, 4, 5, 6] }),
+      "/api/medicoes/5": new Promise(r => { responderDetalhe = r; }) });
+    await act(async () => { pagina(); });
+    await painel("Análise do órgão");
+    return responderDetalhe;
+  }
+
+  it("#boletim aguarda a consulta lenta e só então foca o formulário se não há revisão por enviar", async () => {
+    const responderDetalhe = await abrirBoletimComConsultaLenta();
+    expect(document.getElementById("form-boletim")).toBeNull();
+    responderDetalhe(detalhePlanilha("planilha_enviada"));
+    const formulario = await screen.findByRole("region", { name: "Boletim" });
+    await waitFor(() => expect(formulario.contains(document.activeElement)).toBe(true));
+    expect(leituras("/api/medicoes/5")).toHaveLength(1);
+    expect(leituras("/api/siga?obra=1")).toHaveLength(1);
+  });
+
+  it.each(["execucao", "reajuste"])("#boletim de %s com consulta lenta e revisão pendente abre só o aviso e leva à Planilha e carta", async tipo => {
+    const responderDetalhe = await abrirBoletimComConsultaLenta(tipo);
+    expect(document.getElementById("form-boletim")).toBeNull();
+    responderDetalhe(detalhePlanilha("planilha_enviada", { tipo, planilhas: [V1, { ...V1, id: 32, versao: 2 }] }));
+    const aviso = within(await screen.findByRole("dialog", { name: "Registrar boletim" }));
+    expect(aviso.getByText(/A versão 2 da planilha foi registrada e não foi ao órgão/)).toBeTruthy();
+    expect(aviso.queryByLabelText(/PDF do boletim/)).toBeNull();
+    expect(document.getElementById("form-boletim")).toBeNull();
+    fireEvent.click(aviso.getByRole("button", { name: "Ir à Planilha e carta" }));
+    await painel("Planilha e carta");
+    expect(daVez()).toBe("Planilha e carta");
+    expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true");
+    expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("#boletim aguarda nova tentativa quando a conferência falha", async () => {
+    irPara("boletim");
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada") });
+    trocar("/api/medicoes/5", () => { throw new Error("falha de consulta"); });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    const tentar = await within(corpo).findByRole("button", { name: "Tentar novamente" });
+    expect(document.getElementById("form-boletim")).toBeNull();
+    trocar("/api/medicoes/5", () => detalhePlanilha("planilha_enviada"));
+    fireEvent.click(tentar);
+    const formulario = await screen.findByRole("region", { name: "Boletim" });
+    await waitFor(() => expect(formulario.contains(document.activeElement)).toBe(true));
+  });
+
   it("#boletim com o boletim já recebido abre o “Boletim novo” com o foco; na obra sem o passo 2, a janela do Mais ações", async () => {
     irPara("boletim");
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido", {

@@ -1345,6 +1345,12 @@ export const processoDoSiga = (id, { medicao = {}, extra = {}, painel = SIGA_ENC
     lido_em: painel.lido_em, atrasado: painel.atrasado, robo: painel.robo, pode_atualizar: painel.pode_atualizar, limites: painel.limites,
   };
 };
+// O botão do processo abre a medição que existe no banco da prova.
+export const processoParaBoletim = reg => processoDoSiga(1, {
+  extra: { contrato_id: reg.obra, medicao_id: reg.medicao, protocolo_id: null },
+  medicao: { id: reg.medicao, contrato_id: reg.obra, estado: "planilha_enviada", passo: 2,
+    passo_nome: "Análise do órgão", acao: "registrar_boletim" },
+});
 // as medicoes de uma obra para a janela de vincular: a proposta e outra que ja' tem processo
 export const MEDICOES_DA_OBRA_NO_SIGA = [
   { id: 3, titulo: "9ª Medição", competencia: "2026-09", estado: "recebida", processos: [] },
@@ -1726,6 +1732,12 @@ export const detalheComVersaoRecebida = (d, reg) => {
     envio_planilha: { ...(d.envio_planilha ?? {}), disponivel: false, motivo: null, reserva: null, pecas: [], pecas_do_orgao: [],
       envios: [{ planilha_id: 9401, versao: 1, numero_oficio: "CT-405-LT-2025", enviado_em: "2025-05-02 13:00:00",
         usuario: "Engenharia", origem: "sistema" }] } };
+};
+export const detalheComRevisaoPorEnviar = (d, reg) => {
+  if (d.id !== reg.medicao) return d;
+  const detalhe = detalheComVersaoRecebida(d, reg);
+  const [enviada, revisao] = detalhe.planilhas;
+  return { ...detalhe, planilhas: [enviada, { ...revisao, fato: "anexada", motivo: "Revisão do período" }] };
 };
 export const respostaComPlanilhas = reg => [{ id: 9501, medicao_id: reg.medicao, remetente: "fiscal@orgao-a.exemplo.com.br",
   remetente_nome: "Fiscal do contrato", recebida_em: "2025-05-09T14:00:00Z", assunto: "RES: 1ª medição",

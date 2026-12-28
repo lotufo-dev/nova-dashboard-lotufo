@@ -995,7 +995,7 @@ function abrirBusca(texto) {
 import { medicaoComProtocoloNovo, SIGA_ENCERRAMENTO } from "./simulados.mjs";
 
 // ---- A pagina do processo do SIGA (04/12/2026): o processo simulado em cada estado (ver simulados.mjs)
-import { MEDICOES_DA_OBRA_NO_SIGA, processoDoSiga } from "./simulados.mjs";
+import { detalheComRevisaoPorEnviar, MEDICOES_DA_OBRA_NO_SIGA, processoDoSiga, processoParaBoletim } from "./simulados.mjs";
 function paginaDoProcesso() {
   const PROCESSO = /^\/api\/siga\/processos\/\d+$/;
   const daObra = { caminho: /^\/api\/siga\/obras\/\d+\/medicoes$/, corpo: MEDICOES_DA_OBRA_NO_SIGA };
@@ -1003,6 +1003,10 @@ function paginaDoProcesso() {
   // a diretoria so' le: o servidor responde pode_atualizar falso para ela (sem Solicitar leitura)
   const daDiretoria = (id, opcoes = {}) => com(id, { ...opcoes, painel: { ...SIGA_ENCERRAMENTO, pode_atualizar: false } });
   const FAIXA = ".processo-faixa .k-titulo-bloco, .processo-faixa .k-selo";
+  const registrar = 'a:has-text("Registrar boletim desta medição")';
+  const boletim = [{ caminho: PROCESSO, corpo: processoParaBoletim }, daObra, { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComPlanilhaEnviada }];
+  const peloProcesso = { rota: "siga-processo", caminho: "/siga/processos/1", perfis: SO_ADMIN, antes: registrar,
+    passos: [{ clicar: registrar }], destino: MEDICAO };
   const [principal] = processoDoSiga(1).processo.medicoes;
   const par = { extra: { protocolo_id: null, medicao_ids: [principal.id, 33], medicao_ids_sem_protocolo: [principal.id, 33],
     medicoes: [principal, { ...principal, id: 33, titulo: "Reajuste da " + principal.titulo }] } };
@@ -1013,6 +1017,12 @@ function paginaDoProcesso() {
     medicao: { estado: "planilha_enviada", passo: 2, passo_nome: "Análise do órgão" } };
   return [
     { rota: "siga-processo", id: "siga-processo", caminho: "/siga/processos/1", perfis: OPERA, espera: FAIXA, simular: com(1) },
+    { rota: "siga-processo", id: "siga-processo-boletim", caminho: "/siga/processos/1", perfis: SO_ADMIN, espera: registrar, simular: boletim },
+    { ...peloProcesso, id: "siga-boletim-formulario", espera: "#form-boletim:focus-within",
+      simular: [...boletim, { caminho: /^\/api\/medicoes\/\d+$/, ajustar: detalheComVersaoRecebida }] },
+    { ...peloProcesso, id: "siga-boletim-revisao", espera: 'dialog[open] button:has-text("Ir à Planilha e carta")',
+      simular: [...boletim, { caminho: /^\/api\/medicoes\/\d+$/, ajustar: detalheComRevisaoPorEnviar },
+        { caminho: /^\/api\/medicoes\/\d+\/planilhas\/comparacao$/, corpo: comparacaoDaVersaoRecebida }] },
     { rota: "siga-processo", id: "siga-processo-par", caminho: "/siga/processos/1", perfis: SO_ADMIN, espera: FAIXA, simular: com(1, par) },
     { rota: "siga-processo", id: "siga-processo-diretoria", caminho: "/siga/processos/1", perfis: ["diretoria"], espera: FAIXA, simular: daDiretoria(1) },
     { rota: "siga-processo", id: "siga-processo-parado", caminho: "/siga/processos/6", perfis: OPERA, espera: FAIXA, simular: com(6, parado) },
