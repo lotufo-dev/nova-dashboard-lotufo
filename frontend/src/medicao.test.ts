@@ -105,6 +105,11 @@ describe("medição", () => {
     expect(vence(2).at(-1)).toBe("Lotufo: FGTS · vence em 2 dias");
   });
 
+  it("a linha do tempo abre a carta removida, mesmo que outra tenha entrado no protocolo", () => {
+    const m = { ...m23, edicoes_valor: [{ data: "2026-08-15", texto: "Carta removida", carta_descartada_id: 3, remocao_id: 5 }] };
+    expect(eventosDaMedicao(m, [], []).find(e => e.texto === "Carta removida")?.href).toBe("/api/protocolos/3/assinado?remocao=5");
+  });
+
   it("linha do tempo em ordem, sem repetir o protocolo enviado pelo sistema", () => {
     const enviado = prot(38, [723], { situacao: "enviado", enviado_em: "2026-08-21 13:00:00", enviado_por: "Maria Exemplo" });
     const m = { ...m23, protocolos: [{ id: 1, data: "2026-08-21", numero_oficio: "CT-201-LT-2026", numero_processo: null,

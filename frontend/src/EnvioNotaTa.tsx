@@ -477,7 +477,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     setFazendo(acao); setRecusa(null); setReserva(null);
     try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) {
       recusar(acao, x, "", descartar);
-      if (acao === "montar") void relerAberto(true);        // o nº pode ter sido trocado noutra página
+      if (acao === "montar" || acao.startsWith("remover:carta-")) void relerAberto(true);        // o nº pode ter sido trocado noutra página
     } finally { setFazendo(null); }
   }
   // so' le: a recusa de uma acao fica ate' ela ser repetida
@@ -702,6 +702,26 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       trazer: () => api(`/api/protocolos/${pid}/pecas/${id}/desfazer-remocao`, { method: "POST", body: "{}" }),
       voltou: async () => (await api<Det>(`/api/notas/envio/${pid}`)).extras.some(x => x.id === id) });
   });
+
+  function tirarCarta(chave: string, nome: string, sha256: string) {
+    if (emailMexido && !window.confirm("Remover a carta assinada? O e-mail será montado novamente e o texto editado será mantido.")) return;
+    const prazo = prazoDoDesfazer();
+    const url = `/api/protocolos/${pid}/assinado`;
+    return agir<{ remocao_id?: number }>(`remover:carta-${chave}`,
+      () => api(`${url}/remover`, { method: "POST", body: JSON.stringify({ sha256 }) }),
+      async () => (await api<Det>(`/api/notas/envio/${pid}`)).situacao_protocolo === "montado" ? {} : null, {
+        leva: sha256,
+        feito: ({ remocao_id }) => {
+          const voltar = () => mudar(() => desfazer({
+            chave: `carta-${pid}-${remocao_id}`, nome, feito: "Carta assinada de volta.", reler: () => relerAberto(true),
+            trazer: () => api(`${url}/${remocao_id}/desfazer-remocao`, { method: "POST", body: "{}" }),
+            voltou: async () => (await api<{ assinado_sha256: string | null }>(`/api/protocolos/${pid}`)).assinado_sha256 === sha256,
+          }));
+          mostrar({ titulo: "Carta assinada removida.", texto: nome, ...(remocao_id && desfazerAte(prazo, () => void voltar())) });
+          return relerAberto();
+        },
+      });
+  }
 
   // #1090: a carta assinada, uma por vez (duas soltas juntas nao viram uma so', com a outra sumindo sem aviso), com o
   // andamento na ficha dela. Entregue, o servidor a le ("Conferindo…"); a conferencia das paginas segue depois, no selo
@@ -1013,12 +1033,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // por link do OneDrive; o documento complementar e o link com o remover. A
   // ficha do .zip das certidoes leva a contagem e abre a escolha; sem o .zip (nenhuma escolhida, ou a carta que as leva
   // dentro), a escolha abre pelo botao ao lado das fichas
-  const todasAsFichas = det ? fichasDoEmail(det.previa, det.extras ?? []) : [];
+  // O servidor também inclui na prévia o pacote montado para baixar. Só a versão assinada entra no e-mail.
+  const todasAsFichas = det ? fichasDoEmail(det.previa, det.extras ?? [])
+    .filter(f => f.origem !== "pacote" || !comCarta || det.situacao_protocolo !== "montado") : [];
   const nCert = (det?.certidoes ?? []).length;
   const fichas = juntarZipsDeCertidoes(todasAsFichas, nCert, (det?.previa.anexos ?? []).filter(a => a.origem === "certidoes"));
   const acoesDaFicha = (f: FichaAnexo): ReactNode => {
+    if (!podeEditar) return null;
+    if (f.origem === "pacote" && comCarta && assinado && pid !== null && !envio.envio_reservado_em) {
+      const sha = det.previa.anexos.find(a => a.origem === "pacote")?.sha256;
+      return sha && <Tirar rotulo={`Remover ${f.nome} do e-mail`} desligado={ocupado || mudando}
+        aoTirar={() => void tirarCarta(f.chave, f.nome, sha)} />;
+    }
     const acao = f.acao;
-    if (!podeEditar || !acao) return null;
+    if (!acao) return null;
     return <Tirar rotulo={`Remover ${f.nome} do e-mail`} desligado={ocupado}
       aoTirar={() => void tirar(f.chave, f.nome, acao)} />;
   };
@@ -1027,7 +1055,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {fichas.length > 0 && (
         <ul className="medicao-anexos">
           {fichas.map(f => {
-            const saindo = fazendo === `remover:${f.chave}`;
+            const saindo = fazendo === `remover:${f.origem === "pacote" ? "carta-" : ""}${f.chave}`;
             const acoes = acoesDaFicha(f);
             return (
               <li key={f.chave} className="k-anexo-arquivo" data-estado={saindo ? "enviando" : undefined}>

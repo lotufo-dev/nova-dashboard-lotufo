@@ -1183,3 +1183,75 @@ def test_envios_de_uma_medicao_sao_os_dela_e_os_da_outra_metade(api, monkeypatch
     monkeypatch.setattr(protocolo, "detalhe", lambda conn, pid, *a: conferidos.append(pid) or detalhe(conn, pid, *a))
     da(seguinte)
     assert conferidos == [da_seguinte]
+
+
+def test_remover_assinado_preserva_montado_e_historico_e_desfaz_uma_vez(api, monkeypatch):
+    from app import conferencia_cartas
+    cl, cid, mid = api
+    rodadas = []
+    monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", lambda *a: rodadas.append(a))
+    pid, corpo = _pronto(cl, cid, mid)
+    url = f"/api/protocolos/{pid}"
+    montado = cl.get(url + "/pacote").content
+    pdf = cl.get(url + "/assinado").content
+    visto = {"sha256": arquivos.sha_de(pdf)}
+    assert cl.post(url + "/assinado/remover", json={"sha256": "0" * 64}).status_code == 409
+    r = cl.post(url + "/assinado/remover", json=visto)
+    assert r.status_code == 200, r.text
+    evento = r.json()["remocao_id"]
+    conferencia_cartas.rodar(*rodadas[0])  # a conferência que chegou tarde não volta
+    d = cl.get(url).json()
+    assert d["situacao"] == "montado"
+    assert all(d[k] is None for k in ("assinado_arquivo", "assinado_sha256", "assinado_em", "conferencia"))
+    assert cl.get(url + "/assinado").status_code == 404
+    assert cl.get(url + "/pacote").content == montado
+    assert cl.post("/api/protocolos/envio", json=corpo).status_code != 200
+    with db.get_conn() as c:
+        eventos = medicoes.edicoes_valor(c, [mid])[mid]
+        assert any(e.get("remocao_id") == evento and e["carta_descartada_id"] == pid for e in eventos)
+    voltar = url + f"/assinado/{evento}/desfazer-remocao"
+    assert cl.post(voltar).status_code == 200
+    assert cl.post(voltar).status_code == 409
+    assert len(rodadas) == 2
+    assert cl.get(url + "/assinado").content == pdf
+    assert cl.post(url + "/assinado/remover", json=visto).status_code == 200
+    assert cl.post(voltar).status_code == 409  # a remoção nova não é a do primeiro clique
+    assert cl.get(url + f"/assinado?remocao={evento}").content == pdf
+
+
+@pytest.mark.parametrize("estado", ["enviado", "externo", "reservado"])
+def test_remover_assinado_recusa_envio_concluido_ou_reservado(api, estado):
+    cl, cid, mid = api
+    pid, corpo = _pronto(cl, cid, mid)
+    url = f"/api/protocolos/{pid}/assinado"
+    pdf = cl.get(url).content
+    if estado == "enviado":
+        assert cl.post("/api/protocolos/envio", json=corpo).status_code == 200
+    else:
+        c = db.get_conn()
+        with db.mutacao(c):
+            if estado == "externo":
+                protocolo.descartar(c, _admin(c)["id"], pid, protocolo.POR_FORA)
+            else:
+                c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now'), envio_reservado_por=? WHERE id=?",
+                          (_admin(c)["id"], pid))
+        c.close()
+    assert cl.post(url + "/remover", json={"sha256": arquivos.sha_de(pdf)}).status_code == 409
+    assert cl.get(url).content == pdf
+
+
+def test_remover_assinado_simultaneo_so_uma_vez(api):
+    from concurrent.futures import ThreadPoolExecutor
+    cl, cid, mid = api
+    pid, _ = _pronto(cl, cid, mid)
+    url = f"/api/protocolos/{pid}/assinado"
+    visto = {"sha256": arquivos.sha_de(cl.get(url).content)}
+    largada = threading.Barrier(2, timeout=10)
+
+    def tirar():
+        largada.wait()
+        return cl.post(url + "/remover", json=visto).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        respostas = [pool.submit(tirar) for _ in range(2)]
+        assert sorted(r.result() for r in respostas) == [200, 409]

@@ -580,6 +580,13 @@ export const TELAS = [
     espera: '#passo-5 [role=group]:has-text("Certidões do envio") input[type=checkbox]',
     simular: comEnvioAberto(false), passos: [...abrirEnvio, ...ABRIR_CERTIDOES] },
   // issue #997: os anexos dentro do e-mail, de nome longo, com e sem o que falta; a diretoria le as mesmas fichas
+  { rota: "medicao", id: "medicao-envio-carta-assinada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED,
+    espera: '#passo-5 button[aria-label="Remover Carta.pdf do e-mail"]', passos: abrirEnvio,
+    simular: [...comEnvioAberto(false).slice(0, 2), { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: reg => {
+      const d = detalheDoEnvio()(reg);
+      return { ...d, situacao_protocolo: "assinado", carta: { oficio: "EX", paginas: ["Carta"] },
+        previa: { ...d.previa, anexos: [{ origem: "pacote", nome: "Carta.pdf", tamanho: 1024, sha256: "a".repeat(64) }] } };
+    } }] },
   { rota: "medicao", id: "medicao-envio-anexos", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
     simular: comAnexosLongos(false), passos: abrirEnvio },
   // issue #1094: o envio em consorcio, 20 certidoes de 4 empresas, com e sem a vencida

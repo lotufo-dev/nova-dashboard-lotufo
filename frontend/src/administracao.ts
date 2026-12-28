@@ -283,7 +283,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "espelho.envio_externo": "Envio externo do espelho registrado",
   "protocolo.criar": "Protocolo criado", "protocolo.herdar": "Documentos, links e certidões levados ao envio refeito", "protocolo.peca": "Peça do protocolo anexada",
   "protocolo.peca_removida": "Peça do protocolo removida", "protocolo.peca_restaurada": "Remoção da peça do protocolo desfeita", "protocolo.montar": "Protocolo montado",
-  "protocolo.assinado": "Protocolo assinado", "protocolo.enviar": "Nota enviada ao órgão",
+  "protocolo.assinado": "Protocolo assinado", "protocolo.assinado_removido": "Carta assinada removida", "protocolo.enviar": "Nota enviada ao órgão",
   "protocolo.carta_conferida": "Carta assinada do protocolo conferida",
   "protocolo.carta_conferir_de_novo": "Conferência da carta do protocolo pedida de novo",
   "protocolo.certidoes": "Certidões do envio escolhidas",

@@ -439,6 +439,13 @@ def eventos_descarte(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -
     for i in range(0, len(medicao_ids), 500):
         lote = medicao_ids[i:i + 500]
         for r in conn.execute(
+                "SELECT pm.medicao_id, pm.protocolo_id, a.id, a.criado_em, u.nome FROM protocolo_medicoes pm "
+                "JOIN audit_log a ON a.entidade='protocolo' AND a.entidade_id=CAST(pm.protocolo_id AS TEXT) "
+                "LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                f"WHERE a.acao='protocolo.assinado_removido' AND pm.medicao_id IN ({','.join('?' * len(lote))})", lote):
+            out[r["medicao_id"]].append({"data": r["criado_em"], "texto": f"Carta assinada removida por {r['nome']}",
+                                       "carta_descartada_id": r["protocolo_id"], "remocao_id": r["id"]})
+        for r in conn.execute(
                 "SELECT pm.medicao_id, p.id, p.numero_oficio, p.assinado_arquivo, a.criado_em, a.antes, a.depois, u.nome "
                 "FROM protocolo_medicoes pm JOIN protocolos p ON p.id=pm.protocolo_id AND p.situacao='descartado' "
                 "JOIN audit_log a ON a.entidade='protocolo' AND a.entidade_id=CAST(p.id AS TEXT) AND a.acao='protocolo.descartar' "
@@ -2063,7 +2070,49 @@ def _exigir_montada(p: dict) -> None:
         raise ValueError(CARTA_MUDOU if p["montado_em"] else "Monte o pacote antes de anexar o assinado")
 
 
-def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> dict:
+def remover_assinado(conn, usuario_id: int, protocolo_id: int, sha256: str) -> int:
+    """A carta montada continua valendo. O evento guarda o PDF que a pessoa viu, mesmo depois de outra assinatura."""
+    with db.mutacao(conn):
+        p = _linha(conn, protocolo_id)
+        _editavel(p, conn)
+        if p["situacao"] != "assinado" or not p["assinado_arquivo"] or sha256 != p["assinado_sha256"]:
+            raise ValueError("A carta assinada mudou. Confira o envio antes de remover.")
+        _exigir_montada(p)
+        antes = {k: p[k] for k in ("assinado_arquivo", "assinado_sha256", "assinado_em", "conferencia", "montado_sha256")}
+        conn.execute("UPDATE protocolos SET situacao='montado', assinado_arquivo=NULL, assinado_sha256=NULL, "
+                     "assinado_em=NULL, conferencia=NULL WHERE id=?", (protocolo_id,))
+        auditoria.registrar(conn, usuario_id, "protocolo.assinado_removido", "protocolo", protocolo_id, antes,
+                            {"situacao": "montado"})
+        return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+
+def assinado_removido(conn, protocolo_id: int, remocao_id: int, usuario: dict | None = None) -> dict:
+    """Sem usuario, consulta do historico. Para desfazer, so' a ultima remocao, na mesma montagem."""
+    from app import desfazer
+    ev = conn.execute("SELECT usuario_id, criado_em, antes FROM audit_log WHERE id=? AND entidade='protocolo' "
+                      "AND entidade_id=? AND acao='protocolo.assinado_removido'", (remocao_id, str(protocolo_id))).fetchone()
+    if ev is None:
+        raise LookupError("Carta removida não encontrada")
+    if usuario is not None:
+        desfazer.conferir(usuario, ev["usuario_id"], ev["criado_em"], desfazer.SO_QUEM_REMOVEU)
+        if conn.execute("SELECT 1 FROM audit_log WHERE entidade='protocolo' AND entidade_id=? AND id>? "
+                        "AND acao IN ('protocolo.assinado', 'protocolo.montar', 'protocolo.assinado_removido')",
+                        (str(protocolo_id), remocao_id)).fetchone():
+            raise desfazer.NaoDesfaz("A carta mudou depois da remoção. Confira o envio.")
+    return json.loads(ev["antes"])
+
+
+def restaurar_assinado(conn, usuario: dict, protocolo_id: int, remocao_id: int) -> None:
+    antes = assinado_removido(conn, protocolo_id, remocao_id, usuario)
+    pdf = _bytes(antes["assinado_arquivo"])
+    if arquivos.sha_de(pdf) != antes["assinado_sha256"]:
+        raise ValueError("O PDF guardado não confere com a carta removida.")
+    # Mesmas recusas de um anexo novo, inclusive se a FRC ou as notas mudaram, e outra rodada de conferencia.
+    receber_assinado(conn, usuario["id"], protocolo_id, pdf, restaurar=(usuario, remocao_id))
+
+
+def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes, *,
+                     restaurar: tuple[dict, int] | None = None) -> dict:
     """O pacote montado de volta do DocuSign. Recusa na hora so' o que nao pode sair (a FRC e o termo de
     apostilamento de outra montagem, o pacote de notas de antes). A conferencia do assinado (paginas, carimbo e a
     assinatura em cada ancora da diretoria) roda em segundo plano depois do commit (issue #956, P20): o envio nao
@@ -2085,6 +2134,11 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
         agora = _linha(conn, protocolo_id)
         _editavel(agora, conn)
         _exigir_montada(agora)
+        if restaurar:
+            usuario, remocao_id = restaurar
+            antes = assinado_removido(conn, protocolo_id, remocao_id, usuario)
+            if agora["situacao"] != "montado" or agora["montado_sha256"] != antes["montado_sha256"]:
+                raise ValueError("A carta mudou depois da remoção. Confira o envio.")
         if agora["montado_sha256"] != p["montado_sha256"]:
             raise ValueError("O pacote foi montado de novo enquanto o assinado era conferido: anexe o assinado do "
                              "pacote de agora")
@@ -2096,7 +2150,7 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
                      "conferencia=?, situacao='assinado' WHERE id=?", (rel, sha, marca, protocolo_id))
         auditoria.registrar(conn, usuario_id, "protocolo.assinado", "protocolo", protocolo_id,
                             {"sha256": agora["assinado_sha256"]} if agora["assinado_sha256"] else None,
-                            {"sha256": sha})
+                            {"sha256": sha, **({"remocao_auditoria_id": remocao_id} if restaurar else {})})
     conferencia_cartas.disparar(protocolo_id, rodada, conferencia_cartas.PROTOCOLO)
     return detalhe(conn, protocolo_id)
 

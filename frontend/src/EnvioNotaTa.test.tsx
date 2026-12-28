@@ -2127,6 +2127,50 @@ describe("Envio da nota no kit", () => {
     expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar")).toHaveLength(0);
   });
 
+  const comCarta = (estado: string) => det({ pendencias: [], situacao_protocolo: estado, carta: { oficio: "EX", paginas: ["Carta"] },
+    previa: { ...det().previa, anexos: [{ origem: "pacote", nome: "Carta.pdf", tamanho: 1000, sha256: "a".repeat(64) }] } });
+
+  it("remove só a carta do e-mail aberto, preserva o texto editado e oferece Desfazer", async () => {
+    let assinada = true;
+    const remover = "/api/protocolos/9/assinado/remover";
+    responder(comCarta("assinado"), caminho => {
+      if (caminho === remover) { assinada = false; return { remocao_id: 14 }; }
+      if (caminho === "/api/protocolos/9/assinado/14/desfazer-remocao") { assinada = true; return {}; }
+      if (caminho === "/api/notas/envio/9") return comCarta(assinada ? "assinado" : "montado");
+    });
+    const reajuste: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], protocolo_id: 9, familia: "mtpar",
+      notas: PRONTO.notas.map(n => ({ ...n, natureza: "reajuste" })) };
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }, reajuste] });
+    const botao = { name: "Remover Carta.pdf do e-mail" };
+    expect(await screen.findByRole("button", botao)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Reajuste/ }));
+    const tirar = await screen.findByRole("button", botao);
+    fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "Assunto editado" } });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      fireEvent.click(tirar);
+      expect(confirmar).toHaveBeenCalledWith(expect.stringContaining("texto editado"));
+      expect(api.mock.calls.some(([url]) => url === remover)).toBe(false);
+      fireEvent.click(tirar);
+      expect(await screen.findByText("Libera depois de anexar o assinado.")).toBeTruthy();
+      expect(api).toHaveBeenCalledWith(remover, { method: "POST", body: JSON.stringify({ sha256: "a".repeat(64) }) });
+      expect(screen.queryByRole("button", botao)).toBeNull();
+      expect(screen.queryByTitle("Carta.pdf")).toBeNull();
+      expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
+      expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Assunto editado");
+      fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+      expect(await screen.findByRole("button", botao)).toBeTruthy();
+      expect(api.mock.calls.some(([url]) => url === "/api/protocolos/7/assinado/remover")).toBe(false);
+    } finally { confirmar.mockRestore(); }
+  });
+
+  it.each(["enviado", "descartado"])("com o protocolo %s não se oferece remover a carta", async estado => {
+    responder(comCarta(estado));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    await screen.findByTitle("Carta.pdf");
+    expect(screen.queryByRole("button", { name: "Remover Carta.pdf do e-mail" })).toBeNull();
+  });
+
   it("com carta, Enviar só libera depois do assinado; a carta assinada volta pela área de soltar", async () => {
     responder(det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "362/2026", paginas: ["Carta"] } }));
     apiForm.mockResolvedValue({ conferencia: { situacao: "conferindo" } });
