@@ -55,7 +55,7 @@ export function processoDoEnvio(x: Medicao, protocolos: ProtocoloDet[] | null, p
   const numero = doSistema.map(p => p.numero_orgao).find(Boolean) ?? externos.map(r => r.numero_processo).filter(Boolean).at(-1) ?? null;
   const linkDoExterno = doSistema.length === 0 && externos.length > 0 && !!linkGravadoEm(x);
   const siga = doSistema.map(p => p.siga).find(Boolean) ?? (linkDoExterno
-    ? processos?.find(p => p.medicao_id === x.id && !p.protocolo_id && p.codigo) : null);
+    ? processos?.find(p => p.codigo && (p.medicao_ids_sem_protocolo?.includes(x.id) ?? (p.medicao_id === x.id && !p.protocolo_id))) : null);
   return numero || siga || linkDoExterno ? { numero, link: siga?.link ?? null, codigo: siga?.codigo ?? null } : null;
 }
 

@@ -4569,3 +4569,17 @@ def test_mesmo_numero_com_outro_municipio_ou_valor_nao_e_via_da_mesma_nota(api, 
               (mid, d["numero_nf"], "Várzea Grande" if campo == "municipio" else "Cuiabá", json.dumps(outra), d["arquivo"]))
     c.commit()
     assert len(protocolo._docs_nota(c, [mid])) == 2
+
+
+def test_par_por_fora_em_dois_oficios_compartilha_o_link_sem_numero(api, monkeypatch):
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", SIGA_MODELO)
+    cl, c, ids = api
+    _com_termo(c, ids["mtpar"])
+    link = "https://siga.exemplo.com.br/acompanhar?n=PAR222"
+    for mid, oficio in ((ids["mtpar_exec"], "301"), (ids["mtpar_reaj"], "302")):
+        r = _fora(cl, mid, numero_oficio=oficio, numero_processo=link)
+        assert r.status_code == 200, r.text
+    unico, = c.execute("SELECT medicao_id, par_medicao_id FROM siga_processos WHERE codigo='PAR222'").fetchall()
+    assert tuple(unico) == (ids["mtpar_exec"], ids["mtpar_reaj"])
+    processo, = [p for p in cl.get("/api/siga").json()["processos"] if p["codigo"] == "PAR222"]
+    assert processo["medicao_ids_sem_protocolo"] == list(unico)

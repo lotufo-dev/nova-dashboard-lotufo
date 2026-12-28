@@ -26,7 +26,7 @@ import {
   CLASSIFICACOES, doFaturamento, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
   type RespostaOrgao,
 } from "./respostasOrgao";
-import { type PainelSiga, type ProcessoSiga } from "./siga";
+import { ligadoAMedicao, type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
 import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 import { PedidoDaResposta } from "./RespostaAoPedido";
@@ -48,10 +48,10 @@ const mesmoNumero = (a: string | null | undefined, b: string | null | undefined)
  *  com o mesmo nº. O ligado a outra medicao nunca aparece aqui. */
 export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero: string | null,
                            envio?: { codigo: string | null; numero: string | null } | null): ProcessoSiga | null {
-  // O protocolo que levou o par tem o código do link e não tem uma medição única.
-  if (envio?.codigo) return processos.find(p => p.codigo === envio.codigo && (p.medicao_id === medicaoId || p.medicao_id === null)) ?? null;
+  // No par, o processo pode ter um ou dois protocolos. A lista antiga só tinha o vínculo principal.
+  if (envio?.codigo) return processos.find(p => p.codigo === envio.codigo && (ligadoAMedicao(p, medicaoId) || (!p.medicao_ids && p.medicao_id === null))) ?? null;
   const igual = (p: ProcessoSiga) => mesmoNumero(p.numero, numero);
-  const daMedicao = processos.filter(p => p.medicao_id === medicaoId);
+  const daMedicao = processos.filter(p => ligadoAMedicao(p, medicaoId));
   return daMedicao.find(igual) ?? (envio?.numero ? null : daMedicao[0])
     ?? processos.find(p => p.medicao_id === null && !p.protocolo_id && igual(p)) ?? null;
 }

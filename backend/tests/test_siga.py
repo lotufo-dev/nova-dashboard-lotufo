@@ -1895,3 +1895,79 @@ def test_lido_em_do_recorte_e_o_da_ultima_leitura_de_todas(conn):
     id_de = _duas_obras_com_processos(conn)
     _ler(conn, id_de["DBETA1"], _cuiaba(2026, 10, 28, 12))
     assert siga.da_obra(conn, 7, AGORA)["lido_em"] == siga.painel(conn, AGORA)["lido_em"] == "2026-10-28T16:00:00+00:00"
+
+
+def _par_enviado_sem_numero(conn):
+    pid = _protocolo_enviado(conn, None)
+    conn.execute("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) "
+                 "VALUES (30, 7, 3, 'reajuste', '2026-09', 'protocolada')")
+    outro = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao) "
+                         "SELECT 7, 'unico', 'reajuste', usuario_id, 'enviado' FROM protocolos WHERE id=?",
+                         (pid,)).lastrowid
+    conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 30)", (outro,))
+    conn.commit()
+    with db.mutacao(conn):
+        siga.registrar_link_protocolo(conn, 1, pid, "ABC123", None)
+    return pid, outro
+
+
+@pytest.mark.parametrize("trocar", [30, 31])
+def test_mesmo_link_sem_numero_dois_protocolos_do_par(conn, trocar):
+    pid, outro = _par_enviado_sem_numero(conn)
+    agora = _cuiaba(2026, 10, 28, 11)
+    with db.mutacao(conn):
+        for _ in range(2):
+            siga.registrar_link_protocolo(conn, 1, outro, "ABC123", None)
+    assert siga.do_protocolo(conn, pid)["codigo"] == siga.do_protocolo(conn, outro)["codigo"] == "ABC123"
+    siga.gravar_leitura(conn, agora, _leitura()[:1])
+    sp, = conn.execute("SELECT id FROM siga_processos").fetchall()
+    def processo():
+        return siga.detalhe(conn, sp[0], agora)["processo"]
+    assert processo()["medicao_ids"] == [30, 31]
+    assert processo()["medicao_ids_sem_protocolo"] == []
+    assert {m["id"] for m in processo()["medicoes"]} == {30, 31}
+    posicoes = siga.posicao_das_medicoes(conn, [30, 31], agora.date())
+    assert posicoes[30] == posicoes[31]
+    conn.execute("UPDATE medicoes SET estado='recebida' WHERE id=31")
+    assert _encerrado(conn) is None
+    conn.execute("UPDATE medicoes SET estado='recebida' WHERE id=30")
+    assert _encerrado(conn) == "recebida"
+    conn.execute("UPDATE medicoes SET estado='protocolada'")
+    conn.commit()
+    manter, mudar = (pid, outro) if trocar == 30 else (outro, pid)
+    with db.mutacao(conn):
+        siga.registrar_link_protocolo(conn, 1, mudar, "NOVO456", None)
+    assert siga.codigo_do_protocolo(conn, manter) == "ABC123"
+    assert siga.codigo_do_protocolo(conn, mudar) == "NOVO456"
+    assert processo()["medicao_ids"] == [31 if trocar == 30 else 30]
+    # O número encontrado depois pelo robô não desfaz a escolha de links distintos.
+    conn.execute("UPDATE protocolos SET numero_orgao=(SELECT numero FROM siga_processos WHERE id=?)", (sp[0],))
+    assert processo()["medicao_ids"] == [31 if trocar == 30 else 30]
+
+
+@pytest.mark.parametrize("mudanca", ["obra", "numero", "competencia", "cancelada", "terceiro"])
+def test_mesmo_link_sem_numero_recusa_fora_do_par(conn, mudanca):
+    pid, outro = _par_enviado_sem_numero(conn)
+    if mudanca == "obra":
+        conn.execute("INSERT INTO contratos (id, orgao, numero_instrumento, objeto, valor_original_centavos) "
+                     "SELECT 8, orgao, 'IC 2/2026', objeto, valor_original_centavos FROM contratos WHERE id=7")
+        conn.execute("UPDATE medicoes SET contrato_id=8 WHERE id=30")
+        conn.execute("UPDATE protocolos SET contrato_id=8 WHERE id=?", (outro,))
+    elif mudanca == "numero":
+        conn.execute("UPDATE medicoes SET numero=4 WHERE id=30")
+    elif mudanca == "competencia":
+        conn.execute("UPDATE medicoes SET competencia='2026-10' WHERE id=30")
+    elif mudanca == "cancelada":
+        conn.execute("UPDATE medicoes SET estado='cancelada' WHERE id=30")
+    else:
+        with db.mutacao(conn):
+            siga.registrar_link_protocolo(conn, 1, outro, "ABC123", None)
+        outro = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao) "
+                             "SELECT 7, 'unico', 'reajuste', usuario_id, 'enviado' FROM protocolos WHERE id=?",
+                             (pid,)).lastrowid
+        conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 30)", (outro,))
+    conn.commit()
+    with pytest.raises(ValueError, match=siga.LIGADO_A_OUTRO), db.mutacao(conn):
+        siga.registrar_link_protocolo(conn, 1, outro, "ABC123", None)
+    assert siga.codigo_do_protocolo(conn, pid) == "ABC123"
+    assert siga.codigo_do_protocolo(conn, outro) is None

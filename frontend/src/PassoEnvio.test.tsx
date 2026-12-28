@@ -308,6 +308,36 @@ describe("Envio da nota feito", () => {
     expect(await screen.findByRole("button", { name: "Trocar o processo" })).toBeTruthy();
   });
 
+  it("salvar o mesmo link nos dois campos confirma os dois protocolos do par", async () => {
+    const m = med(), reajuste = med({ id: 6, tipo: "reajuste", protocolos: [reg(10, "2026-11-14", { protocolo_id: 32 })] });
+    const protocolos = [5, 6].map(id => ({ ...SEM_PROCESSO, id: 26 + id, medicoes: [{ id }] }) as ProtocoloDet);
+    const link = "https://siga.exemplo.com.br/acompanhar?n=PAR222";
+    api.mockResolvedValue({ ok: true });
+    montar({ m, grupo: [m, reajuste], junta: false, comSiga: true, protocolos });
+    for (const qual of ["16ª Medição", "Reajuste da 16ª Medição"]) {
+      const campo = screen.getByLabelText("Processo ou link do SIGA · " + qual);
+      fireEvent.change(campo, { target: { value: link } });
+      fireEvent.click(within(campo.closest("form")!).getByRole("button", { name: "Salvar" }));
+      expect(await screen.findByRole("button", { name: "Trocar o processo " + (qual.startsWith("Reajuste") ? "do " : "da ") + qual })).toBeTruthy();
+    }
+    expect(api.mock.calls.map(([rota, op]) => [rota, JSON.parse(op.body).numero])).toEqual([
+      ["/api/notas/5/numero-orgao", link], ["/api/notas/6/numero-orgao", link],
+    ]);
+    expect(screen.getAllByRole("link", { name: "Abrir no SIGA" })).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([true, false])("reabre o link do par por fora, mesmo com o processo da planilha antes (%s)", planilhaAntes => {
+    const grupo = [5, 6].map(id => med({ id, tipo: id === 5 ? "execucao" : "reajuste",
+      protocolos: [reg(id, "2026-11-14")], siga_registrado_em: "2026-11-15 12:00:00" }));
+    const link = "https://siga.exemplo.com.br/acompanhar?n=PAR222";
+    const nota = { medicao_id: 5, medicao_ids: [5, 6], medicao_ids_sem_protocolo: [5, 6], protocolo_id: null, codigo: "PAR222", link };
+    const planilha = { ...nota, protocolo_id: 20, medicao_ids_sem_protocolo: [], codigo: "OUTRO", link: link.replace("PAR222", "OUTRO") };
+    const processos = (planilhaAntes ? [planilha, nota] : [nota, planilha]) as Props["processos"];
+    montar({ m: grupo[0], grupo, junta: false, comSiga: true, protocolos: [], processos });
+    expect(screen.getAllByRole("link", { name: "Abrir no SIGA" }).map(a => a.getAttribute("href"))).toEqual([link, link]);
+  });
+
   it("órgão que separa: cada medição com o seu processo, dizendo de qual é", () => {
     const m = med();
     montar({ m, grupo: [m, REAJUSTE], junta: false, protocolos: [SEM_PROCESSO] });

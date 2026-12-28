@@ -1514,7 +1514,7 @@ def _voltar_processos(conn, retrato: dict) -> list[dict]:
     antes) sai, se nada o guarda; senao fica, sem vinculo, em Outros. -> o que mudou, para a auditoria."""
     mudou = []
     # primeiro o criado pelo link (so' o do codigo do link: o que o robo criou no meio tempo nao e' deste registro)
-    for (pid,) in conn.execute("SELECT id FROM siga_processos WHERE id>? AND codigo=?",
+    for (pid,) in conn.execute("SELECT id FROM siga_processos WHERE id>? AND codigo=? AND par_medicao_id IS NULL",
                                (retrato.get("maior_id") or 0, retrato.get("codigo"))).fetchall():
         guardado = any(conn.execute(f"SELECT 1 FROM {t} WHERE {col}=? LIMIT 1", (pid,)).fetchone()
                        for t, col in _REFERENCIAS_PROCESSO)
@@ -1526,9 +1526,10 @@ def _voltar_processos(conn, retrato: dict) -> list[dict]:
             conn.execute("DELETE FROM siga_processos WHERE id=?", (pid,))
             mudou.append({"id": pid, "apagado": True})
     for r in retrato.get("linhas") or []:
-        conn.execute(f"UPDATE siga_processos SET {', '.join(c + '=?' for c in _COLUNAS_PROCESSO)} WHERE id=?",
+        cur = conn.execute(f"UPDATE siga_processos SET {', '.join(c + '=?' for c in _COLUNAS_PROCESSO)} WHERE id=? AND par_medicao_id IS NULL",
                      (*(r[c] for c in _COLUNAS_PROCESSO), r["id"]))
-        mudou.append({"id": r["id"], "voltou": True})
+        if cur.rowcount:
+            mudou.append({"id": r["id"], "voltou": True})
     return mudou
 
 

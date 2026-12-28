@@ -27,7 +27,12 @@ export type MotivoEncerrado = "recebida" | "arquivado" | "juntado" | "manual";
 // #841: a medicao que o nome do processo indica (obra e numero), para a pessoa confirmar ou trocar
 export type MedicaoProposta = { id: number; contrato_id: number; titulo: string; obra: string; estado: string; competencia?: string | null };
 
+export function ligadoAMedicao(p: ProcessoSiga, id: number): boolean {
+  return p.medicao_ids?.includes(id) ?? p.medicao_id === id;
+}
+
 export type ProcessoSiga = {
+  medicao_ids?: number[]; medicao_ids_sem_protocolo?: number[];
   id: number; codigo: string | null; link: string | null; numero: string | null; nome: string | null;
   // o_que_e: a segunda parte do nome montado pelo servidor ("7ª Medição", "Aditivo de prazo")
   categoria: Categoria; complemento: string | null; o_que_e: string;
