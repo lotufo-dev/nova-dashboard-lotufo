@@ -406,6 +406,10 @@ def _pares_de_protocolos(conn, do_protocolo: int | None = None) -> dict[int, int
         (a, ma), (b, mb) = linhas
         if a == b or not ma or not mb:
             continue
+        # Dois links explícitos diferentes prevalecem sobre a coincidência de número.
+        if conn.execute("SELECT 1 FROM siga_processos WHERE protocolo_id IN (?,?) OR par_protocolo_id IN (?,?) "
+                        "LIMIT 1 OFFSET 1", (a, b, a, b)).fetchone():
+            continue
         m = conn.execute("SELECT * FROM medicoes WHERE id=?", (ma,)).fetchone()
         par = medicoes.outra_metade(conn, m)
         if m["estado"] not in ("cancelada", "desistida") and par and par["id"] == mb:
@@ -423,14 +427,18 @@ def _medicoes_ligadas(conn) -> dict[int, dict[int, str]]:
         por_protocolo.setdefault(r["protocolo_id"], {})[r["id"]] = r["estado"]
     ligadas = {}
     for p in conn.execute(
-            "SELECT sp.id, sp.medicao_id, sp.protocolo_id, sp.numero, m.estado, pr.numero_orgao "
+            "SELECT sp.id, sp.medicao_id, sp.protocolo_id, sp.numero, m.estado, pr.numero_orgao, "
+            "sp.par_medicao_id, par.estado AS estado_par "
             "FROM siga_processos sp LEFT JOIN medicoes m ON m.id=sp.medicao_id "
+            "LEFT JOIN medicoes par ON par.id=sp.par_medicao_id "
             "LEFT JOIN protocolos pr ON pr.id=sp.protocolo_id AND pr.contrato_id=sp.contrato_id"):
         pid = p["protocolo_id"]
         ms = dict(por_protocolo.get(pid, {}))
         if p["medicao_id"] is not None:
             ms[p["medicao_id"]] = p["estado"]
-        if pid in pares and normalizar_numero(p["numero"]) == normalizar_numero(p["numero_orgao"]):
+        if p["par_medicao_id"] is not None:
+            ms[p["par_medicao_id"]] = p["estado_par"]
+        elif pid in pares and normalizar_numero(p["numero"]) == normalizar_numero(p["numero_orgao"]):
             ms.update(por_protocolo[pares[pid]])
         ligadas[p["id"]] = ms
     return ligadas
@@ -590,8 +598,16 @@ def _soltar(conn, usuario_id: int | None, processo_id: int, medicoes_dele, troca
     """O processo que outro substituiu perde o vinculo e continua gravado, com as leituras. Cada medicao que ele tinha
     fica no registro de `desfazer_vinculo`, com o processo que entrou no lugar (`trocado_por`): ela nao volta como
     proposta dele (`propostas_de_medicao`)."""
-    conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
-                 "WHERE id=?", (processo_id,))
+    p = conn.execute("SELECT * FROM siga_processos WHERE id=?", (processo_id,)).fetchone()
+    if p["par_medicao_id"] is not None:
+        # A outra metade conserva o processo e todas as leituras, independentemente da ordem dos cliques.
+        if p["medicao_id"] in medicoes_dele:
+            conn.execute("UPDATE siga_processos SET medicao_id=par_medicao_id, protocolo_id=par_protocolo_id, "
+                         "medicao_vinculada_por=NULL, medicao_vinculada_em=NULL WHERE id=?", (processo_id,))
+        conn.execute("UPDATE siga_processos SET par_medicao_id=NULL, par_protocolo_id=NULL WHERE id=?", (processo_id,))
+    else:
+        conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
+                     "WHERE id=?", (processo_id,))
     for medicao_id in sorted(medicoes_dele):
         auditoria.registrar(conn, usuario_id, "siga.vinculo_desfeito", "siga_processo", processo_id,
                             {"medicao_id": medicao_id}, {"medicao_id": None, "trocado_por": trocado_por})
@@ -617,9 +633,10 @@ def _vincular(conn, processo_id: int) -> None:
                 or (processo_id, medicao_id) in _trocados(conn):
             return
         # issue #328: o processo que um link novo substituiu nao volta ao protocolo (ou a' medicao) pelo numero igual
-        ocupantes = conn.execute("SELECT id, codigo, numero FROM siga_processos WHERE id<>? AND (protocolo_id=? OR "
-                                 "(? IS NULL AND medicao_id=? AND protocolo_id IS NULL))",
-                                 (processo_id, protocolo_id, protocolo_id, medicao_id)).fetchall()
+        ocupantes = conn.execute("SELECT id, codigo, numero FROM siga_processos WHERE id<>? AND "
+                                 "(protocolo_id=? OR par_protocolo_id=? OR (? IS NULL AND "
+                                 "((medicao_id=? AND protocolo_id IS NULL) OR (par_medicao_id=? AND par_protocolo_id IS NULL))))",
+                                 (processo_id, protocolo_id, protocolo_id, protocolo_id, medicao_id, medicao_id)).fetchall()
         antes = None
         if ocupantes:
             # issue #283: o processo da planilha/carta cede ao da nota (o que importa para o pagamento). Ele perde o
@@ -780,9 +797,36 @@ def link_livre(conn, medicao_id: int, link: str) -> bool:
     return (r["id"], medicao_id) not in _vinculos_desfeitos(conn)
 
 
+def _do_protocolo(conn, pid):
+    return conn.execute("SELECT * FROM siga_processos WHERE protocolo_id=? OR par_protocolo_id=? ORDER BY id LIMIT 1",
+                        (pid, pid)).fetchone()
+
+
+def _envio_da_nota(conn, mid: int, pid: int | None) -> bool:
+    if pid is None:
+        return conn.execute("SELECT 1 FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' "
+                            "AND protocolo_id IS NULL AND desfeita_em IS NULL", (mid,)).fetchone() is not None
+    linhas = conn.execute("SELECT pm.medicao_id FROM protocolos p JOIN protocolo_medicoes pm ON pm.protocolo_id=p.id "
+                          "JOIN medicoes m ON m.id=pm.medicao_id AND m.contrato_id=p.contrato_id "
+                          "WHERE p.id=? AND p.etapa IN ('unico','nota') AND p.situacao='enviado'", (pid,))
+    return [r[0] for r in linhas] == [mid]
+
+
+def _pode_compartilhar(conn, processo, mid: int, pid: int | None) -> bool:
+    """O código igual só basta entre dois envios da nota de um par. Nunca para a planilha ou um terceiro envio."""
+    if processo["par_medicao_id"] is not None or not processo["medicao_id"]:
+        return False
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+    if not m or m["estado"] in ("cancelada", "desistida") or m["contrato_id"] != processo["contrato_id"]:
+        return False
+    par = medicoes.outra_metade(conn, m)
+    return bool(par and par["id"] == processo["medicao_id"] and _envio_da_nota(conn, mid, pid)
+                and _envio_da_nota(conn, par["id"], processo["protocolo_id"]))
+
+
 def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrato_id: int,
            protocolo_id: int | None, medicao_id: int | None, medicoes_alvo: set[int], entidade: str,
-           entidade_id: int) -> None:
+           entidade_id: int, *, da_nota: bool = True) -> None:
     """Cria ou liga o processo do `codigo` ao protocolo (ou, no envio por fora, a' medicao). Link com outro codigo
     SUBSTITUI o anterior (como o nº do orgao, que se corrige; decisao da orquestradora em 28/10/2026): o processo
     anterior perde o vinculo e continua gravado, com as leituras. Recusa so' o codigo ja' ligado a outro protocolo
@@ -792,14 +836,16 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
     numero = sem_espacos(numero) or None
     ligado_a_outro = LIGADO_A_OUTRA_MEDICAO if protocolo_id is None else LIGADO_A_OUTRO
     if protocolo_id is not None:
-        proprio = conn.execute("SELECT * FROM siga_processos WHERE protocolo_id=? ORDER BY id LIMIT 1",
-                               (protocolo_id,)).fetchone()
+        proprio = _do_protocolo(conn, protocolo_id)
     else:
-        proprio = conn.execute("SELECT * FROM siga_processos WHERE medicao_id=? AND protocolo_id IS NULL "
-                               "ORDER BY id LIMIT 1", (medicao_id,)).fetchone()
+        proprio = conn.execute("SELECT * FROM siga_processos WHERE (medicao_id=? AND protocolo_id IS NULL) "
+                               "OR (par_medicao_id=? AND par_protocolo_id IS NULL) ORDER BY id LIMIT 1",
+                               (medicao_id, medicao_id)).fetchone()
     depois = {"codigo": codigo, "numero": numero, "contrato_id": contrato_id,
               "protocolo_id": protocolo_id, "medicao_id": medicao_id}
     antes = None
+    if not da_nota and proprio is not None and proprio["par_medicao_id"] and proprio["codigo"] != codigo:
+        raise ValueError(ligado_a_outro)
     if proprio is None and protocolo_id is not None and numero:
         compartilhado = _processo_do_protocolo(conn, protocolo_id)
         if compartilhado is not None and normalizar_numero(compartilhado["numero"]) == normalizar_numero(numero):
@@ -821,22 +867,28 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
                      (codigo, numero, proprio["id"]))
     else:
         achado = _achar_processo(conn, codigo, numero)
-        if achado is not None and (achado["protocolo_id"] is not None
+        compartilhar = False
+        if achado is not None and (achado["protocolo_id"] is not None or achado["par_medicao_id"] is not None
                                    or achado["medicao_id"] not in (None, *medicoes_alvo)):
-            raise ValueError(ligado_a_outro)
+            if not (da_nota and medicao_id and achado["codigo"] == codigo
+                    and _pode_compartilhar(conn, achado, medicao_id, protocolo_id)):
+                raise ValueError(ligado_a_outro)
+            compartilhar = True
         if proprio is not None:
             antes = {"codigo": proprio["codigo"]}
-            _soltar(conn, usuario_id, proprio["id"],
-                    medicoes_alvo if proprio["medicao_id"] is None else [proprio["medicao_id"]], codigo)
+            _soltar(conn, usuario_id, proprio["id"], medicoes_alvo, codigo)
         alvo = _gravar_processo(conn, codigo, numero, nome)
-        conn.execute("UPDATE siga_processos SET contrato_id=?, protocolo_id=?, medicao_id=?, categoria='medicoes' WHERE id=?",
-                     (contrato_id, protocolo_id, medicao_id, alvo))
+        if compartilhar:
+            conn.execute("UPDATE siga_processos SET par_medicao_id=?, par_protocolo_id=? WHERE id=?",
+                         (medicao_id, protocolo_id, alvo))
+        else:
+            conn.execute("UPDATE siga_processos SET contrato_id=?, protocolo_id=?, medicao_id=?, categoria='medicoes' WHERE id=?",
+                         (contrato_id, protocolo_id, medicao_id, alvo))
     auditoria.registrar(conn, usuario_id, "protocolo.siga", entidade, entidade_id, antes, depois)
 
 
 def _processo_do_protocolo(conn, protocolo_id: int):
-    proprio = conn.execute("SELECT * FROM siga_processos WHERE protocolo_id=? ORDER BY id LIMIT 1",
-                            (protocolo_id,)).fetchone()
+    proprio = _do_protocolo(conn, protocolo_id)
     if proprio is not None:
         return proprio
     # A outra metade usa a leitura existente sem transferir o vinculo.
@@ -874,11 +926,12 @@ def registrar_link_protocolo(conn, usuario_id, protocolo_id: int, codigo: str, n
            {m["id"] for m in ms}, "protocolo", protocolo_id)
 
 
-def registrar_link_medicao(conn, usuario_id, medicao_id: int, codigo: str, numero: str | None) -> None:
+def registrar_link_medicao(conn, usuario_id, medicao_id: int, codigo: str, numero: str | None, *,
+                           da_nota: bool = True) -> None:
     """Protocolo registrado como feito por fora: nao ha' protocolo, o processo liga so' a' medicao."""
     m = conn.execute("SELECT id, numero, tipo, contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     _ligar(conn, usuario_id, codigo, numero, f"{medicoes.titulo(dict(m))} - {_obra(conn, m['contrato_id'])}",
-           m["contrato_id"], None, medicao_id, {medicao_id}, "medicao", medicao_id)
+           m["contrato_id"], None, medicao_id, {medicao_id}, "medicao", medicao_id, da_nota=da_nota)
 
 
 def acompanhar_link_da_medicao(conn, usuario_id, medicao_id: int, link: str | None) -> int:
@@ -895,7 +948,7 @@ def acompanhar_link_da_medicao(conn, usuario_id, medicao_id: int, link: str | No
             raise LookupError(MEDICAO_NAO_ENCONTRADA)
         linha = conn.execute("SELECT numero_processo FROM medicao_protocolos WHERE medicao_id=? AND etapa='planilha' "
                              "ORDER BY id LIMIT 1", (medicao_id,)).fetchone()
-        registrar_link_medicao(conn, usuario_id, medicao_id, codigo, linha["numero_processo"] if linha else None)
+        registrar_link_medicao(conn, usuario_id, medicao_id, codigo, linha["numero_processo"] if linha else None, da_nota=False)
         return conn.execute("SELECT id FROM siga_processos WHERE codigo=?", (codigo,)).fetchone()["id"]
 
 
@@ -1067,6 +1120,8 @@ def classificar(conn, usuario_id, processo_id: int, categoria: str | None, contr
         p = conn.execute("SELECT * FROM siga_processos WHERE id=?", (processo_id,)).fetchone()
         if p is None:
             raise LookupError(PROCESSO_INEXISTENTE)
+        if p["par_medicao_id"] is not None:
+            raise ValueError("Este processo acompanha a medição e o reajuste. Troque o link em Envio da nota.")
         if p["protocolo_id"] is not None:
             raise ValueError(LIGADO_A_PROTOCOLO)
         categoria, contrato_id, medicao_id, complemento = _classificacao(conn, categoria, contrato_id, medicao_id,
@@ -1110,6 +1165,8 @@ def vincular_medicao(conn, usuario_id: int, processo_id: int, medicao_id: int) -
         p = conn.execute("SELECT * FROM siga_processos WHERE id=?", (processo_id,)).fetchone()
         if p is None:
             raise LookupError(PROCESSO_INEXISTENTE)
+        if p["par_medicao_id"] is not None:
+            raise ValueError("Este processo acompanha a medição e o reajuste. Troque o link em Envio da nota.")
         if p["protocolo_id"] is not None:
             raise ValueError(LIGADO_A_PROTOCOLO)
         m = conn.execute("SELECT id, contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
@@ -1165,7 +1222,7 @@ def desligar_pelo_numero(conn, usuario_id: int | None, medicao_id: int, antes: d
     """O desfazer de `ligar_pelo_numero` (o envio por fora desfeito): o processo volta ao que era, so' se ainda esta'
     ligado a ESTA medicao (religado a outra pela tela no meio tempo, fica como esta'), com o evento na auditoria."""
     cur = conn.execute("UPDATE siga_processos SET medicao_id=NULL, contrato_id=?, categoria=?, medicao_vinculada_por=NULL, "
-                       "medicao_vinculada_em=NULL WHERE id=? AND medicao_id=?",
+                       "medicao_vinculada_em=NULL WHERE id=? AND medicao_id=? AND par_medicao_id IS NULL",
                        (antes.get("contrato_id"), antes.get("categoria"), antes["id"], medicao_id))
     if cur.rowcount != 1:
         return False
@@ -1182,6 +1239,8 @@ def desfazer_vinculo(conn, usuario_id: int, processo_id: int) -> None:
         p = conn.execute("SELECT * FROM siga_processos WHERE id=?", (processo_id,)).fetchone()
         if p is None:
             raise LookupError(PROCESSO_INEXISTENTE)
+        if p["par_medicao_id"] is not None:
+            raise ValueError("Este processo acompanha a medição e o reajuste. Troque o link em Envio da nota.")
         if p["protocolo_id"] is not None:
             raise ValueError(LIGADO_A_PROTOCOLO)
         if p["medicao_id"] is None:
@@ -1617,7 +1676,9 @@ def _processos(conn, hoje: datetime.date, ids=None, historico: bool = False) -> 
             "nome_curto": p["nome_curto"] if p["contrato_id"] else None,
             # o contratante da obra, como em Medicoes e em Obras ("SINFRA", "SUEF II"); processo sem obra nao tem
             "contratante": obra["contratante"] if obra else None, "orgao_sub": obra["orgao_sub"] if obra else None,
-            "medicao_id": p["medicao_id"], "medicao_titulo": medicao_titulo,
+            "medicao_id": p["medicao_id"], "medicao_titulo": medicao_titulo, "medicao_ids": sorted(ms),
+            "medicao_ids_sem_protocolo": [p[prefixo + "medicao_id"] for prefixo in ("", "par_")
+                                          if p[prefixo + "medicao_id"] is not None and p[prefixo + "protocolo_id"] is None],
             "categoria": categoria, "categoria_sugerida": sugerida is not None, "complemento": p["complemento"],
             # o nome que a tela mostra diz outra categoria que a escolhida: aviso na linha, nada muda (#805)
             "categoria_a_conferir": categoria_a_conferir(

@@ -175,6 +175,13 @@ describe("ProcessoPagina: o cartão Processo", () => {
     expect(within(cartao()).getByRole("button", { name: "Corrigir" })).toBeTruthy();
   });
 
+  it("o vínculo do par registrado por fora só pode mudar no envio da nota", async () => {
+    const [principal] = processo().medicoes;
+    await mostrar(detalhe(processo({ medicoes: [principal, { ...principal, id: 33, titulo: "Reajuste" }] })));
+    expect(within(cartao()).queryByRole("button", { name: "Corrigir" })).toBeNull();
+    expect(valorDoPar("Medições")?.textContent).toContain("Reajuste");
+  });
+
   it("o processo do protocolo do sistema não tem o que corrigir e diz de onde veio o vínculo; a diretoria não corrige", async () => {
     await mostrar(detalhe(processo({ protocolo_id: 5 })));
     expect(within(cartao()).queryByRole("button", { name: "Corrigir" })).toBeNull();

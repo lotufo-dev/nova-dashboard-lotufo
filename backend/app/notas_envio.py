@@ -934,8 +934,11 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                         if presa := envio_reserva.encerrar_por_fora(conn, "protocolos", p["id"]):
                             encerradas.append(presa)
                         protocolo.descartar(conn, usuario_id, p["id"], protocolo.POR_FORA)
-            if codigo_siga:     # o link do SIGA: o processo liga a' primeira medicao do envio (como o protocolo por fora)
+            if codigo_siga:     # Em envio conjunto, o mesmo link acompanha também a outra metade do par.
                 siga.registrar_link_medicao(conn, usuario_id, ordem[0]["id"], codigo_siga, None)
+                par = medicoes.outra_metade(conn, ordem[0])
+                if par and par["id"] in ids:
+                    siga.registrar_link_medicao(conn, usuario_id, par["id"], codigo_siga, None)
             auditoria.registrar(conn, usuario_id, "notas.envio_externo", "medicao", ids[0], None,
                                 {"medicoes": ids, "enviado_em": data.isoformat(), "observacao": obs or None, "eml": rel,
                                  **({"numero_oficio": oficio} if oficio else {}),       # issue #231
@@ -968,20 +971,6 @@ def _protocolo_enviado(conn, medicao_id: int):
         "SELECT p.id, p.numero_orgao, e.enviado_em FROM protocolo_medicoes pm JOIN protocolos p ON p.id=pm.protocolo_id "
         "JOIN envios e ON e.id=p.envio_id WHERE pm.medicao_id=? AND p.situacao='enviado' AND p.etapa IN ('nota','unico') "
         "ORDER BY p.id DESC LIMIT 1", (medicao_id,)).fetchone()
-
-
-def _mesmo_envio_externo(conn, medicao_id: int, outra_id: int) -> bool:
-    """As duas medicoes sao o par (mesma obra e nº) e o registro por fora vigente de cada uma e' o mesmo envio (mesmo
-    dia e oficio, como a pagina da medicao os junta numa linha so')."""
-    par = conn.execute("SELECT 1 FROM medicoes a JOIN medicoes b ON b.contrato_id=a.contrato_id AND b.numero=a.numero "
-                       "WHERE a.id=? AND b.id=?", (medicao_id, outra_id)).fetchone()
-    if par is None:
-        return False
-    def registro(mid):
-        return conn.execute("SELECT data, numero_oficio FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' "
-                            "AND desfeita_em IS NULL AND protocolo_id IS NULL ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
-    a, b = registro(medicao_id), registro(outra_id)
-    return a is not None and b is not None and tuple(a) == tuple(b)
 
 
 def _ultimo_protocolo(conn, medicao_id: int):
@@ -1044,13 +1033,6 @@ def registrar_numero_orgao(conn, usuario_id: int, medicao_id: int, numero: str) 
         raise ValueError("Medição sem envio registrado")
     if codigo:
         with db.mutacao(conn):
-            # o par registrado por fora no mesmo envio (mesmo dia e oficio): o processo ja' ligado a' outra metade e'
-            # o deste envio, e o segundo Salvar nao muda nada
-            ligado = conn.execute("SELECT medicao_id, protocolo_id FROM siga_processos WHERE codigo=? ORDER BY id LIMIT 1",
-                                  (codigo,)).fetchone()
-            if ligado is not None and ligado["protocolo_id"] is None and ligado["medicao_id"] not in (None, medicao_id) \
-                    and _mesmo_envio_externo(conn, medicao_id, ligado["medicao_id"]):
-                return
             siga.registrar_link_medicao(conn, usuario_id, medicao_id, codigo, mp["numero_processo"])
         return
     with db.mutacao(conn):

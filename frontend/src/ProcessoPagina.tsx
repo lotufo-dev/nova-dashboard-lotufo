@@ -284,7 +284,7 @@ function CartaoProcesso({ p, ir, podeEditar, abrir }: { p: ProcessoDetalhe; ir: 
   return (
     <aside className="k-grade__lado processo-lado">
       <section className="k-cartao" aria-labelledby="processo-t-proc">
-        <CabecaCartao titulo="Processo" id="processo-t-proc" acoes={podeEditar && p.protocolo_id === null ? (
+        <CabecaCartao titulo="Processo" id="processo-t-proc" acoes={podeEditar && p.protocolo_id === null && p.medicoes.length < 2 ? (
           <button type="button" className="k-link k-link--icone" data-foco="corrigir" onClick={() => abrir({ tipo: "categoria", origem: "corrigir" })}>
             <IconeKit nome="lapis" className="k-icone--16" />Corrigir</button>
         ) : undefined} />
@@ -605,7 +605,7 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
     else if (conferir) decisao = "conferir";
   }
   const podeBoletim = podeEditar && vivo && medicao !== null && aguardaBoletim(medicao);
-  const podeDesfazer = podeEditar && p.medicao_id !== null && p.protocolo_id === null && (vivo || p.encerrado === "recebida");
+  const podeDesfazer = podeEditar && p.medicao_id !== null && p.protocolo_id === null && p.medicoes.length < 2 && (vivo || p.encerrado === "recebida");
   const podeEncerrar = podeEditar && vivo;
   const azul = decisao === "proposta" ? "ligar-proposta" : decisao === "sugerida" ? "confirmar" : decisao === "sem-medicao" ? "ligar"
     : podeBoletim ? "boletim" : p.link ? "siga" : null;
