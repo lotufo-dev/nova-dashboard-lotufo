@@ -30,24 +30,77 @@ GIT = shutil.which("git")
 PWSH = shutil.which("pwsh")
 
 
-def test_ganchos_do_codex_no_windows_usam_os_scripts_versionados_sem_caminho_pessoal():
+def _gancho_codex(evento):
     hooks = json.loads((RAIZ / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]
-    for evento, nome in (("PreToolUse", "barrar-instalacao"), ("PostToolUse", "formatar"),
-                         ("SessionStart", "preparar-worktree"), ("SubagentStart", "preparar-worktree")):
-        comando = hooks[evento][0]["hooks"][0]["command"].split()
+    return hooks[evento][0]["hooks"][0]
+
+
+def test_ganchos_do_codex_usam_rodar_sh_e_mantem_powershell_nativo_no_windows():
+    for evento, nome, limite in (("PreToolUse", "barrar-instalacao", 15), ("PostToolUse", "formatar", 120),
+                                 ("SessionStart", "preparar-worktree", 60), ("SubagentStart", "preparar-worktree", 60)):
+        gancho = _gancho_codex(evento)
+        assert gancho["timeout"] == limite
+        assert ".claude/hooks/rodar.sh" in gancho["command"]
+        assert gancho["command"].endswith(" " + nome)
+        assert (HOOKS / f"{nome}.sh").is_file()
+        comando = gancho["commandWindows"].split()
+        if evento == "PostToolUse":
+            assert comando[:2] == ["node", ".codex/formatar.mjs"]
+            comando = comando[2:]
         assert comando[0] == "powershell.exe"
         assert comando[-2:] == ["-File", f".claude/hooks/{nome}.ps1"]
         assert (RAIZ / comando[-1]).is_file()
 
 
-@pytest.mark.skipif(not shutil.which("powershell.exe"), reason="requer o PowerShell do Windows")
-def test_codex_barra_instalacao_no_worktree_sem_sh(tmp_path):
-    hooks = json.loads((RAIZ / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]
-    comando = hooks["PreToolUse"][0]["hooks"][0]["command"].split()
+@pytest.mark.parametrize("windows", [False, True], ids=["sh", "powershell"])
+def test_codex_barra_instalacao_no_worktree(tmp_path, windows):
+    gancho = _gancho_codex("PreToolUse")
+    if windows:
+        if not shutil.which("powershell.exe"):
+            pytest.skip("requer o PowerShell do Windows")
+        comando = gancho["commandWindows"].split()
+    else:
+        if not SH or not GIT:
+            pytest.skip("requer sh e git")
+        comando = [SH, "-c", gancho["command"]]
     for pasta, esperado in ((tmp_path, 0), (tmp_path / ".claude" / "worktrees" / "teste", 2)):
         payload = {"cwd": str(pasta), "tool_input": {"command": "npm ci"}}
         r = subprocess.run(comando, input=json.dumps(payload), text=True, capture_output=True, cwd=RAIZ)
         assert r.returncode == esperado, r.stderr
+
+
+@pytest.mark.skipif(not SH or not GIT or not shutil.which("node") or os.name == "nt", reason="requer sh, git e node")
+def test_codex_confere_o_patch_inteiro_inclusive_em_subpasta(tmp_path):
+    raiz = tmp_path / "obra de exemplo"
+    subprocess.run([GIT, "init", "-q", str(raiz)], check=True)
+    shutil.copytree(RAIZ / ".codex", raiz / ".codex")
+    shutil.copytree(HOOKS, raiz / ".claude" / "hooks")
+    for caminho in ("backend/.venv/bin/ruff", "frontend/node_modules/.bin/oxlint"):
+        ferramenta = raiz / caminho
+        ferramenta.parent.mkdir(parents=True)
+        ferramenta.write_text('#!/bin/sh\nfor ultimo do :; done\nbasename "$ultimo" >> "$RELATO"\n'
+                              'case "$ultimo" in *.py) exit 1;; esac\n')
+        ferramenta.chmod(0o755)
+    pasta = raiz / "frontend" / "src"
+    pasta.mkdir()
+    py = raiz / "backend" / "teste.py"
+    ts = pasta / "tela nova.tsx"
+    py.touch()
+    ts.touch()
+    fora = tmp_path / "fora.py"
+    fora.touch()
+    (pasta / "link.py").symlink_to(fora)
+    relato = tmp_path / "conferidos"
+    patch = ("*** Begin Patch\n*** Add File: ../../backend/teste.py\n+pass\n*** Update File: antiga.tsx\n"
+             "*** Move to: tela nova.tsx\n*** Delete File: apagada.py\n*** Update File: link.py\n*** End Patch")
+    for entrada, esperado, arquivos in (({"command": patch}, 2, [py.name, ts.name]), ({"file_path": str(ts)}, 0, [ts.name]),
+                                         ({"command": "*** Update File: link.py"}, 0, [])):
+        relato.write_text("")
+        r = subprocess.run([SH, "-c", _gancho_codex("PostToolUse")["command"]], cwd=pasta,
+                           input=json.dumps({"cwd": str(pasta), "tool_input": entrada}), text=True, capture_output=True,
+                           env={**os.environ, "RELATO": str(relato)})
+        assert r.returncode == esperado, r.stderr
+        assert relato.read_text().splitlines() == arquivos
 
 
 # --- 1. tabelas arquivo_ ---------------------------------------------------------------------------------------
