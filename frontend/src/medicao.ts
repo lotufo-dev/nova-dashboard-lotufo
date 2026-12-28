@@ -19,7 +19,7 @@ export type MedicaoBase = {
   final?: number; final_em?: string | null; protocolos: MarcoProtocolo[]; notas?: NotaDaMedicao[];
   // B-02 (10/10/2026): da auditoria, texto pronto do servidor; #290: a linha do boletim traz o id do PDF
   // #627: a assinatura com o PDF assinado traz o id dele
-  edicoes_valor?: { data: string; texto: string; boletim_id?: number; assinatura_id?: number; carta_descartada_id?: number; detalhe?: string }[];
+  edicoes_valor?: { data: string; texto: string; boletim_id?: number; assinatura_id?: number; carta_descartada_id?: number; remocao_id?: number; detalhe?: string }[];
   siga_registrado_em?: string | null;                  // issue #328: quando o link do SIGA do envio por fora foi gravado
   planilha_siga?: { data: string; numero: string | null } | null;   // issue #283: nº do SIGA da planilha/carta
 };
@@ -196,7 +196,7 @@ export function eventosDaMedicao(m: MedicaoBase, espelhos: EspelhoResumo[], prot
   for (const e of m.edicoes_valor ?? []) {
     out.push(e.boletim_id ? { data: e.data, texto: e.texto, href: `/api/medicoes/${m.id}/boletins/${e.boletim_id}` }
       : e.assinatura_id ? { data: e.data, texto: e.texto, href: `/api/medicoes/${m.id}/assinados/${e.assinatura_id}` }
-      : e.carta_descartada_id ? { data: e.data, texto: e.texto, href: `/api/protocolos/${e.carta_descartada_id}/assinado`, rotulo: "Ver a carta" }
+      : e.carta_descartada_id ? { data: e.data, texto: e.texto, href: `/api/protocolos/${e.carta_descartada_id}/assinado${e.remocao_id ? `?remocao=${e.remocao_id}` : ""}`, rotulo: "Ver a carta" }
       : { data: e.data, texto: e.texto, ...(e.detalhe ? { detalhe: e.detalhe } : {}) });
   }
   return out.sort((a, b) => a.data.localeCompare(b.data));

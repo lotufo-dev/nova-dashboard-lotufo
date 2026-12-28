@@ -179,9 +179,12 @@ def test_juntar_leva_os_documentos_os_links_e_a_escolha_das_certidoes_dos_dois_e
     c, ids = svc
     p1 = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"]])
     p2 = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_reaj"]])
+    # O mesmo anexo nos dois envios. Gerar o PDF duas vezes pode mudar a data interna e o hash.
+    fotos = _pdf("Fotos.pdf")
     for pid, nomes in ((p1, ("Justificativa.pdf", "Fotos.pdf")), (p2, ("Fotos.pdf", "Diario.pdf"))):
         for nome in nomes:
-            protocolo.adicionar_peca(c, ids["uid"], pid, protocolo.ANEXO, nome, _pdf(nome), "pdf")
+            pdf = fotos if nome == "Fotos.pdf" else _pdf(nome)
+            protocolo.adicionar_peca(c, ids["uid"], pid, protocolo.ANEXO, nome, pdf, "pdf")
     fora = protocolo.adicionar_peca(c, ids["uid"], p1, protocolo.ANEXO, "Tirado.pdf", _pdf("tirado"), "pdf")
     protocolo.remover_peca(c, ids["uid"], p1, fora)
     protocolo.adicionar_link(c, ids["uid"], p1, "Diário", "https://exemplo.sharepoint.com/diario-de-obra")

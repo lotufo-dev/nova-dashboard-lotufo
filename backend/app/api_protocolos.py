@@ -264,9 +264,15 @@ def pacote(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqli
 
 
 @router.get("/api/protocolos/{pid}/assinado")
-def baixar_assinado(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
+def baixar_assinado(pid: ID, remocao: int | None = Query(None, ge=1, le=MAX_INT64), _=Depends(exigir("ver_paineis", com_csrf=False)),
                     conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
+    if remocao is not None:
+        try:
+            antes = protocolo.assinado_removido(conn, pid, remocao)
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from None
+        return _arquivo(antes["assinado_arquivo"], "carta-removida.pdf")
     d = protocolo.detalhe(conn, pid)
     return _arquivo(d["assinado_arquivo"], d["nome_arquivo"] or "assinado.pdf")
 
@@ -282,6 +288,40 @@ def assinado(pid: ID, arquivo: UploadFile = File(...), usuario: dict = Depends(e
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
+    return _detalhe(conn, pid)
+
+
+class AssinadoVisto(BaseModel):
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/api/protocolos/{pid}/assinado/remover")
+def remover_assinado(pid: ID, dados: AssinadoVisto, usuario: dict = Depends(exigir("editar_cadastros")),
+                     conn: sqlite3.Connection = Depends(conexao)):
+    _existe(conn, pid)
+    try:
+        return {"remocao_id": protocolo.remover_assinado(conn, usuario["id"], pid, dados.sha256)}
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+
+
+@router.post("/api/protocolos/{pid}/assinado/{remocao_id}/desfazer-remocao")
+def restaurar_assinado(pid: ID, remocao_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                       conn: sqlite3.Connection = Depends(conexao)):
+    from app import desfazer
+    _existe(conn, pid)
+    try:
+        protocolo.restaurar_assinado(conn, usuario, pid, remocao_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except desfazer.SemPermissao as e:
+        raise HTTPException(403, str(e)) from None
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except (ValueError, OSError) as e:
+        raise HTTPException(409, "Não foi possível ler a carta removida." if isinstance(e, OSError) else str(e)) from None
     return _detalhe(conn, pid)
 
 
