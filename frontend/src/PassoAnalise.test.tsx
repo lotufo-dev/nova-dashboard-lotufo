@@ -907,5 +907,9 @@ describe("processoDa", () => {
     expect(processoDa([p], 5, "sinfrapro202626303")).toBe(p);
     expect(processoDa([p], 5, "SINFRAPRO202626304")).toBeNull();
     expect(processoDa([p], 5, null)).toBeNull();
+    const envio = { numero: "sinfrapro202626303", codigo: null };
+    const anterior = { ...p, medicao_id: 5, numero: "OUTRO" };
+    expect(processoDa([anterior, p], 5, envio.numero, envio)).toBe(p);
+    expect(processoDa([{ ...p, medicao_id: 6, codigo: "EXEMPLO" }], 5, null, { numero: null, codigo: "EXEMPLO" })).toBeNull();
   });
 });

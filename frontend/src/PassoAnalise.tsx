@@ -46,10 +46,14 @@ const mesmoNumero = (a: string | null | undefined, b: string | null | undefined)
 
 /** O processo do SIGA desta medicao: o ligado a ela (o do nº da planilha, se houver), senao o avulso (sem medicao)
  *  com o mesmo nº. O ligado a outra medicao nunca aparece aqui. */
-export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero: string | null): ProcessoSiga | null {
+export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero: string | null,
+                           envio?: { codigo: string | null; numero: string | null } | null): ProcessoSiga | null {
+  // O protocolo que levou o par tem o código do link e não tem uma medição única.
+  if (envio?.codigo) return processos.find(p => p.codigo === envio.codigo && (p.medicao_id === medicaoId || p.medicao_id === null)) ?? null;
   const igual = (p: ProcessoSiga) => mesmoNumero(p.numero, numero);
   const daMedicao = processos.filter(p => p.medicao_id === medicaoId);
-  return daMedicao.find(igual) ?? daMedicao[0] ?? processos.find(p => p.medicao_id === null && igual(p)) ?? null;
+  return daMedicao.find(igual) ?? (envio?.numero ? null : daMedicao[0])
+    ?? processos.find(p => p.medicao_id === null && !p.protocolo_id && igual(p)) ?? null;
 }
 
 const dia = (iso: string | null | undefined) => (iso ? fmtDataPura(iso.slice(0, 10)) : "—");
