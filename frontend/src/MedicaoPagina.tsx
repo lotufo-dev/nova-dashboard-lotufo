@@ -13,7 +13,7 @@ import { type DetalhePlanilha, revisaoPendente, rotuloVersao } from "./PlanilhaC
 import { useEnvios } from "./EtapaEnvio";
 import { abrirLeituraJunta, ESPERA_MAXIMA_MS } from "./leituraJunta";
 import EnvioNotaTa from "./EnvioNotaTa";
-import { EnvioFeito } from "./PassoEnvio";
+import { EnvioFeito, processoDoEnvio } from "./PassoEnvio";
 import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa, RespostasPorEmail } from "./PassoAnalise";
@@ -780,7 +780,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       );
     }
     if (n === 5 && sit(5) === "feito") {
-      return <EnvioFeito m={m} grupo={grupo} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
+      return <EnvioFeito m={m} grupo={grupo} processos={processosSiga} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
         erroProtocolos={protocolos.erro} aoLerProtocolos={protocolos.carregar} podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={() => void recarregar()} />;
     }
     if (n === 6) {
@@ -1097,8 +1097,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       </ol>
     </FaixaDosPassos>
   );
-  const numeroSiga = planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
-  const proc = processosSiga ? processoDa(processosSiga, m.id, numeroSiga) : null;
+  // No Resumo vale o processo do Envio da nota, mesmo quando o da planilha continua em acompanhamento.
+  const envio = processoDoEnvio(m, protocolos.dados?.protocolos ?? null, processosSiga);
+  const numeroSiga = envio?.numero ?? planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
+  const proc = processosSiga && processoDa(processosSiga, m.id, numeroSiga, envio);
   const periodo = periodoTexto(vigentePlanilha?.periodo_inicio ?? m.periodo_inicio ?? null, vigentePlanilha?.periodo_fim ?? m.periodo_fim ?? null);
   const baseValores = cab ? baseDosValores(cab.percentual_lotufo_bp) : null;
   const resumo = (
@@ -1122,7 +1124,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
               {proc ? <>
                 <Link className="k-link" para={{ tela: "siga" }} busca={{ processo: String(proc.id) }}>{proc.numero ?? proc.codigo ?? `Processo ${proc.id}`}</Link><br />
                 <span className="k-texto k-texto--pequeno k-texto-fraco">{proc.setor}{proc.encerrado ? " · encerrado" : proc.dias_uteis !== null ? ` · no setor atual há ${diasUteis(proc.dias_uteis)}` : ""}</span>
-              </> : numeroSiga ?? <span className="k-vazio-valor">—</span>}
+              </> : envio?.codigo ?? numeroSiga ?? <span className="k-vazio-valor">—</span>}
             </dd></div>
           )}
           {reajusteDoProjeto && (

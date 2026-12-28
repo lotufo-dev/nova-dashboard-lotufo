@@ -534,6 +534,13 @@ export const TELAS = [
     passos: passo("Notas") },
   { rota: "medicao", id: "medicao-envio", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Envio da nota") },
+  { rota: "medicao", id: "medicao-envio-resumo-siga", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED,
+    espera: 'section[aria-labelledby="t-resumo"] a:has-text("ENVIO-EXEMPLO")', passos: passo("Envio da nota"),
+    simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: (ms, reg) => ms.map(m => m.id === reg.medicao
+      ? { ...m, planilha_siga: { data: "2025-04-01", numero: "PLANILHA-EXEMPLO" }, protocolos: m.protocolos.map(p => ({ ...p, numero_processo: "ENVIO-EXEMPLO" })) } : m) },
+      ...comSiga(reg => ({ processos: ["PLANILHA-EXEMPLO", "ENVIO-EXEMPLO"].map((numero, i) => ({
+        id: i + 1, contrato_id: reg.obra, medicao_id: reg.medicao, numero, setor: "Protocolo", dias_uteis: null,
+      })) }))] },
   { rota: "medicao", id: "medicao-mais-acoes", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: "#conteudo [role=menuitem]",
     passos: [{ clicar: '#conteudo button:has-text("Mais ações")' }] },
   { rota: "medicao", id: "medicao-cancelar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,

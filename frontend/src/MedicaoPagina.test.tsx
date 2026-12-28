@@ -1885,6 +1885,45 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes")).toHaveLength(2));
   });
 
+  it.each(["número", "link"])("o Resumo mostra o %s salvo no Envio da nota sem recarregar a página", async modo => {
+    irPara("passo-5");
+    const numero = "PROC-EXEMPLO";
+    const codigo = "AbCdEf1234";
+    const link = `https://siga.exemplo.com.br/p?codigo=${codigo}`;
+    const enviado = { id: 9, etapa: "unico", situacao: "enviado", criado_em: "2026-10-18 10:00:00",
+      enviado_em: "2026-10-19 10:00:00", medicoes: [{ id: 5 }], pendencias: [] };
+    const anterior = { id: 1, contrato_id: 1, medicao_id: 5, numero: "PLANILHA", dias_uteis: null };
+    let salvo = false;
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [{ ...REGISTRADO, protocolo_id: 9 }] }] });
+    trocar("/api/notas/5/numero-orgao", () => { salvo = true; return { ok: true }; });
+    trocar("/api/contratos/1/protocolos?medicao=5", () => ({ ...LISTA, protocolos: [{ ...enviado,
+      numero_orgao: salvo && modo === "número" ? numero : null, siga: salvo && modo === "link" ? { codigo, link } : null }] }));
+    trocar("/api/siga?obra=1", () => ({ processos: salvo && modo === "link"
+      ? [anterior, { ...anterior, id: 2, numero: null, medicao_id: null, protocolo_id: 9, codigo, link }] : [anterior] }));
+    pagina();
+    const corpo = within(await painel("Envio da nota"));
+    fireEvent.change(await corpo.findByLabelText("Processo ou link do SIGA"), { target: { value: modo === "link" ? link : numero } });
+    fireEvent.click(corpo.getByRole("button", { name: "Salvar" }));
+    expect(await corpo.findByRole("button", { name: "Trocar o processo" })).toBeTruthy();
+    const resumo = within(screen.getByRole("region", { name: "Resumo" }));
+    if (modo === "link") expect((await resumo.findByRole("link", { name: codigo })).getAttribute("href")).toBe("/siga?processo=2");
+    else expect(await resumo.findByText(numero)).toBeTruthy();
+  });
+
+  it("o link do envio externo reaparece no Resumo e no Trocar depois de abrir de novo", async () => {
+    irPara("passo-5");
+    const link = "https://siga.exemplo.com.br/p?codigo=AbCdEf1234";
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [REGISTRADO], siga_registrado_em: "2026-10-21 12:00:00" }],
+      "/api/siga?obra=1": { processos: [{ id: 2, contrato_id: 1, medicao_id: 5, codigo: "AbCdEf1234", link, dias_uteis: null }] } });
+    pagina();
+    const corpo = within(await painel("Envio da nota"));
+    expect((await corpo.findByRole("link", { name: "Abrir no SIGA" })).getAttribute("href")).toBe(link);
+    expect(within(screen.getByRole("region", { name: "Resumo" })).getByRole("link", { name: "AbCdEf1234" })).toBeTruthy();
+    fireEvent.click(corpo.getByRole("button", { name: "Trocar o processo" }));
+    expect((corpo.getByRole("textbox") as HTMLInputElement).value).toBe(link);
+    expect(corpo.queryByRole("button", { name: "Salvar" })).toBeNull();
+  });
+
   it("quem só consulta lê o Envio da nota feito, sem campo e sem registrar outro envio", async () => {
     irPara("passo-5");
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [REGISTRADO] }] });

@@ -8,6 +8,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { Falha, Selo } from "./pecasKit";
 import { usePedidoConferido } from "./pedidoConferido";
 import type { ProtocoloDet } from "./Protocolo";
+import type { ProcessoSiga } from "./siga";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, fmtHora } from "./tempo";
 
@@ -48,30 +49,31 @@ const ehLink = (t: string) => /^https?:\/\//i.test(t);
 type Gravado = { numero: string | null; link: string | null; codigo: string | null };
 const linkGravadoEm = (x: Medicao) => (x as Medicao & { siga_registrado_em?: string | null }).siga_registrado_em ?? null;
 
-function gravadoDe(x: Medicao, protocolos: ProtocoloDet[] | null): Gravado | null {
+export function processoDoEnvio(x: Medicao, protocolos: ProtocoloDet[] | null, processos?: ProcessoSiga[] | null): Gravado | null {
   const doSistema = (protocolos ?? []).filter(p => p.situacao === "enviado" && p.medicoes.some(y => y.id === x.id));
   const externos = x.protocolos.filter(r => !r.protocolo_id);
-  const siga = doSistema.map(p => p.siga).find(Boolean) ?? null;
   const numero = doSistema.map(p => p.numero_orgao).find(Boolean) ?? externos.map(r => r.numero_processo).filter(Boolean).at(-1) ?? null;
   const linkDoExterno = doSistema.length === 0 && externos.length > 0 && !!linkGravadoEm(x);
+  const siga = doSistema.map(p => p.siga).find(Boolean) ?? (linkDoExterno
+    ? processos?.find(p => p.medicao_id === x.id && !p.protocolo_id && p.codigo) : null);
   return numero || siga || linkDoExterno ? { numero, link: siga?.link ?? null, codigo: siga?.codigo ?? null } : null;
 }
 
 /** O processo que a medicao tem `agora` e' o que se mandou? Do link no envio externo o servidor so' diz quando ele foi gravado. */
 function processoEntrou(texto: string, antes: Medicao, agora: Medicao, protocolos: ProtocoloDet[]): boolean {
-  const g = gravadoDe(agora, protocolos);
+  const g = processoDoEnvio(agora, protocolos);
   if (!ehLink(texto)) return g?.numero === texto;
   return g?.codigo ? texto.includes(g.codigo) : !!g && linkGravadoEm(agora) !== linkGravadoEm(antes);
 }
 
-export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, erroProtocolos = "", aoLerProtocolos, podeEditar, comSiga = false, atual, aoIrAtual, aoMudar }: {
+export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, processos, erroProtocolos = "", aoLerProtocolos, podeEditar, comSiga = false, atual, aoIrAtual, aoMudar }: {
   /** a medicao da pagina e o grupo (no par, a medicao e o reajuste) */
   m: Medicao; grupo: Medicao[];
   /** o orgao junta medicao e reajuste num processo so' (SINFRA, Pref. VG) */
   junta: boolean;
   contratoId: number;
   /** os protocolos da obra (useProtocolos(...).dados?.protocolos); null enquanto le */
-  protocolos: ProtocoloDet[] | null;
+  protocolos: ProtocoloDet[] | null; processos?: ProcessoSiga[] | null;
   /** por que a lista nao se leu, e a leitura de novo */
   erroProtocolos?: string; aoLerProtocolos?: () => Promise<unknown>;
   podeEditar: boolean;
@@ -113,14 +115,14 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, erroProtoc
         {!edita || unidades.length === 0 ? (
           (junta || grupo.length === 1 ? [grupo] : grupo.map(x => [x])).map(u => {
             const qual = !junta && grupo.length > 1 ? tituloMedicao(u[0]) : null;
-            const gravado = u.map(x => gravadoDe(x, protocolos)).find(Boolean);
+            const gravado = u.map(x => processoDoEnvio(x, protocolos, processos)).find(Boolean);
             return gravado ? <Lista key={u.map(x => x.id).join("-")}><LinhaDoProcesso gravado={gravado} qual={qual} /></Lista>
               : semLer ? null : <p key={u.map(x => x.id).join("-")} className="k-texto">{qual && <>{qual}: </>}<Traco /></p>;
           })
         ) : unidades.map(u => {
           const qual = unidades.length > 1 ? tituloMedicao(u[0]) : null;
           return <ProcessoNoOrgao key={u.map(x => x.id).join("-")} contratoId={contratoId} ms={u} rotulo={qual ? `${rotulo} · ${qual}` : rotulo} qual={qual}
-            gravado={u.map(x => gravadoDe(x, protocolos)).find(Boolean) ?? null} comSiga={comSiga} aoMudar={aoMudar}
+            gravado={u.map(x => processoDoEnvio(x, protocolos, processos)).find(Boolean) ?? null} comSiga={comSiga} aoMudar={aoMudar}
             lendo={protocolos === null && u.some(naLista)} semLer={semLer && u.some(naLista)} />;
         })}
         {edita && (
