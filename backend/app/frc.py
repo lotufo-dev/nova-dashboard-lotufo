@@ -560,6 +560,26 @@ def numero_da_assinada(conn, medicao_id: int, lida: dict | None) -> int | None:
     return achados.pop()
 
 
+def _data_da_assinada(texto: str) -> datetime.date | None:
+    """So' a Data de Geracao identificada no cabecalho. No PDF da planilha o numero e a serie podem vir
+    antes da data, na mesma linha de valores. Sem leitura segura, vale a data de hoje como na geracao comum."""
+    campos = re.split(r"\bdata\s+de\s+gera[cç][aã]o\b", texto, flags=re.I)
+    if len(campos) != 2:
+        return None
+    # A celula acaba na data. Se houver outra informacao antes do proximo campo, nao escolher entre datas.
+    valor = re.split(r"\b(?:data\s+de\s+vencimento|natureza\s+da\s+opera[cç][aã]o|sigla)\b",
+                     campos[1], maxsplit=1, flags=re.I)[0].strip()
+    data = re.fullmatch(r"(?::\s*)?(?:0(?:\s*\d){4}\s+[uú]nica\s+)?(\d{2}/\d{2}/\d{4})", valor, re.I)
+    if not data:
+        return None
+    try:
+        dia = datetime.datetime.strptime(data[1], "%d/%m/%Y").date()
+        tempo.conferir_data_digitada(dia, "A data de geração")
+        return dia
+    except ValueError:
+        return None
+
+
 def preparar_pela_assinada(conn, medicao_id: int, lida: dict | None, nome: str) -> dict | None:
     """A FRC vigente desenhada de novo com o numero da assinada (`numero_da_assinada`), pronta para o `gravar` dentro
     da transacao do anexo; None quando a assinada nao tem outro numero. Numero que outra medicao ja' usa: recusa."""
@@ -568,7 +588,7 @@ def preparar_pela_assinada(conn, medicao_id: int, lida: dict | None, nome: str) 
         return None
     vig = _vigente(conn, medicao_id)
     try:
-        prep = preparar(conn, medicao_id, n)
+        prep = preparar(conn, medicao_id, n, data_da_assinada=_data_da_assinada(lida["texto"]))
     except ValueError as e:
         raise ValueError(f"Este PDF é a FRC nº {n}, e a gerada pela dashboard é a nº {vig['numero']}: {e}") from None
     return {**prep, "pela_assinada": {"frc_id": vig["id"], "numero_gerado": vig["numero"], "documento": nome}}
@@ -587,7 +607,7 @@ def gerar(conn, usuario: dict, medicao_id: int, numero: int) -> dict:
     return gravar(conn, usuario, preparar(conn, medicao_id, numero))
 
 
-def preparar(conn, medicao_id: int, numero: int) -> dict:
+def preparar(conn, medicao_id: int, numero: int, *, data_da_assinada: datetime.date | None = None) -> dict:
     """A FRC com o numero dado desenhada e gravada no disco (fora da transacao: o desenho leva tempo), pronta para o
     `gravar`. Bloqueio -> ValueError com o motivo."""
     m, ent, cad = _contexto(conn, medicao_id)
@@ -621,15 +641,16 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     modelo = cad["dados"]["descricao"].get(m["tipo"])
     if not modelo:
         raise ValueError(f"Cadastro da FRC sem descrição para {medicoes.titulo(m).lower()}")
-    hoje = tempo.hoje_local().isoformat()
-    doc = {"numero": numero, "data": _data_br(hoje), "dados": cad["dados"], "linhas": linhas, "totais": tot,
+    data = (data_da_assinada or tempo.hoje_local()).isoformat()
+    doc = {"numero": numero, "data": _data_br(data), "dados": cad["dados"], "linhas": linhas, "totais": tot,
            "descricao": modelo.format(n=medicoes.no_orgao(conn, m)["numero"], inicio=_data_br(inicio), fim=_data_br(fim)),
            "nome_consorcio": cad["dados"]["prestador"]["razao_social"]}
     pdf = desenhar_pdf(doc)
     xlsx = desenhar_xlsx(doc)
     rel_pdf, sha_pdf = arquivos.gravar_bytes("frc", pdf, "pdf")          # disco ANTES do banco
     rel_xlsx, sha_xlsx = arquivos.gravar_bytes("frc", xlsx, "xlsx")
-    return {"medicao_id": medicao_id, "consorcio": cad["consorcio"], "numero": numero, "data": hoje, "linhas": linhas,
+    return {"medicao_id": medicao_id, "consorcio": cad["consorcio"], "numero": numero, "data": data, "linhas": linhas,
+            "data_da_assinada": data_da_assinada is not None,
             "totais": tot, "pdf": (rel_pdf, sha_pdf), "xlsx": (rel_xlsx, sha_xlsx)}
 
 
@@ -677,7 +698,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
     """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria. Com a
     assinada valendo e nada diferente (`_assinada_segue`), nada se grava: devolve a vigente, com `mantida`.
     `pela_assinada` (issue #1027): a FRC gerada de novo com o numero da assinada feita por fora; vai na auditoria."""
-    medicao_id, numero, tot, linhas, hoje = prep["medicao_id"], prep["numero"], prep["totais"], prep["linhas"], prep["data"]
+    medicao_id, numero, tot, linhas, data = prep["medicao_id"], prep["numero"], prep["totais"], prep["linhas"], prep["data"]
     consorcio = prep["consorcio"]
     (rel_pdf, sha_pdf), (rel_xlsx, sha_xlsx) = prep["pdf"], prep["xlsx"]
     with db.mutacao(conn):
@@ -689,7 +710,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
             outra = conn.execute("SELECT * FROM medicoes WHERE id=?", (usada[0],)).fetchone()
             raise ValueError(f"FRC nº {numero} já é a da {medicoes.titulo(outra)}")
         anterior = _vigente(conn, medicao_id)
-        # issue #1027: so' troca o numero. A FRC vigente tem que ser a que o PDF conferiu (ninguem gerou de novo enquanto
+        # A FRC vigente tem que ser a que o PDF conferiu (ninguem gerou de novo enquanto
         # o PDF era lido) e as notas e os valores tem que ser os dela, linha a linha
         if pela_assinada and (anterior is None or anterior["id"] != pela_assinada["frc_id"]
                               or not _mesmas_notas(json.loads(anterior["notas"]), linhas)):
@@ -702,7 +723,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
             "INSERT INTO frcs (medicao_id, consorcio, numero, data_geracao, bruto_centavos, inss_centavos, "
             "irrf_centavos, iss_centavos, liquido_centavos, notas, pdf, pdf_sha256, xlsx, xlsx_sha256, gerada_por) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (medicao_id, consorcio, numero, hoje, tot["bruto"], tot["inss"], tot["irrf"], tot["iss"],
+            (medicao_id, consorcio, numero, data, tot["bruto"], tot["inss"], tot["irrf"], tot["iss"],
              tot["liquido"], json.dumps(linhas, ensure_ascii=False), rel_pdf, sha_pdf, rel_xlsx, sha_xlsx,
              usuario["id"]))
         auditoria.registrar(conn, usuario["id"], "frc.gerar", "medicao", medicao_id,
@@ -711,7 +732,8 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
                              "bruto": tot["bruto"], "inss": tot["inss"], "irrf": tot["irrf"], "iss": tot["iss"],
                              "liquido": tot["liquido"], "notas": [x["numero"] for x in linhas],
                              "pdf_sha256": sha_pdf, "xlsx_sha256": sha_xlsx,
-                             **({"pela_assinada": pela_assinada} if pela_assinada else {})})
+                             **({"pela_assinada": pela_assinada, "data_geracao": data,
+                                 "data_da_assinada": prep["data_da_assinada"]} if pela_assinada else {})})
     return {"id": cur.lastrowid, "numero": numero, "mantida": False, **{f"{k}_centavos": v for k, v in tot.items()}}
 
 

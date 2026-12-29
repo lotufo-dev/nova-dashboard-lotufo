@@ -40,7 +40,10 @@ def test_id_acima_de_int64_nunca_da_500(client_admin):
                 falhas.append(f"{metodo.upper()} {url} -> {r.status_code} {r.text[:120]}")
                 continue
             for p in inteiros:  # o id inteiro e' recusado pela validacao da entrada, nao por acaso
-                if [p["in"], p["name"]] not in _locais(r):
+                local = [p["in"], p["name"]]
+                if p["schema"].get("type") == "array":
+                    local.append(0)  # o inteiro recusado é o primeiro (e único) item da lista enviada
+                if local not in _locais(r):
                     falhas.append(f"{metodo.upper()} {url} -> {p['in']} {p['name']} sem teto ({r.status_code})")
     assert vistos > 60
     assert falhas == [], "\n".join(falhas)

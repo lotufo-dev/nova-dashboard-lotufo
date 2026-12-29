@@ -798,6 +798,38 @@ def processo_ou_link(texto: str | None) -> tuple[str | None, str | None]:
     return texto, None
 
 
+def _conteudo_externo(conn, medicao_ids: list[int], irma_ids: list[int] | None,
+                      enviado_em: str) -> tuple[list[dict], set[int], datetime.date]:
+    """A previa e o registro conferem a mesma composicao e a mesma data, antes de consultar o que falta."""
+    irmas = set(irma_ids or [])
+    ids = sorted(set(medicao_ids or []) | irmas)
+    if not set(medicao_ids or []):
+        raise ValueError("Escolha ao menos uma medição")
+    if irmas & set(medicao_ids):                      # gate Sol S1 (PR #178): a irma nao vira "medicao do envio"
+        raise ValueError("A mesma medição veio como do envio e como irmã: abra o registro de novo")
+    try:
+        data = datetime.date.fromisoformat(enviado_em)
+    except (TypeError, ValueError):
+        raise ValueError("Data do envio inválida (use AAAA-MM-DD)") from None
+    tempo.conferir_data_digitada(data, "A data do envio")
+    ms = _conferir_externo(conn, ids, irmas)
+    # o tempo parado conta do PRIMEIRO envio (#914): o ano velho digitado ficava para sempre, e o registro seguinte, com
+    # a data certa, so' somava uma "Rev. 1"
+    for m in ms:
+        tempo.conferir_data_digitada(data, "A data do envio", desde=medicoes.primeiro_envio_da_nota(conn, m))
+    return ms, irmas, data
+
+
+def pendencias_externo(conn, medicao_ids: list[int], irma_ids: list[int], enviado_em: str) -> list[dict]:
+    with db.memo_de_leitura(conn):
+        ms, _, data = _conteudo_externo(conn, medicao_ids, irma_ids, enviado_em)
+        return faltas_externo(conn, ms, data)
+
+
+class ConflitoRegistroExterno(ValueError):
+    """A medicao estava pronta na primeira leitura e mudou antes de obtermos a trava de escrita."""
+
+
 def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str, observacao: str | None,
                   eml: tuple[str, bytes] | None = None, irma_ids: list[int] | None = None,
                   confirmadas: list[str] | None = None, numero_oficio: str | None = None,
@@ -810,28 +842,14 @@ def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str
     `numero_processo` (pagina da medicao, 04/12/2026): "Processo ou link do SIGA": o nº vai para o protocolo da medicao
     (o mesmo de `registrar_numero_orgao`); o link liga o processo do SIGA a' primeira medicao do envio.
     A certidao vencida passa com a confirmacao, sem justificativa (issue #956, docs/adr/0002): a auditoria grava quais
-    iam vencidas. A observacao ("Como e para quem a nota foi enviada") e' opcional quando ha' oficio, processo ou .eml.
+    iam vencidas. A observacao e' opcional com oficio, processo ou .eml, salvo no reajuste sem apostilamento.
     Conferida aqui e de novo sob o lock."""
-    irmas = set(irma_ids or [])
-    ids = sorted(set(medicao_ids or []) | irmas)
-    if not set(medicao_ids or []):
-        raise ValueError("Escolha ao menos uma medição")
-    if irmas & set(medicao_ids):                      # gate Sol S1 (PR #178): a irma nao vira "medicao do envio"
-        raise ValueError("A mesma medição veio como do envio e como irmã: abra o registro de novo")
-    try:
-        data = datetime.date.fromisoformat(enviado_em)
-    except (TypeError, ValueError):
-        raise ValueError("Data do envio inválida (use AAAA-MM-DD)") from None
-    tempo.conferir_data_digitada(data, "A data do envio")
+    ms, irmas, data = _conteudo_externo(conn, medicao_ids, irma_ids, enviado_em)
+    ids = [m["id"] for m in ms]
     obs = (observacao or "").strip()
     processo, codigo_siga = processo_ou_link(numero_processo)
     if not obs and not (numero_oficio or "").strip() and not (numero_processo or "").strip() and not eml:
         raise ValueError(SEM_OBSERVACAO)
-    ms = _conferir_externo(conn, ids, irmas)
-    # o tempo parado conta do PRIMEIRO envio (#914): o ano velho digitado ficava para sempre, e o registro seguinte, com
-    # a data certa, so' somava uma "Rev. 1"
-    for m in ms:
-        tempo.conferir_data_digitada(data, "A data do envio", desde=medicoes.primeiro_envio_da_nota(conn, m))
     oficio = _oficio_externo(conn, ms[0]["contrato_id"], numero_oficio, data)
     if eml:
         if len(eml[1]) > TETO_EML:
@@ -897,7 +915,10 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
     rel = sha = None
     with db.mutacao(conn):
         try:
-            ms = _conferir_externo(conn, ids, irmas)        # de novo, sob o lock: a corrida perdida e' recusada
+            try:
+                ms = _conferir_externo(conn, ids, irmas)
+            except ValueError as e:
+                raise ConflitoRegistroExterno(str(e)) from e
             # issue #230: o que falta, de novo sob o lock; e' esta lista (nao a lida antes) que vai na auditoria e na
             # ressalva, que junta a observacao e a lista
             no_lock = faltas_externo(conn, ms, data)
