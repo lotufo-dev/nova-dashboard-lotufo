@@ -755,9 +755,13 @@ def test_assinada_com_outro_numero_gera_de_novo_com_o_numero_dela_e_liga(conn, u
     assert velha["numero"] == ULTIMA + 1 and "00041" in certo
     bruto = espelho._fmt(velha["bruto_centavos"])
     por_fora = certo.replace("00041", "000\n43").replace(bruto, bruto + "R$")
+    por_fora = por_fora.replace(frc._data_br(velha["data_geracao"]), "15/09/2026")
     r = _assinar(conn, usuario, mid, _texto, "FRC 43 assinada por fora.pdf", texto=por_fora)
-    assert r["frc_renumerada"] == 43
+    assert (r["frc_numero_anterior"], r["frc_renumerada"], r["frc_data_da_assinada"]) == (41, 43, True)
     nova = frc._vigente(conn, mid)
+    assert nova["data_geracao"] == "2026-09-15"
+    assert "15/09/2026" in _texto_da_frc(conn, mid)
+    assert openpyxl.load_workbook(frc.arquivo(conn, mid, "xlsx")).active[frc.CELULA_DA_DATA].value == "15/09/2026"
     assert (nova["numero"], nova["bruto_centavos"], nova["liquido_centavos"]) \
         == (43, velha["bruto_centavos"], velha["liquido_centavos"])
     assert frc._mesmas_notas(json.loads(nova["notas"]), json.loads(velha["notas"]))
@@ -770,10 +774,30 @@ def test_assinada_com_outro_numero_gera_de_novo_com_o_numero_dela_e_liga(conn, u
     aud = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='frc.gerar' ORDER BY id DESC LIMIT 1").fetchone()
     assert json.loads(aud[0]) == {"numero": 41}
     depois = json.loads(aud[1])
+    assert (depois["data_geracao"], depois["data_da_assinada"]) == ("2026-09-15", True)
     assert (depois["numero"], depois["pela_assinada"]) == (
         43, {"frc_id": velha["id"], "numero_gerado": 41, "documento": "FRC 43 assinada por fora.pdf"})
     # o numero seguinte sugerido parte da 43
     assert frc.ultima(conn, CONSORCIO) == 43
+
+
+def test_data_da_assinada_so_com_rotulo_e_leitura_inequivoca():
+    cab = "Número da Fatura Série Data de Geração\n00043 ÚNICA 15/09/2026"
+    assert frc._data_da_assinada(cab + "\nData de Vencimento 22/10/2026").isoformat() == "2026-09-15"
+    assert frc._data_da_assinada(cab.replace("00043", "000\n43") + "\nNatureza da Operação").isoformat() == "2026-09-15"
+    for texto in ("Data de Vencimento 15/09/2026", "Data de Geração 31/02/2026", "Data de Geração 15/09/2100",
+                  "Data de Geração 01/02/2025 ou 02/02/2025", "Data de Geração: 29/08/2026 a 10/09/2026",
+                  cab + "\nData de Geração 16/09/2026", cab + " 16/09/2026", "Data de Geração 01/01/0026"):
+        assert frc._data_da_assinada(texto) is None
+
+
+def test_renumerada_sem_data_clara_mantem_a_data_de_hoje(conn, usuario, consorcio14, _texto):  # noqa: F811
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    texto = _texto_da_frc(conn, mid).replace("00041", "00043") + "\nData de Geração 27/09/2025"
+    r = _assinar(conn, usuario, mid, _texto, "FRC 43.pdf", texto=texto)
+    assert r["frc_renumerada"] == 43 and r["frc_data_da_assinada"] is False
+    assert frc._vigente(conn, mid)["data_geracao"] == frc.tempo.hoje_local().isoformat()
 
 
 def test_assinada_com_outro_numero_so_passa_com_notas_e_valores_iguais(conn, usuario, consorcio14, _texto):  # noqa: F811

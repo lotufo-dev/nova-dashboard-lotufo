@@ -44,6 +44,7 @@ function responder(d: unknown, extra: (caminho: string, opts?: RequestInit) => u
     const r = extra(caminho, opts);
     if (r !== undefined) return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
     if (caminho === "/api/notas/envio/7") return Promise.resolve(d);
+    if (caminho.startsWith("/api/notas/envio-externo/pendencias?")) return Promise.resolve({ itens: [] });
     if (caminho.startsWith("/api/contratos/1/checklist-protocolo")) return Promise.resolve({ itens: certidoes });
     if (caminho === "/api/notas/envio/iniciar") return Promise.resolve({ protocolo_id: 7 });
     if (caminho === "/api/documentos") return Promise.resolve({ empresas: [EMPRESA] });
@@ -813,6 +814,7 @@ describe("Envio da nota no kit", () => {
         fireEvent.click(screen.getByRole("button", { name: "Registrar envio externo" }));
         const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
         fireEvent.change(janela.getByLabelText(/^Como e para quem/), { target: { value: "Pelo Outlook, ao protocolo do órgão" } });
+        await waitFor(() => expect((janela.getByRole("button", { name: "Registrar" }) as HTMLButtonElement).disabled).toBe(false));
         await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Registrar" })); });
         expect(screen.getByText("Envio registrado.")).toBeTruthy();
         rerender(<p>A medição, já protocolada</p>);
@@ -1547,6 +1549,7 @@ describe("Envio da nota no kit", () => {
         const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
         for (const x of janela.getAllByRole("checkbox") as HTMLInputElement[]) if (x.checked !== nome.test(x.closest("label")!.textContent!)) fireEvent.click(x);
         fireEvent.change(janela.getByLabelText(/^Como e para quem/), { target: { value: "Entregue no balcão do órgão" } });
+        await waitFor(() => expect((janela.getByRole("button", { name: "Registrar" }) as HTMLButtonElement).disabled).toBe(false));
         await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Registrar" })); });
       };
       await registrar(/^Reajuste/);
@@ -1797,6 +1800,18 @@ describe("Envio da nota no kit", () => {
     await act(async () => pedidos[0].responder({}));
     expect(await screen.findByText("FRC assinada anexada.")).toBeTruthy();
     expect(recarregarEnvios).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("a FRC que muda de número diz qual era e qual ficou, com data da assinada = %s", async daAssinada => {
+    responder(det({ envio: COM_FRC }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [COM_FRC] });
+    fireEvent.change(await screen.findByLabelText("Anexar FRC assinada"), { target: { files: [pdf("FRC assinada.pdf")] } });
+    await act(async () => pedidos[0].responder({ frc_renumerada: 43, frc_numero_anterior: 41, frc_data_da_assinada: daAssinada }));
+    expect(await screen.findByText("FRC gerada de novo com o nº 43 da assinada.")).toBeTruthy();
+    const texto = screen.getByText(/Antes era o nº 41/).textContent;
+    expect(texto?.includes("data de hoje")).toBe(!daAssinada);
+    expect(screen.queryByText("FRC assinada anexada.")).toBeNull();
   });
 
   it("o arquivo que não é PDF, na FRC e na regularidade: diz o motivo com o nome, e não sobe", async () => {
@@ -2833,6 +2848,29 @@ describe("Envio da nota no kit", () => {
     expect(grupo.getByText("Falta 1")).toBeTruthy();
     fireEvent.click(grupo.getByRole("button", { name: /^Reajuste · Nota 2411/ }));
     expect(await screen.findByRole("button", { name: "Montar o e-mail" })).toBeTruthy();
+  });
+
+  it("no reajuste, a divergência da carta fica no e-mail e só o apostilamento pede confirmação no registro externo", async () => {
+    const reajuste: Envio = { ...PRONTO, familia: "mtpar", descricao: "Reajuste da 12ª medição" };
+    const aviso = "Nenhum apostilamento cobre a competência do reajuste.";
+    const divergencia = "O ofício da carta assinada é outro.";
+    responder(det({ envio: reajuste, situacao_protocolo: "assinado", carta: { oficio: "12/2026", paginas: ["Carta"] },
+      pendencias: [aviso, divergencia] }), caminho => caminho.startsWith("/api/notas/envio-externo/pendencias?")
+        ? { itens: [{ codigo: "sem_apostilamento", mensagem: aviso }] } : undefined);
+    apiForm.mockResolvedValue({ ok: true });
+    montar({ envios: [reajuste] });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
+    expect(await janela.findByText(aviso)).toBeTruthy();
+    expect(janela.queryByText(divergencia)).toBeNull();
+    const como = janela.getByLabelText(/^Como e para quem/);
+    expect(como.getAttribute("aria-required")).toBe("true");
+    fireEvent.change(como, { target: { value: "Pelo Outlook, ao protocolo do órgão" } });
+    fireEvent.click(janela.getByLabelText("Registrar apesar das pendências"));
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    expect(await screen.findByText("Envio registrado.")).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect((apiForm.mock.calls[0][1] as FormData).getAll("confirmadas")).toEqual([aviso]);
   });
 
   it("Registrar envio externo abre a janela do registro", async () => {

@@ -240,6 +240,12 @@ def test_sem_permissao_nao_anexa(medicao_qualquer, client_diretoria):
     assert client_diretoria.get(f"/api/medicoes/{medicao_qualquer}/notas").status_code == 200
 
 
+def test_previa_por_fora_so_para_quem_pode_registrar(medicao_qualquer, client_diretoria):
+    r = client_diretoria.get("/api/notas/envio-externo/pendencias",
+                             params={"medicao_ids": [medicao_qualquer], "enviado_em": "2026-09-15"})
+    assert r.status_code == 403
+
+
 def test_sem_permissao_nao_libera_o_envio_sem_a_outra_metade(medicao_qualquer, client_diretoria):
     """Issue #188: a saida de emergencia e' de quem edita; quem so' consulta le as metades."""
     r = client_diretoria.post(f"/api/medicoes/{medicao_qualquer}/envio-sem-a-outra",

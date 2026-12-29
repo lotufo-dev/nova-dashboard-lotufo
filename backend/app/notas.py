@@ -1360,7 +1360,9 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
                                                        "AND situacao='ativa'", (documento_id,)).fetchone() is not None,
             "conferencia": difs, "faltam": faltam(conn, medicao_id), "estado": estado,
             "frc_gerada": gerada["numero"] if gerada else None,
-            "frc_renumerada": renumerada["numero"] if renumerada is not None else None}
+            "frc_renumerada": renumerada["numero"] if renumerada is not None else None,
+            **({"frc_numero_anterior": renumerada["pela_assinada"]["numero_gerado"],
+                "frc_data_da_assinada": renumerada["data_da_assinada"]} if renumerada else {})}
 
 
 def _digitar_de_novo(conn, medicao_id: int, documento_id: int) -> bool:

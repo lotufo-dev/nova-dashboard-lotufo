@@ -15,11 +15,12 @@ from app.api_protocolos import AnexoVistoIn, Confirmadas, Sugeridos, _existe
 from app.permissoes import exigir
 
 router = APIRouter()
+IdMedicao = Annotated[int, Field(ge=1, le=MAX_INT64)]
 
 
 class IniciarIn(BaseModel):
     contrato_id: int = Field(ge=1, le=MAX_INT64)
-    medicao_ids: list[Annotated[int, Field(ge=1, le=MAX_INT64)]] = Field(min_length=1, max_length=10)
+    medicao_ids: list[IdMedicao] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)     # MTPAR/SES/prefeitura: ofício da carta
     manter: bool = False        # issue #925: a abertura automatica do passo nao recompoe o envio de outra aba
     descartar_carta: bool = False      # a pessoa leu que a carta ja' montada ou assinada se perde
@@ -161,6 +162,18 @@ def certidoes(pid: ID, dados: CertidoesIn, usuario: dict = Depends(exigir("edita
     return {"ok": True}
 
 
+@router.get("/api/notas/envio-externo/pendencias")
+def pendencias_externo(medicao_ids: list[IdMedicao] = Query(...), enviado_em: str = Query(..., max_length=10),
+                       irma_ids: list[IdMedicao] = Query(default=[]), _=Depends(exigir("editar_cadastros", com_csrf=False)),
+                       conn: sqlite3.Connection = Depends(conexao)):
+    for mid in [*medicao_ids, *irma_ids]:
+        _medicao_existe(conn, mid)
+    try:
+        return {"itens": notas_envio.pendencias_externo(conn, medicao_ids, irma_ids, enviado_em)}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
 @router.post("/api/notas/envio-externo")
 def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(..., max_length=10),
                   # pagina da medicao (04/12/2026): opcional com oficio, processo ou .eml (conferido em notas_envio)
@@ -187,6 +200,8 @@ def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(...
         notas_envio.envio_externo(conn, usuario["id"], medicao_ids, enviado_em, observacao, arquivo, irma_ids,
                                   confirmadas or None, numero_oficio,
                                   numero_processo=numero_processo)
+    except notas_envio.ConflitoRegistroExterno as e:
+        raise HTTPException(409, str(e)) from None
     except protocolo.ConfirmarPendencias as e:
         raise HTTPException(422, detail=e.detalhe()) from None
     except ValueError as e:

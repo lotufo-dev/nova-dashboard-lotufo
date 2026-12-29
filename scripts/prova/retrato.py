@@ -183,6 +183,7 @@ FORA = {
     "/api/medicoes/{mid}/cartas/numero": _PARAMETRO,
     "/api/medicoes/{mid}/envio-planilha/numero": "le o PDF da carta pronta; a janela de envio e' quem o pede",
     "/api/notas/envio/numero": _PARAMETRO,
+    "/api/notas/envio-externo/pendencias": "depende das medições e da data escolhidas na janela de registro externo",
     "/api/medicoes/{mid}/planilha-arquivos/{arquivo_id}": _ARQUIVO,
     "/api/pleitos/{pid}/documento": _ARQUIVO,
     "/api/protocolos/{pid}/pacote": _ARQUIVO,

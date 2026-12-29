@@ -34,9 +34,9 @@
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, EM_ABERTO_DA_OBRA, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha, regraComLocais, medicaoComBoletimSemEspelho,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo, vencimentosSimulados,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
-         medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
+         medicaoComNotaDivergente, medicaoComNotaEmitida, parComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          medicaoComNotaDaResposta, notasDaResposta, respostaDoFaturamento,
-         FRC_ESPERANDO_A_CONSORCIADA, NOTAS_COMPLETAS, respostaDaConsorciada,
+         FRC_ESPERANDO_A_CONSORCIADA, NOTAS_COMPLETAS, respostaDaConsorciada, frcPorFora,
          PDF_ILEGIVEL,
          prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
@@ -170,6 +170,8 @@ const comConsorcio = vencida => [
 ];
 const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
+const PENDENCIAS_FORA = /^\/api\/notas\/envio-externo\/pendencias$/;
+const registrarFora = [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Registrar envio externo")' }];
 // #953 (parte B): a planilha registrada e as cartas montadas pelo sistema (ver simulados.mjs)
 const comCartasMontadas = [
   { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComPlanilhaGerada },
@@ -619,6 +621,11 @@ export const TELAS = [
   { rota: "medicao", id: "medicao-envio-falta-recusada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#conteudo .k-lista__item .k-anexo-arquivo[data-estado="erro"]',
     simular: [...comEnvioAberto(false), arquivoRecusado(/^\/api\/documentos\/regularidades$/)],
     passos: [...abrirEnvio, { arquivo: ['#conteudo input[aria-label^="Anexar Regularidade"]', "Regularidade mensal da Construtora Alfa, competência abril de 2025.pdf"] }] },
+  { rota: "medicao", id: "medicao-envio-frc-renumerada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '.k-toast:has-text("Antes era o nº 41")',
+    simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
+      { caminho: /^\/api\/notas\/a-enviar$/, corpo: frcPorFora.notas }, { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: frcPorFora.detalhe },
+      { metodo: "POST", caminho: /^\/api\/medicoes\/\d+\/notas$/, status: 201, corpo: frcPorFora.anexar }],
+    passos: [...abrirEnvio, { arquivo: ['#conteudo input[aria-label="Anexar FRC assinada"]', "FRC assinada.pdf"] }] },
   { rota: "medicao", id: "medicao-envio-certidao-recusada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-5 .medicao-certidoes [role=alert]",
     simular: [...comEnvioAberto(false), { metodo: "POST", caminho: /^\/api\/notas\/envio\/\d+\/certidoes$/, status: 503, corpo: { detail: "O servidor não respondeu a tempo" } }],
     passos: [...abrirEnvio, ...ABRIR_CERTIDOES, { clicar: "#passo-5 .medicao-certidoes input[type=checkbox]" }] },
@@ -644,8 +651,15 @@ export const TELAS = [
     simular: comNotaDaResposta(3), passos: VALIDAR },
   { rota: "medicao", id: "medicao-validar-nota-a-mais", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comNotaDaResposta("a_mais"), passos: VALIDAR },
-  { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
-    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Registrar envio externo")' }] },
+  { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: "dialog[open] .k-aviso",
+    simular: [...comEnvioAberto(false), { caminho: PENDENCIAS_FORA, corpo: { itens: [
+      { codigo: "regularidade", mensagem: "Regularidade mensal: O DP ainda não enviou o arquivo de 04/2025." }] } }], passos: registrarFora },
+  { rota: "medicao", id: "medicao-envio-fora-reajuste", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: 'dialog[open] .k-aviso:has-text("Nenhum apostilamento")',
+    simular: [...comOutraNota, { caminho: MEDICOES_DA_OBRA, ajustar: parComNotaEmitida }, { caminho: PENDENCIAS_FORA, corpo: { itens: [
+      { codigo: "sem_apostilamento", mensagem: "Nenhum apostilamento cobre 04/2025. A nota de reajuste não pode sair antes dele." }] } }],
+    passos: [...registrarFora, { clicar: "dialog[open] fieldset input:checked" }, { clicar: 'dialog[open] label:has-text("Reajuste da")' }] },
+  { rota: "medicao", id: "medicao-envio-fora-falha", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "dialog[open] .k-falha", erro: true,
+    simular: [...comEnvioAberto(false), { caminho: PENDENCIAS_FORA, status: 503, corpo: { detail: "O servidor não respondeu a tempo." } }], passos: registrarFora },
   { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: '#passo-5 button:has-text("Montar o e-mail")',
     simular: comNotaAEnviar("mtpar"), passos: passo("Envio da nota") },
   { rota: "medicao", id: "medicao-recebimento", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: JANELA_KIT,

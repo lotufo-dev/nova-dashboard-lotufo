@@ -1285,9 +1285,12 @@ def test_registro_por_fora_usa_o_ano_do_envio_e_o_ano_digitado(api):
     c.execute("UPDATE medicoes SET competencia='2025-11' WHERE id=?", (ids["mtpar_exec"],)); c.commit()
     dados = {"medicao_ids": [str(ids["mtpar_exec"])], "enviado_em": "2025-12-30", "observacao": "Pelo Outlook",
              "numero_oficio": "12"}
+    previa = _pendencias_fora(cl, ids["mtpar_exec"], dia="2025-12-30")
+    assert previa and not _pendencias_fora(cl, ids["mtpar_exec"])
     r = cl.post("/api/notas/envio-externo", data=dados)
     # #1080: as certidoes se conferem no dia do envio; as do cenario sao de 2026, e em 30/12/2025 nao havia nenhuma
     assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CONFIRMAR_PENDENCIAS", r.text
+    assert [i["mensagem"] for i in previa] == r.json()["detail"]["pendencias"]
     r = cl.post("/api/notas/envio-externo", data={**dados, "confirmadas": r.json()["detail"]["pendencias"]})
     assert r.status_code == 200, r.text
     assert _oficio_fora(c, ids["mtpar_exec"]) == ["CT-012-LT-2025"]
@@ -1446,7 +1449,7 @@ def test_registro_por_fora_que_perde_a_corrida_nao_grava_nada(api, monkeypatch):
     r = cl.post("/api/notas/envio-externo",
                 data={"medicao_ids": [str(ids["sinfra_exec"]), str(ids["sinfra_reaj"])], "enviado_em": "2026-09-15",
                       "observacao": "Pelo Outlook"}, files={"eml": ("envio.eml", EML, "message/rfc822")})
-    assert r.status_code == 422 and "não está com a nota emitida (protocolada)" in r.json()["detail"]
+    assert r.status_code == 409 and "não está com a nota emitida (protocolada)" in r.json()["detail"]
     assert c.execute("SELECT estado FROM medicoes WHERE id=?", (ids["sinfra_exec"],)).fetchone()[0] == "nota_emitida"
     _sem_registro(c, ids["sinfra_exec"]); _sem_registro(c, ids["sinfra_reaj"])
     assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0] == 0
@@ -1454,7 +1457,7 @@ def test_registro_por_fora_que_perde_a_corrida_nao_grava_nada(api, monkeypatch):
 
 
 def test_dois_registros_por_fora_simultaneos_da_mesma_irma_um_passa(api, monkeypatch):
-    """Regra da casa para envio: dois POST simultaneos = 1x200 e 1x422. Os dois passam da primeira conferencia (a
+    """Regra da casa para envio: dois POST simultaneos = 1x200 e 1x409. Os dois passam da primeira conferencia (a
     barreira segura os dois na conferencia do .eml, antes da transacao); so' um protocola a irma."""
     import threading
     cl, c, ids = api
@@ -1475,7 +1478,7 @@ def test_dois_registros_por_fora_simultaneos_da_mesma_irma_um_passa(api, monkeyp
                                  files={"eml": ("envio.eml", EML, "message/rfc822")}))
     ts = [threading.Thread(target=dispara, args=(p,)) for p in pedidos]
     [t.start() for t in ts]; [t.join() for t in ts]
-    assert sorted(r.status_code for r in respostas) == [200, 422], [r.text for r in respostas]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
     assert c.execute("SELECT COUNT(*) FROM medicao_protocolos WHERE medicao_id=?",
                      (ids["sinfra_reaj"],)).fetchone()[0] == 1
     assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0] == 1
@@ -2373,6 +2376,37 @@ def test_registro_por_fora_sem_nada_faltando_nao_pede_nem_grava_confirmacao(api,
     assert _confirmacoes_fora(c) == [] and recebidas == ["Envio feito por fora: Pelo Outlook, ao fiscal do contrato"]
     depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
     assert "confirmadas" not in depois
+
+
+def _pendencias_fora(cl, mid, dia="2026-09-15", irmas=()):
+    r = cl.get("/api/notas/envio-externo/pendencias", params={"medicao_ids": [mid], "irma_ids": list(irmas),
+                                                              "enviado_em": dia})
+    assert r.status_code == 200, r.text
+    return r.json()["itens"]
+
+
+def test_pendencias_por_fora_antes_de_registrar_cada_metade_do_par(api):
+    cl, c, ids = api
+    mid = ids["mtpar_reaj"]
+    antes = c.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+    assert _pendencias_fora(cl, ids["mtpar_exec"]) == []
+    itens = _pendencias_fora(cl, mid)
+    assert [i["codigo"] for i in itens] == ["sem_apostilamento"]
+    assert c.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == antes
+    _sem_registro(c, mid)
+    r = _fora(cl, mid, confirmadas=[i["mensagem"] for i in itens])
+    assert r.status_code == 200, r.text
+    assert _pendencias_fora(cl, ids["mtpar_exec"]) == []
+
+
+def test_previa_por_fora_recusa_data_e_composicao_invalidas(api):
+    cl, _, ids = api
+    url = "/api/notas/envio-externo/pendencias"
+    dados = {"medicao_ids": [ids["mtpar_exec"]], "enviado_em": "2026-09-15"}
+    for extra in ({"enviado_em": "2026-02-31"}, {"enviado_em": "2026-09-17"},
+                  {"medicao_ids": [ids["mtpar_exec"], 2**63]}, {"irma_ids": [0]},
+                  {"irma_ids": dados["medicao_ids"]}, {"irma_ids": [ids["sinfra_exec"]]}):
+        assert cl.get(url, params={**dados, **extra}).status_code == 422
 
 
 def test_registro_por_fora_do_reajuste_sem_apostilamento_avisa_e_pede_observacao(api):
@@ -3898,11 +3932,14 @@ def test_irma_com_nota_divergente_traz_a_conferencia_e_o_registro_por_fora_so_co
     assert [(d["numero"], d["campo"], d["grau"]) for d in irma["divergencias"]] == [
         (2275, "valor", "divergente"), (2275, "iss", "divergente"), (2275, "inss", "arredondamento")]
     _a_validar(monkeypatch, ids["sinfra_reaj"])
+    assert not _pendencias_fora(cl, ids["sinfra_exec"])
+    previa = _pendencias_fora(cl, ids["sinfra_exec"], irmas=[ids["sinfra_reaj"]])
     base = {"medicao_ids": [str(ids["sinfra_exec"])], "irma_ids": [str(ids["sinfra_reaj"])], "enviado_em": "2026-09-15",
             "observacao": "Pelo Outlook, ao fiscal do contrato"}
     r = cl.post("/api/notas/envio-externo", data=base)
     pend = r.json()["detail"]["pendencias"]
     assert r.status_code == 422 and "Reajuste da 23ª Medição: a NF 2275 espera o Validar no passo Notas" in pend, r.text
+    assert [i["mensagem"] for i in previa] == pend
     r = cl.post("/api/notas/envio-externo", data={**base, "confirmadas": pend})
     assert r.status_code == 200, r.text
 

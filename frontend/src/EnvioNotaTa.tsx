@@ -675,9 +675,16 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       return vigente && await mesmoArquivo(f, vigente) ? vigente : null;
     };
     setSaiuDe(null);
-    await mudar(() => subida.enviar<unknown>(rota, fd, entrou, { ...(frc && { reenvia: r => r }), feito: async r => {
-      setSaiuDe((r as { saiu_de?: SaiuDe | null } | undefined)?.saiu_de ?? null);
-      mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
+    type Anexado = { saiu_de?: SaiuDe | null; sha256?: string; frc_renumerada?: number | null; frc_numero_anterior?: number; frc_data_da_assinada?: boolean };
+    await mudar(() => subida.enviar<Anexado>(rota, fd, entrou, { ...(frc && { reenvia: r => r }), feito: async r => {
+      setSaiuDe(r?.saiu_de ?? null);
+      if (frc && r?.frc_renumerada) {
+        const anterior = r.frc_numero_anterior ? `Antes era o nº ${r.frc_numero_anterior}.` : "";
+        const data = r.frc_data_da_assinada === false ? "Não foi possível confirmar a data da assinada. A nova FRC traz a data de hoje." : "";
+        mostrar({ titulo: `FRC gerada de novo com o nº ${r.frc_renumerada} da assinada.`, texto: [anterior, data].filter(Boolean).join(" ") });
+      } else {
+        mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
+      }
       await depoisDeAnexar();
       aoEntrar(envioLido.current !== antes);
     } }).catch(x => { if (envioReservado(x)) recusar("falta", x); }));

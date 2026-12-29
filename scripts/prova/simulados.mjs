@@ -116,6 +116,12 @@ export const SIGA_SO_MEDICOES = painelDoSiga(PROCESSOS_DO_SIGA.filter(p => p.cat
 export const medicaoComNotaEmitida = (medicoes, reg) => medicoes.map(m => (m.id === reg.medicao
   ? { ...m, estado: "nota_emitida", protocolos: [], nota_emitida_em: "2025-05-22", congelada: 0 } : m));
 
+// O segundo e-mail de notasComOutraNota pertence ao reajuste da mesma medição e competência.
+export const parComNotaEmitida = (medicoes, reg) => {
+  const lista = medicaoComNotaEmitida(medicoes, reg);
+  return [...lista, { ...lista.find(m => m.id === reg.medicao), id: 9301, tipo: "reajuste" }];
+};
+
 export const notasAEnviar = familia => reg => ({
   contadores: { Todas: 1 },
   envios: [{
@@ -334,6 +340,26 @@ export const detalheDoConsorcio = vencida => reg => {
     certidoes: oferecidas.map(x => x.chave).sort(), certidoes_oferecidas: oferecidas };
 };
 export const notasDoConsorcio = reg => ({ contadores: { Todas: 1 }, envios: [envioCompleto(reg)] });
+// Cada perfil e largura tem o proprio reg. Ao reler depois do anexo, a FRC sai das faltas e aparece no e-mail.
+const recebeuAssinada = new WeakSet();
+export const frcPorFora = {
+  notas(reg) {
+    if (recebeuAssinada.has(reg)) return notasDoConsorcio(reg);
+    const e = envioCompleto(reg);
+    const falta = { chave: `frc:${reg.medicao}`, rotulo: "FRC assinada", estado: "falta", acao: "anexar_frc", medicao_id: reg.medicao };
+    return { contadores: { Todas: 1 }, envios: [{ ...e, situacao: "pendente", itens: [...e.itens, falta] }] };
+  },
+  detalhe(reg) {
+    const d = detalheDoConsorcio(false)(reg);
+    d.envio = frcPorFora.notas(reg).envios[0];
+    if (recebeuAssinada.has(reg)) d.previa.anexos.push({ nome: "FRC assinada.pdf", origem: "frc", tamanho: 123456 });
+    return d;
+  },
+  anexar(reg) {
+    recebeuAssinada.add(reg);
+    return { frc_renumerada: 43, frc_numero_anterior: 41, frc_data_da_assinada: false };
+  },
+};
 
 // A medicao com a nota emitida que diverge do espelho no ISS: o passo "Notas" destaca a celula e diz a diferenca, e o
 // resumo da pagina aponta a nota.
